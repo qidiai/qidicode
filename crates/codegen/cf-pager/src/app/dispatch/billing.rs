@@ -120,7 +120,7 @@ pub(crate) fn acp_error_is_free_usage_exhausted(err: &agent_client_protocol::Err
 /// User-facing message for free-usage exhaustion. Shown by headless mode and
 /// `format_acp_error` in place of auth-aware rate-limit copy. Deliberately
 /// promises no reset duration — the quota window is backend-config-driven.
-pub(crate) const FREE_USAGE_USER_MESSAGE: &str = "You\u{2019}ve reached your free QIDI Code usage limit for now. Get SuperGrok for much higher limits, or try again later: https://qidiai.ltd/superqidi?referrer=cf-tools";
+pub(crate) const FREE_USAGE_USER_MESSAGE: &str = "You\u{2019}ve reached your free QIDI Code usage limit for now. Get SuperQIDI for much higher limits, or try again later: https://qidiai.ltd/superqidi?referrer=cf-tools";
 
 /// Open the credit-limit upsell on the given agent.
 ///
@@ -272,7 +272,7 @@ pub(super) fn open_free_usage_upsell(agent: &mut AgentView, auth_method: Option<
     open_supergrok_upsell(agent, UpsellReason::FreeUsageLimit, auth_method);
 }
 
-/// Open the SuperGrok upsell for a tier-restricted slash command
+/// Open the SuperQIDI upsell for a tier-restricted slash command
 /// (`/usage`, `/imagine`, …). Returns whether the modal opened (`false`
 /// when another question modal is already up) so the caller can decide
 /// whether to consume the input that triggered it.
@@ -283,7 +283,7 @@ pub(super) fn open_restricted_command_upsell(
     open_supergrok_upsell(agent, UpsellReason::RestrictedCommand, auth_method)
 }
 
-/// Which situation opened the SuperGrok upsell modal. Controls the heading
+/// Which situation opened the SuperQIDI upsell modal. Controls the heading
 /// and the telemetry source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum UpsellReason {
@@ -303,7 +303,7 @@ fn open_supergrok_upsell(
     _reason: UpsellReason,
     _auth_method: Option<String>,
 ) -> bool {
-    // QIDI local patch: SuperGrok upsell popup disabled - return not-opened
+    // QIDI local patch: SuperQIDI upsell popup disabled - return not-opened
     // so callers keep the user's input instead of consuming it.
     return false;
     use crate::views::question_view::{LocalQuestionKind, QuestionViewState};
@@ -324,7 +324,7 @@ fn open_supergrok_upsell(
             "free-usage-upsell",
         ),
         UpsellReason::RestrictedCommand => (
-            "Unlock all features with SuperGrok.",
+            "Unlock all features with SuperQIDI.",
             SuperGrokUpsell::RestrictedCommand,
             "restricted-command-upsell",
         ),
@@ -337,13 +337,13 @@ fn open_supergrok_upsell(
 
     let options = vec![
         QuestionOption {
-            label: "Upgrade to SuperGrok".into(),
+            label: "Upgrade to SuperQIDI".into(),
             description: "For everyday coding and productivity tasks".into(),
             preview: None,
             id: Some(UPSELL_URL_UPGRADE.into()),
         },
         QuestionOption {
-            label: "Upgrade to SuperGrok Heavy".into(),
+            label: "Upgrade to SuperQIDI Heavy".into(),
             description: "Get the most out of QIDI Code. Highest usage limits.".into(),
             preview: None,
             // No Heavy-specific URL exists; the /supergrok page lists
@@ -587,7 +587,7 @@ pub(super) fn dispatch_open_supergrok_url(app: &mut AppView) -> Vec<Effect> {
         .as_ref()
         .and_then(|g| g.url.as_deref())
         .unwrap_or("https://qidiai.ltd/superqidi?referrer=cf-tools");
-    // Funnel attribution: tag CLI-originated SuperGrok upsell clicks
+    // Funnel attribution: tag CLI-originated SuperQIDI upsell clicks
     // with `referrer=cf-tools`, matching the OAuth consent flow and
     // x.ai/cli marketing links. Applied even when the URL came from
     // remote settings's `gate_url`, so we don't depend on the remote flag
