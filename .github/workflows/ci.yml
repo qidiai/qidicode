@@ -11,6 +11,27 @@ env:
   PROTOC: ${{ github.workspace }}/bin/bin/protoc.exe
 
 jobs:
+  rebrand-guard:
+    # Rebrand residue ratchet (T-0111, 2026-11-09). The 78-string brand sweep
+    # left the tree clean but with zero durable enforcement, so anyone could
+    # re-introduce `Usage: grok` / `grok mcp` / a fresh user-facing `SuperGrok`
+    # string without anything reacting. This job is that reaction: a pure
+    # text scan (rg, grep fallback) over crates/**/*.rs minus an exclusion list
+    # where every entry carries a reason (upstream tier ids delivered by the
+    # server, Mixpanel event contract, the `!help.contains("Usage: grok")`
+    # negative assertion, protocol meta keys, visible `--grok-ws-*` aliases,
+    # and one explicitly-pending waiver for residue awaiting a src fix).
+    # No toolchain and no cache: it must stay seconds-cheap so it can never
+    # be the job people mute to get a green board. Guard red == CI red.
+    # Mutation-proven (guard actually goes red) in docs/orchestra/回执/T-0111.md.
+    name: Rebrand guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Scan for rebrand residue
+        run: bash tools/rebrand-guard/check.sh
+
   check:
     runs-on: ${{ matrix.os }}
     strategy:
