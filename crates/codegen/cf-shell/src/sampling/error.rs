@@ -78,7 +78,7 @@ pub fn map_sampling_err_to_acp(err: SamplingError) -> acp::Error {
                     format!(
                         "{message}\n\nYou have an API key set (XAI_API_KEY). \
                          Your cached OAuth session is being used instead. \
-                         To use your API key, run `grok logout` or type /logout in the TUI."
+                         To use your API key, run `qidi logout` or type /logout in the TUI."
                     )
                 } else {
                     message
@@ -499,8 +499,8 @@ mod tests {
             let data = acp_err.data.unwrap();
             let msg = data.as_str().unwrap();
             assert!(
-                msg.contains("grok logout"),
-                "should suggest grok logout when API key is available: {msg}"
+                msg.contains("qidi logout"),
+                "should suggest qidi logout when API key is available: {msg}"
             );
             assert!(
                 msg.contains("/logout"),
@@ -524,7 +524,7 @@ mod tests {
             let data = acp_err.data.unwrap();
             let msg = data.as_str().unwrap();
             assert!(
-                !msg.contains("grok logout"),
+                !msg.contains("qidi logout"),
                 "should NOT suggest logout when no API key is available: {msg}"
             );
         });
@@ -545,7 +545,7 @@ mod tests {
             let data = acp_err.data.unwrap();
             let msg = data.as_str().unwrap();
             assert!(
-                !msg.contains("grok logout"),
+                !msg.contains("qidi logout"),
                 "should NOT suggest logout for non-subscription 403: {msg}"
             );
         });

@@ -763,7 +763,7 @@ pub fn session_token_auth_gate(
 
 pub const AUTH_ERROR_SESSION_EXPIRED: &str =
 
-    "Session expired. Run `grok login` to re-authenticate.";
+    "Session expired. Run `qidi login` to re-authenticate.";
 
 
 
@@ -827,7 +827,7 @@ pub const PREFERRED_API_KEY_UNAVAILABLE: &str = "preferred_method=api_key but no
 
 pub const PREFERRED_OIDC_UNAVAILABLE: &str =
 
-    "preferred_method=oidc but no session is available. Run `grok login` to authenticate.";
+    "preferred_method=oidc but no session is available. Run `qidi login` to authenticate.";
 
 
 
@@ -1878,11 +1878,11 @@ mod tests {
 
 
 
-    // -- grok login --legacy regression coverage ------------------------
+    // -- qidi login --legacy regression coverage ------------------------
 
     //
 
-    // `grok login --legacy` produces a GrokAuth with `auth_mode: WebLogin`,
+    // `qidi login --legacy` produces a GrokAuth with `auth_mode: WebLogin`,
 
     // `oidc_issuer: None`, and no `expires_at` (30-day hardcoded TTL).
 
@@ -1938,7 +1938,7 @@ mod tests {
 
 
 
-        // Construct a legacy-style token exactly as `grok login --legacy`
+        // Construct a legacy-style token exactly as `qidi login --legacy`
 
         // produces: WebLogin mode, no OIDC fields, no refresh_token, no
 
