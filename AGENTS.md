@@ -229,23 +229,11 @@ maxTurns: 0  → agent_name='qidi-build-plan', current_model_id='step-5-preview-
 
 | 编码手 | **首选 `qwen3.8-flash-next-ms-222`（魔搭，1.8s，稳定有内容）**；备选 `amd-deepseek-v41-flash-222`（真 V4.1，但**池并发易满 429，需重试 2–3 次**，且响应 12–68s 波动）；再备 `amd-deepseek-v4-flash-222`（V4，18.8s 慢）。成本口径（以 deepseek-flash 为 1×）：`codely-flash` = deepseek-flash 别名 **1×**、`codely-core` = glm-5.3 别名 **4×**、`kimi-k3` **10×**。升级位 `jw/kimi-k3-1` 仅用于关键任务。**不要把 codely-core 当默认**（4 倍成本、质量同 glm-5.3）。**agnes 系不再作为编码手默认**（2026-11-04 起）。 | 按规格书写码+自测；**并行前提：任务文件零交集**（同 crate 不同文件可并行，同 crate 高内聚改动合并给一人） |
 
-| 审计 | **首席深审 `GLM-5.3-FLASHX`**（codely pro 账号 39640，3.4s，**计费 1×（与 deepseek-flash 同价）**，池模型只能直选、不能做兜底）；**巡查 `Qwen/Qwen3.8-Flash-Next`**（ModelScope 免费池 0.6s）或 `a`agnes-2.5-flash``（免费 0.4s）；**第二席 `jw/kimi-k3-1`**（jiuwei，6/6 硬题，10× 成本；**2026-10-31 实测 403，派前先探活**）。apigoto `GLM-5.3-222` / `claude-haiku-5-5` 自 2026-10-22 起余额 0.1 元不可用。**2026-10-29 二次勘误**：`claude-haiku-5-5-ago-222` 探针可用（3.9s PONG，能跑只读审计并已产出完整报告），**但 0.1 元余额只够短任务**——同日子代理跑到 50 次工具调用 / 34 分钟、累计 5.32M tokens 时被 `429 Credits不足，账户余额 0.1 不足 1 元、无法自动兑换` 中止（退出码 1）。**结论：haiku 可用于探针与 10 分钟内的小审计，长审计必须选别的席位或先充值**；`go-claude-haiku-5-5` 路由始终 401 `Go requires a credential`（不可用）。**2026-10-30 三次勘误（apigoto 额度性质）**：apigoto **每天都有推广收益到账**，余额按天恢复、呈波动态——10-29 全天 429（余额 0.1 元），10-30 16:45 实测 `www.apigoto.com` 对 `deepseek-flash` 返回 200。所以"不可用"这类判定**只在当天有效**，跨天必须重测；另注意小写 `deepseek-flash` 由 apigoto 与 sensenova 同时声明，`match()` 先到先得 → 该请求实际由 apigoto 服务，**不是 52duck**（裸名 `deepseek-v4.1-flash` 又被 sensenova 抢，52duck 只能靠独占别名到达）。 | 双模型交叉审计；结论分歧时以代码证据裁决 |
+| 审计 | **首席深审 `GLM-5.3-FLASHX`**（codely pro 账号 39640，3.4s，**计费 1×（与 deepseek-flash 同价）**，池模型只能直选、不能做兜底）；**巡查 `Qwen/Qwen3.8-Flash-Next`**（ModelScope 免费池 0.6s）；**第二席 `jw/kimi-k3-1`**（jiuwei，6/6 硬题，10× 成本；**2026-10-31 实测 403，派前先探活**）。apigoto `GLM-5.3-222` / `claude-haiku-5-5` 自 2026-10-22 起余额 0.1 元不可用。**2026-10-29 二次勘误**：`claude-haiku-5-5-ago-222` 探针可用（3.9s PONG，能跑只读审计并已产出完整报告），**但 0.1 元余额只够短任务**——同日子代理跑到 50 次工具调用 / 34 分钟、累计 5.32M tokens 时被 `429 Credits不足，账户余额 0.1 不足 1 元、无法自动兑换` 中止（退出码 1）。**结论：haiku 可用于探针与 10 分钟内的小审计，长审计必须选别的席位或先充值**；`go-claude-haiku-5-5` 路由始终 401 `Go requires a credential`（不可用）。**2026-10-30 三次勘误（apigoto 额度性质）**：apigoto **每天都有推广收益到账**，余额按天恢复、呈波动态——10-29 全天 429（余额 0.1 元），10-30 16:45 实测 `www.apigoto.com` 对 `deepseek-flash` 返回 200。所以"不可用"这类判定**只在当天有效**，跨天必须重测；另注意小写 `deepseek-flash` 由 apigoto 与 sensenova 同时声明，`match()` 先到先得 → 该请求实际由 apigoto 服务，**不是 52duck**（裸名 `deepseek-v4.1-flash` 又被 sensenova 抢，52duck 只能靠独占别名到达）。 | 双模型交叉审计；结论分歧时以代码证据裁决 |
 | 只读探查 | `subagent_type="explore"` / `plan`（只读侦察/方案规划；**2026-10-19 起可指定 `Qwen/Qwen3.8-Flash-Next`（modelscope 魔粒池，slug `qwen3.8-flash-next-ms-222`）——零成本白嫖池，6/6 推理基准支撑规划质量；重规划仍建议 GLM/haiku**） | 只读侦察/规划 |
-| 苦力活（**2026-11-06 新增，本节 slug 已实测**） | `model="agnes-2.5-flash"`——**19.6s 成跑、4 次工具调用、零污染**（同轮实测：DeepSeek-V4.1-Flash 277s 后 429、`agnes-3.0-flash` 4.9s 404）。适用：打包/校验和/批量改名/格式转换/抄写文件/跑脚本收日志等**步骤明确、无需判断**的活，不要拿它做设计或审计。⚠️ slug 陷阱见下行 | 机械执行，附 sha256 回执 |
+| 苦力活 | 低成本快模型（选型按本节顶部 11-04 裁定；**派前先 30 秒探针**，成跑再派正式任务）。适用：打包/校验和/批量改名/格式转换/抄写文件/跑脚本收日志等**步骤明确、无需判断**的活，不要拿它做设计或审计 | 机械执行，附 sha256 回执 |
 | 隔离 | `isolation="worktree"` | 需要隔离时用（有冷构建代价） |
 | **讯飞星火（2026-11-06 实测：长文写作可用，但并发是硬门槛）** | `model="spark-x2.6"`（config 条目，直连 `maas-api.cn-huabei-1.xf-yun.com/v2`，262K 窗口）| **探针 27.4s / 2 次调用成跑**，write 落盘 + sha256 与本地重算逐位吻合；正章写作 30 分钟级、25～33 次工具调用；**`cwd` 指到工作区外（E 盘项目目录）后 `write`/`read_file` 的边界检查随 cwd 放开**——跨盘写盘可用，这是标书类"交付物不进仓库"任务的标准派工形态。⚠️ **并发上限实测会随会话长度收紧**：4 并发下短任务（探针、附图脚本、≤20 次调用切片）可全部成跑；**长会话（40+ 次调用、每轮全量重发 ~110K token）在 4 并发下照样 429**——实测 R1-B 跑到 33 次模型调用/3.85M token（cache read 95.3%）时 `rate_limit_error: request frequency limit exceeded`，**死在最后一步的自检与回执上，但文件改动已落盘且经复验有效**（3.85M token 白烧）。5 并发则连返工短任务都死（见 §9 额度纪律）。**操作口径**：长任务先拆片（每片 ≤20 次调用、目标产出 ≤1 个文件），并发压到 2～3；派工单必须写"没做完报 `CODER RESULT: PARTIAL`"，并让席位把**自检放在改动之间**而非最后集中做，避免死前未验证。返工一律新开会话＋精确返工单，别 resume 长会话。**副作用实测**：返工死在 2/4 项时，落盘部分是好的（数字修正生效）、未完成部分静默缺失，必须按返工单逐项 grep 复验磁盘，不能信"已发出" |
-
-**⚠️ agnes slug 归一化陷阱（2026-11-06 实测，易反复踩）**：`spawn_subagent` 传入的 `model` 与 relay 实际收到的模型名**可能不一致**——网关侧存在归一化/改写，而报错里列出的可用清单是 relay 侧的声明面。两层不同步时，**清单里看得见的条目不代表可调**，读者极易误判成"清单里有、那就是我传错了"。实测三连（同一轮、同一任务、仅差 slug）：
-
-- `model="agnes-2.5-flash"` ✅ **19.6s 成跑**，4 次工具调用，产出 sha256 与本地重算逐位吻合
-- `model="DeepSeek-V4.1-Flash"`（不带 model 时的默认） ❌ **277s 后 429**，input 53K / output 110 / `numTurns=1`——并发池满，死在第一轮
-- `model="agnes-3.0-flash"` ❌ **4.9s 404**，报错正文 `The model 'agnes-3.0-flash' does not exist`，但错误头 `Model:` 字段与清单里都**写着同一个名字**；本会话另有一次 `agnes-3.0-flash-222` 同样 404，报错正文却变成 `'agnes-3.0-flash'`——**传进去的和报出来的不是一个串**，是归一化而非拼写问题
-
-**纪律**：
-1. 派 agnes 前**先派 30 秒探针**（"读一个文件回 sha256 前 8 位"），成跑再派正式任务；不要靠清单推断可用性。
-2. 404 报错里"清单包含该名字"**不是**反证——那是 relay 声明面，与网关归一化面不同步。
-3. agnes-3.0 在 spawn 通道**截至 2026-11-06 不可达**，需要的走 `agnes-2.5-flash` 或换模型；跨天重测再定。
-
 
 ### 回执契约（2026-11-03，relay 改动实战教训）
 
@@ -282,8 +270,6 @@ maxTurns: 0  → agent_name='qidi-build-plan', current_model_id='step-5-preview-
 
 **实测依据（2026-11-03 relay 观测层 + 会话键统一）**：该轮经历 4 轮 K3.1 审计 + 3 次编码手失败（AMD 池 429、qwen 空回复）。Router 抽验 4 条断言：3 条通过、1 条未达标（V8a 声称 89µs 达到 spec，实际未屏蔽自动 flush）。结论：**抽验能抓确定性错误（数据不对、服务没起），抓不住边界偏差——后者靠第 3 项（Worker 自述缺口）与第 3 层补齐**。
 
-
-
 ### 2026-10-22 资源盘点与角色重排（codely 付费池到期后）
 
 **成本基准（用户口径，deepseek-flash = 1×）**：
@@ -295,13 +281,11 @@ maxTurns: 0  → agent_name='qidi-build-plan', current_model_id='step-5-preview-
 | `codely-core` | **glm-5.3** | **4×** | 质量更好但贵 4 倍，不要当默认 |
 | `GLM-5.3-FLASHX` / `glm-5.3-flash` | GLM-5.3 轻量档 | **1×** | **与 deepseek-flash 同价**，审计首席可放心用（2026-10-22 用户口径） |
 | `kimi-k3` | Kimi K3 | **10×** | 仅关键任务 |
-| `a`agnes-2.5-flash`` / `a`agnes-3.0-flash`` | Agnes | **免费（限时）** | 512K 上下文、10 RPM。**2026-11-04 裁定：能力不足，退出兜底链与审计席**，仅限低风险短任务 |
 
 **实测可用面**（2026-10-22 逐项探测）：
 
 | 资源 | 状态 | 额度 / 限制 |
 |---|---|---|
-| `a`agnes-2.5-flash`` / `a`agnes-3.0-flash`` | ✓ 0.4s / 7.6s | **限时免费**；512K 窗口 / 65K 输出；免费档 10 RPM |
 | codely 别名池 core/flash/basic/air | ✓ 1.7–2.5s | 免费（core 计费 4×） |
 | codely 池 `GLM-5.3-FLASHX` | ✓ 3.4s | 账号池（39640）；**不能作为兜底目标** |
 | ModelScope 魔搭 | ✓ 0.6–1.4s | 3 key × 约 250 魔粒/日 |
@@ -310,60 +294,6 @@ maxTurns: 0  → agent_name='qidi-build-plan', current_model_id='step-5-preview-
 | 52duck / openrouter | ✓ 0.6 / 3.4s | 免费档 |
 | Gemini `gs/*`（11 个） | ✓ 1–40s | 免费档，按日重置 |
 | apigoto 付费档 | △ **每日有推广收益到账**（用户 2026-10-30 告知），额度按天恢复、**会波动**：2026-10-29 全天 `429 Credits不足（余额 0.1 不足 1 元）`，2026-10-30 16:45 实测同一通道 `deepseek-flash` 返回 **200 OK** | 用法：**派活前先打一发小请求验当日可用性**，不要把 apigoto 当稳定线路或兜底目标；欠费日仍会整批 429 |
-
-**Agnes key 池实测（2026-10-22）**：
-
-- 配置里 9 把 key：**5 把文本有效**（主号 / 新2 / 新3 / 新4 / 新5），4 把（图1–图4）是图像模型令牌，
-  对文本模型返回 `401 无效的令牌`，**已按 F14 语义停用**（config 备份 `config.json.bak-agneskeys-*`）。
-- 限流实测：同一把 key 5 秒内连打 12 次 → **12/12 成功**，说明 10 RPM 并非严格硬限（或按账号宽松计）。
-- 规划口径：有效文本 key 5 把 × 10 RPM ≈ **50 RPM 池**；派子代理时**同模型并行不超过 5 个**
-  （每个并行任务会钉住一把 key 的 RPM），批量任务串行。
-- 图像模型（`agnes-image-*` / `agnes-video-*`）需要单独建渠道并用图1–图4 的 key，文本渠道不复用。
-
-**Agnes 3.0 Flash 的 Thinking 模式（实测经 relay 透传可用）**：
-
-```json
-{"model": "a`agnes-3.0-flash`",
- "messages": [{"role": "user", "content": "..."}],
- "chat_template_kwargs": {"enable_thinking": true}}
-```
-
-- 实测：普通调用 7.6s；开 Thinking 后 33.5s 并返回 `reasoning_content`（104 字符）。
-- 适用：复杂调试、重构、多步骤规划、智能体工作流；常规编码不必开（免费档 10 RPM，开了更慢）。
-- 限制：qidicode 的模型条目**没有透传自定义参数的字段**，Thinking 只在脚本/headless/自建调用里可用。
-
-- **上下文口径**：免费档 `agnes-2.5-flash` / `agnes-3.0-flash` 均为 **512K**（输出 65K）；
-  **1M 只属于付费 pro 档**（`agnes-2.5-pro` / `agnes-2.5-pro-beta`，¥3/M 输入、¥6/M 输出）。
-  qidicode 配置里的 context_window 已按 512K（524288）修正。
-
-**Agnes 媒体能力与 Unisound 渠道（2026-10-22 实测）**：
-
-- **Key 池**：10 把中 **8 把有效**（主号 / 新2–新5 / 图1–图3）；`图4` 粘贴后仍 401，需重取。
-  key 是**通用**的（同一把既能调文本也能调图像），"图N" 只是命名习惯。
-- **图像**：用 `agnes-image-2.1-flash` / `agnes-image-2.5-flash`（**限时免费**，1K–4K 全 ¥0）；
-  `agnes-image-2.0-flash` 在本账号**未开通**（所有 key 都返回 404 model_not_found，勿再试）。
-  - 端点：`POST https://api.agnes-ai.cn/v1/images/generations`
-  - 必填 `model` / `prompt` / `size`（如 `1024x1024`）；`response_format` 必须放在 `extra_body` 内
-  - 返回 `data[0].url`（COS 地址），出图实测 < 20s
-- **视频**：`agnes-video-2.5-flash`（**限时免费**，720P）
-  - 创建：`POST /v1/videos`，必填 `model` / `prompt` / `mode`（text|keyframe|reference）/ `size="720P"`，`seconds` 取 "4"–"12"
-  - 轮询：`GET /agnesapi?video_id=<id>&model_name=agnes-video-2.5-flash`，完成后取顶层 `url`
-  - 实测：任务创建成功但免费档**排队严重**（150s 仍 pending），端点偶发 **503**——高负载时段不可依赖
-- **relay 不支持媒体**：`routes/` 下没有 `/v1/images/generations`、`/v1/videos` 路由，图像/视频只能
-  **直连 Agnes**（脚本或自建服务）；要统一入口需给 relay 加透传路由（未做）。
-- **Unisound（讯飞）渠道**：`https://maas-api.unisound.com/v1`，key 标签 `U2`。
-  `/v1/models` 列 29 个模型，但**该 key 只有 `u2-flash` 有权限**（glm-5.3 / kimi-k3 / deepseek-v4.1-flash
-  等一律 404 model_not_found）；已在 relay 里把模型清单收敛为 `u2-flash` 一个。
-
-**Agnes 编程基准（6 题 HumanEval 风格，真实执行判分，2026-10-22）**：
-
-| 配置 | 得分 | 单题耗时 | 结论 |
-|---|---|---|---|
-| `agnes-2.5-flash`（不思考） | **9/10**（10 题复测；6 题小样本 5/6） | **0.9–7.8s** | 简单/常规编码首选，最快 |
-| `agnes-3.0-flash`（不思考） | **9/10**（6 题小样本 6/6） | 1.4–5.4s | 与 2.5 同分，质量相当 |
-| `agnes-3.0-flash` + Thinking | 7/10 | 13–33s | **3 题撞 1200 token 上限被截断**；简单任务不要开 |
-
-纪律：**简单任务不开 Thinking**（更慢且更易截断）；Thinking 只用于规划/调试，且 `max_tokens` 要给到 1500+。
 
 **子代理技能可见性（2026-10-22 最终方案，已实测闭环）**：
 
@@ -383,11 +313,6 @@ maxTurns: 0  → agent_name='qidi-build-plan', current_model_id='step-5-preview-
 注意：`[skills].mode = "essential"` 只收敛**主会话的清单投影**（400+ → 30），
 不限制 `skill()` 按名读盘（工具层仍可加载任意已安装技能）。
 
-**Agnes 接入速查（官方 skill 口径）**：图像 `agnes-image-2.5-flash`（2.1 亦可），
-`size` 用 **`1K`/`2K`/`3K`/`4K` 档位 + `extra_body.ratio`**（2026-10-22 实测：1K+1:1=1024²，2K+1:1=2048²，2K+16:9=2624×1472，各 7–11s；旧像素写法会被吸附——`1024x768` 实际出 1152×864），`response_format` 放 `extra_body`；
-视频 `mode` ∈ {text,keyframe,reference}，**Flash 仅 720P**（基座 720P–2K，支持 reference 视频）；
-官方 401 = **provider key 失效**（与我们媒体路由的 `provider_auth_failed` 归一化一致）。
-
 **角色映射（2026-10-22 起）**：
 
 - **编码手**：`qwen3.8-flash-next-ms-222`（默认，1.8s 稳定）→ `amd-deepseek-v41-flash-222`（真 V4.1，并发易满需重试）→ `codely-flash`（1×）
@@ -401,7 +326,6 @@ maxTurns: 0  → agent_name='qidi-build-plan', current_model_id='step-5-preview-
 - **并发上限 32**，满了返回 `429 concurrency limit (32)`，需重试
 - **偶发坏响应**：`amd/GLM-5.3-Flash` 曾返回字面量字符串 `'None'`
 - **V4.1 与 V4 是独立条目**：`amd/DeepSeek-V4.1-Flash` → served `self-dploy/DeepSeek-V4.1-Flash`；`amd/DeepSeek-V4-Flash` → served `self-dploy/DeepSeek-V4-Flash`。**不得互相顶替**。
-
 
 ### 笔记本侧 AI 工具调用双路径（2026-10-20 用户裁定：**默认走本机**，两条路都留）
 
@@ -488,8 +412,6 @@ maxTurns: 0  → agent_name='qidi-build-plan', current_model_id='step-5-preview-
     - **派编码手别选 Ling 系**：47K token 的首轮 prompt 必被 TPM 拒（实测 3 连败）；`qwen3.8-flash-next-ms-222` 也不行（reasoning 吃掉输出预算，工具调用 JSON 被截断，2 连败）。**可用位实测：`r4-deepseek-v4-1-flash-222`（120 次工具调用/831s 成功）、`codely-flash`（审计可靠，81 次调用）**。
     - Ling 的 `cache_read` 只认 `prompt_cache_hit_tokens` 与 `prompt_tokens_details.cached_tokens`，与 stats 的字段表已对齐。
 13. **台式机（192.168.1.222）显示配置（2026-11-09 修，黑屏排查实录）**：GTX 660 + nvidia-470，显示器 1366x768 经 **DVI-I→VGA 模拟线**连接，**EDID 读不到**（内核 DRM 与 NVIDIA 驱动均报无 EDID）→ 系统只给 1024x768 兜底；强行指定 1920x1080（超显示器能力）屏幕直接"输入不支援"黑屏。**在位解法**：`/etc/X11/xorg.conf.d/10-nvidia-dvi-fix.conf` 手写 Modeline **`1360x768_60.00`（85.50 1360 1424 1536 1792 768 771 777 795 +hsync +vsync）**——**1366 字面宽度时序会被显示器拒绝，1360 才是该档显示器的工厂时序**；并在 `~/.config/monitors.xml`（qidiai）与 `/var/lib/gdm3/.config/monitors.xml`（gdm）钉住 `DVI-I-0 @ 60.015163421630859`，防 mutter 登录时把分辨率"纠正"回 1024x768（驱动 PreferredMode 压不住 mutter）。SSH 排障口径：greeter 的 X 在 `:0`（`sudo -u gdm env DISPLAY=:0 XAUTHORITY=/run/user/120/gdm/Xauthority xrandr`），用户会话在 `:1`；xrandr 输出名是 `DVI-I-0`（NVIDIA 内部名 CRT-0）。根治 = 换 DVI-D 数字线（EDID 可读后全自动）
-
-
 
 ## 12. 构建与测试
 
