@@ -505,3 +505,72 @@ python tools/model-sync/sync_relay_models.py prune --group intern --apply
 | D9 | 中 | 新条目 ctx 默认取同组样本（曾为 1M），可能高估 | 已改为显式 `--ctx`，缺省 128K 并提示 |
 | D12 | 低 | provider 故障时退出码仍为 0 | 未修：已写日志与 `report["errors"]`，后续接监控再加非零退出 |
 | D13 | 低 | 文档闭环命令缺必填参数 | 已修 |
+
+---
+
+## 十四、429 处理策略与上游限流约束
+
+### 14.1 已实测的上游限流约束
+
+| 上游 | 约束 | 维度 | 证据 |
+|---|---|---|---|
+| **ant-ling**（Ling 系） | **QPS 2 次/秒**；同步调用 90s 超时；`thinking.type` 默认 `enabled`（3.0/3.1/3.2 系列默认开深度思考） | **按调用方 IP** | 官方文档 + 对照实验：同 key 同打法（0.2s 间隔连打 3 发），服务器出口 429×3、笔记本出口 200×3；间隔 1.2s 即正常 |
+
+实验记录（2026-11-09，服务器侧）：A 组同 key 连打 3 发全 429；B/D 组 3 把不同 key 各 1 发也全 429；C/E 组拉开间隔后 200。**多配 key 不增加 ant-ling 配额**——限额按 IP，3 把 key 是 3 个独立账号但仍共用出口 IP 的份额。
+
+### 14.2 处理策略：429 直接报错，不重试不降级
+
+`routes/proxy.py`：
+
+```python
+retryable = _key_retry_status(pname)        # 按 provider 取
+_FALLBACK_TRIGGER_STATUS = frozenset({401, 402, 403, 503})   # 已摘掉 429
+```
+
+| 配置 | 语义 |
+|---|---|
+| `provider_retry_status.<name>` | 该 provider 的"换 key 重试"状态集；**未配置者默认 `[401,402,403,429]`（旧行为）**；空列表显式解释为"一个都不重试" |
+| 当前配置 | 仅 `antling: [401,402,403]` |
+
+**为什么 antling 摘掉 429**：限额按 IP，换 key 无益。原逻辑下一次请求最多放大成 4 次上游调用（3 把 key + 跨模型降级），且全部落在同一个已超限的时间窗内——越限流越重试、越重试越限流（`proxy.log` 曾出现 400 行内 305 个 429）。
+
+**为什么默认保留 429**：modelscope 的 3 把 key 是 3 个独立账号，某把日配额耗尽时换一把**确实有用**。所以做成 per-provider，不一刀切。
+
+### 14.3 429 时客户端能看到什么
+
+| 路径 | 行为 |
+|---|---|
+| 非流式 | 透传上游 body + `Retry-After`（白名单） |
+| 流式（占请求约 98%） | `_openai_error` 带 `_safe_upstream_detail(snippet)`：提取 `error.message`、压成一行、**剥掉 request id**、截断 300 字符 |
+
+即客户端能看到 `Rate Limit Exceeded` 这类真实原因，从而区分"被限流"与"模型故障"，按需自行退避。
+
+### 14.4 不要动的 429 路径
+
+| 位置 | 机制 | 原因 |
+|---|---|---|
+| 主账号池 `Retry-After` 预算内等待重发 | 另一套成熟机制，主池不走外部 key 池 |
+| `provider_quota_cooldown` | "全 key 配额耗尽"provider 级冷却 900s。**已加 `429 in retryable` 守卫**——只有真试完全部 key 才冷却，避免单次 QPS 限流误冻 15 分钟 |
+| cline / minicode 通道 | 各自独立的 429 冷却解析 |
+| 视觉回落链 | 已同步摘掉 429，只保留 500/502/503 |
+
+### 14.5 测试
+
+`/opt/codely-relay/tests/test_429_direct_error.py`（11 例）：默认集含 429、override 摘除、TTL 缓存不重复读盘、坏配置退回默认、**非流式 429 只调 1 次 pick_key 且正文含上游原因**、**流式 429 带上游原因 / 剥 request id / 空 body 不崩**、冷却守卫、503 仍降级。
+
+跑法：`cd /opt/codely-relay && sudo env PYTHONPATH=/opt/codely-relay python3 -m unittest discover -s tests`
+
+**本地测试必须凑齐全部模块**：`proxy_core/` 全部 26 个 `.py` + `routes/{proxy,admin,media}.py` + `main.py`，否则 `import routes.proxy` 会失败、测试空转（2026-11-09 实测踩坑：缺 15 个模块时"80/80 通过"是假象）。
+
+### 14.6 排障口令
+
+```bash
+# 某 provider 当前的重试集
+ssh ubuntu@111.231.166.204 "cd /opt/codely-relay && sudo python3 -c "
+import sys; sys.path.insert(0,'.')
+import routes.proxy as p
+print(sorted(p._key_retry_status('antling')))""
+
+# 最近的 429 与"换 key"日志
+sudo grep -E '429|换下一个 key' /opt/codely-relay/proxy.log | tail -30
+```
