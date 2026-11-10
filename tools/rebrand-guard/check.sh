@@ -2,8 +2,9 @@
 #
 # rebrand-guard — rebrand 残留 CI 护栏（T-0111，2026-11-09）
 #
-# 用途：扫描 crates/ 下 Rust 源码中的 rebrand 残留模式，减去「排除清单」（本文件
-#       EXCLUSIONS 数组，逐条带理由），仍有剩余命中 => exit 1（CI 红）。
+# 用途：扫描 crates/ 下 Rust 源码**加上非 rs 的用户可见面（*.md / *.ps1 / *.sh，
+#       T-0116 扩面）**中的 rebrand 残留模式，减去「排除清单」（本文件 EXCLUSIONS
+#       数组，逐条带理由），仍有剩余命中 => exit 1（CI 红）。
 #
 # 跑法：
 #   bash tools/rebrand-guard/check.sh                    # 仓库根自动定位
@@ -21,6 +22,12 @@
 #     后续任务清理一条删一条，**新代码一律不得加入 H 组**；T-0114 已修掉 H-P0 两处**用户可见文案**
 #     （真缺陷，原为最高优先级），剩余条目为 doc/行注释与测试标签。H 组的 LINE_RE 只覆盖 T-0113
 #     新增族，**不含 `grok mcp`**（后者维持零容忍，不因 H 组获得豁免）。
+#   * **非 rs 面（T-0116 扩面）**：`cf-shell/README.md` 被 `cf-shell/src/builtin.rs`
+#     的 `BUNDLED_FILES` 用 `include_str!` **整篇嵌进发布二进制**，安装脚本家族的
+#     `Write-Host`/`echo` 直达用户终端，所以扫描 glob 从 `*.rs` 扩到
+#     `*.rs *.md *.ps1 *.sh`。代价与配套：历史记录（`CHANGELOG.md`、`changelogs/`、
+#     changelog 的 `*.json`）按「历史不改写」整族排除（X01）；扩面暴露的**边界外
+#     既存命中**登记在 I01（契约类）与 H-doc（待清理，只减不加）。
 #   * `supergrok` 族按「已清算文件」豁免（上游档位下发值 / 遥测事件契约 / 历史注释，
 #     逐组理由见 A~E 组）。**清单外的文件命中即红**；清单只能缩短不能加长——新代码
 #     要引入该族字面量应先改文案/改命名，而不是往清单里加文件。
@@ -31,6 +38,12 @@
 # **扫描逻辑每次变动都必须重跑这三式**（R-031）：T-0113 扩命令行示例族后已重跑（种子分别
 # 用 `grok -p`/`grok sessions` 变红、H 组文件内种 `grok dashboard` 仍绿），见
 # docs/orchestra/回执/T-0113.md；T-0114 给 PATTERN 加 \b 族（plugin）后重跑三式（在未登记文件种 `grok plugin install` 变红、种 `supergrok_heavy` 仍绿），见 docs/orchestra/回执/T-0114.md。
+# T-0116 把扫描 glob 从 *.rs 扩到 *.rs/*.md/*.ps1/*.sh 后重跑三式：在未排除的
+# cf-shell/README.md 里种 `grok login` 变红；在未排除的 cf-pager/scripts/install.ps1 里种
+# `grok -p` 变红（I01 只豁免 `grok login`，故这一枚同时证明 .ps1 面确实在扫）；在整族排除的
+# cf-shell/changelogs/*.md 里种同一串 `grok login` 仍绿（证明 X01 生效而非扫描面失效）。
+# 纪律：退出码一律经重定向取（check.sh > log 2>&1; echo $?），用管道会把 $? 变成下游命令的
+# 退出码 => 假绿；种子串含反斜杠时按 R-039 用 chr(92) 构造，否则  被折叠成退格符同样假绿。
 #
 # 依赖：rg（优先）或 GNU grep（回落分支）。CI ubuntu runner 两者皆可。
 
@@ -166,14 +179,48 @@ EXCLUSIONS=(
   'cf-pager/src/app/actions\.rs@@grok (-p|--trust|workspace|dashboard|sessions|agent)'
   'cf-pager/src/app/dispatch/tests/dashboard\.rs@@grok (-p|--trust|workspace|dashboard|sessions|agent)'
   'cf-pager/src/app/dispatch/session/lifecycle\.rs@@grok (-p|--trust|workspace|dashboard|sessions|agent)'
+
+  # ================= T-0116 扩面（*.md / *.ps1 / *.sh）新增组 =================
+  # X01 历史记录面：已发布版本的变更日志是**历史事实**，历史记录不改写——把
+  #     CHANGELOG.md 里的 `grok -p` 改成 `qidi -p` 等于伪造当时发布的命令名。
+  #     cf-shell/CHANGELOG.md（68 处）与 cf-shell/changelogs/<version>.md（22 个文件
+  #     26 处）整族排除；`*.json` 两条为预防性登记（当前扫描面里没有 json changelog，
+  #     沿用 G01 的「预先登记以免后续补扫误伤」写法），命中面若出现即由这两条兜住。
+  'CHANGELOG\.md@@grok'
+  'changelogs/@@grok'
+  'CHANGELOG[^/]*\.json@@grok'
+  'changelog[^/]*\.json@@grok'
+
+  # I01 安装器脚本族的 `grok login`（**契约类**，非待清理）：托管渠道安装器把上游产物
+  #     下载自 grok-build GCS 桶（`${BASE_URL}/grok-<version>-<platform>`）并软链成
+  #     `$BIN_DIR/grok` / `grok.exe`（`~/.grok/bin`），注释里的 `grok login` 指的是
+  #     **该产物自己的命令名**——本仓 `qidi` 的登录口令是 `qidi login`，但安装器不能把
+  #     用户引导去跑一条它并没有放进 PATH 的命令。同族一并原样保留的契约点：`~/.grok`
+  #     运行时家目录、`GROK_DEPLOYMENT_KEY`/`GROK_VERSION`/`GROK_*` 环境域、
+  #     `https://x.ai/cli/*` 安装 URL、grok-build 桶、`# >>> grok installer >>>` 幂等
+  #     标记块（改标记=老用户 shell 配置里的既有块再也匹配不上，会重复追加且无法清理；
+  #     cf-update/tests/test_install_sh.rs 也按 marker 断言）、产物文件名
+  #     `grok-$platform(.exe)`、补全产物 `grok.bash`/`_grok`/`grok.ps1`、内部标识符
+  #     `$GrokDir`/`Read-GrokToken`/`read_grok_token`。用户可见消息里的**产品名**已改
+  #     成 QIDI Code，**命令/文件名**按上述理由不动。
+  'cf-pager/scripts/install[^/]*\.(sh|ps1)@@grok login'
+
+  # H-doc T-0116 待清理登记（**非合法豁免**）：扩面首次暴露的边界外既存命中，不在
+  #     T-0116 的改动清单（README.md + 3 个安装脚本 + 本护栏）内。清理一条删一条，
+  #     新代码一律不得加入。npm 包的命令名是否随 `npm/grok` 目录改名一起清算，待指挥官裁决。
+  'cf-pager/npm/grok/README\.md@@grok (-p|update)'
+  'cf-test-support/README\.md@@grok agent'
+  'cf-shell/skills/help/SKILL\.md@@grok setup'
 )
 
 # --- 扫描：优先 rg，无 rg 用 grep ---------------------------------------------
 scan() {
   if command -v rg >/dev/null 2>&1; then
-    rg --no-heading -n -i -g '*.rs' -e "$PATTERN" "$ROOT" 2>/dev/null
+    # T-0116：非 rs 用户可见面（*.md 文档 / *.ps1 / *.sh 安装脚本）同表扫描
+    rg --no-heading -n -i -g '*.rs' -g '*.md' -g '*.ps1' -g '*.sh' -e "$PATTERN" "$ROOT" 2>/dev/null
   else
-    grep -rn -i -E --include='*.rs' -e "$PATTERN" "$ROOT" 2>/dev/null
+    grep -rn -i -E --include='*.rs' --include='*.md' --include='*.ps1' --include='*.sh' \
+      -e "$PATTERN" "$ROOT" 2>/dev/null
   fi
 }
 
