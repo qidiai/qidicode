@@ -22,7 +22,7 @@
 
 **修订方式**：改完即 commit，信息注明 `AGENTS.md 维护: <触发原因>`；涉及 §10 推送策略等生产纪律的**语义变化**，先经用户确认再落盘。
 
-**最易过时的节**（阅读时带时效意识）：§10 环境硬约束、§11 耗时数值与测试基线、§7/§8/§9 的模型与技能清单。其余章节（文件落位、提交纪律）相对稳定。
+**最易过时的节**（阅读时带时效意识）：§11 环境硬约束、§12 耗时数值与测试基线、§7/§8/§9 的模型与技能清单。其余章节（文件落位、提交纪律）相对稳定。
 
 ---
 
@@ -90,16 +90,16 @@
 - 换会话/新开会话前若有未沉淀结论 → 先 `/flush`
 - **自动兜底**：compact 出错前会自动落盘（`pre_compact_on_error-*.md`），`/flush` 是主动版
 - **关键安心条款**：`cargo clean` / `git clean` / 仓库清理**物理隔离**于 `C:\Users\ASUS\.qidi\`（记忆、会话、技能、配置都在 C 盘，不受任何仓库清理影响）
-- 测试绿门基线见记忆：`reference-qidicode-green-gates`（**2026-11-09 12:50 末次实测**：**cf-shell 5661 passed / 0 failed / 7 ignored**——C 盘热 target + `CARGO_PROFILE_TEST_DEBUG=0`、跳 17 项既有环境失败、12 filtered、178.78s；`terminal::` 双 shell 49/0/0；**cf-chat-state 387 passed / 0 failed**（11-06）；**cf-token-estimation 29 passed / 0 failed**；`cargo check --workspace` 0 errors。**cf-tools 2674/0/7 与 cf-pager 7060/0/6 为 2026-10-19 快照，其后未复测**）——先对照基线再判断"是不是我跑挂了"；跑法与跳过清单见 §12 cf-shell 行
+- 测试绿门基线见记忆：`reference-qidicode-green-gates`（**2026-11-09 12:50 末次实测**：**cf-shell 5661 passed / 0 failed / 7 ignored**——C 盘热 target + `CARGO_PROFILE_TEST_DEBUG=0`、跳 17 项既有环境失败、12 filtered、178.78s；`terminal::` 双 shell 49/0/0；**cf-chat-state 387 passed / 0 failed**（11-06）；**cf-token-estimation 29 passed / 0 failed**；`cargo check --workspace` 0 errors。**cf-tools 2674/0/7 与 cf-pager 7061 总数（见 §12）为 2026-10-19 快照，其后未复测**）——先对照基线再判断"是不是我跑挂了"；跑法与跳过清单见 §12 cf-shell 行
 
 ---
 
 ## 6. 历史遗留与 target 风险
 
-- 根目录除 §1 白名单外均为历史遗留：`tmp_relay/`、`9.22方案/`、`review_tmp/`、`audit-*`、`_show_pages.py`、`gen_*.py`、`patch*.py`、`tender_full.txt`、`temp_*.png`、`build_log*.txt`、`MEMORY_SCOPE.md` 等——**只出不进**
-- ⚠️ `target/debug/` 雷区清单（**2026-11-06 按 §0 维护协议实测修订；原清单为 2026-10-10 事故时点快照，已被推翻**）：
-  - **原列内容实测已不存在**：`target/debug/_archive/`、`target/debug/staging/`、`target/debug/sagent/`、`target/debug/少儿英语小程序/`、`target/debug/quant_deploy_*.zip` 全部无匹配（`ls -d` 逐项探测，2026-11-06），`target/debug/` 现只剩 `build/`、`deps/`、`examples/`、`incremental/` 四项纯 cargo 产物。消失时点与具体命令未取证（推测随某次 `cargo clean` / 磁盘清理被带走，**此半句为推断、非实证**）。
-  - **`target/tmp/` 才是当前真正的用户文件聚集地**：实测 295 个条目（一次性脚本、审计草稿、沙箱、备份），**全部在 `cargo clean` 的销毁半径内**（clean 覆盖整个 `target/`，不只 `debug/`）。与原雷区清单同名可追溯的三处：`target/tmp/contest-plan/_archive_all.py`、`target/tmp/nasal-hack/staging/`、`target/tmp/tcm-kg-audit/staging/`。**"三处"不是全仓残留的上限**——`target/tmp/` 的 295 项未逐一核对归属，勿据此认为其余条目可随意清理。
+- 根目录除 §1 白名单外均为历史遗留：`tmp_relay/`、`review_tmp/`、`audit-*`、`_show_pages.py`、`gen_*.py`、`patch*.py`、`tender_full.txt`、`temp_*.png`、`build_log*.txt`、`_skill_mirror/`、`AGENTS.md.bak-*`、`0` 等——**只出不进**（2026-11-14 实测：`9.22方案/` 与 `MEMORY_SCOPE.md` 已不存在，已从示例清单移除；本清单为示例、非全量）
+- ⚠️ `target/debug/` 雷区清单（**2026-11-06 首修、2026-11-14 复测更新；原清单为 2026-10-10 事故时点快照，已被推翻**）：
+  - **原列内容实测已不存在**：`target/debug/_archive/`、`target/debug/staging/`、`target/debug/sagent/`、`target/debug/少儿英语小程序/`、`target/debug/quant_deploy_*.zip` 全部无匹配（`ls -d` 逐项探测，2026-11-06），**2026-11-14 复测：`target/debug/` 目录已整个不存在**（`ls target/` 只剩 `release/`、`tmp/`、`ttmp/`、`x86_64-unknown-linux-gnu/`）；2026-11-06 曾记录其仅剩 `build/`、`deps/`、`examples/`、`incremental/` 四项纯 cargo 产物。该目录此后被清理的时点与命令未取证（**此半句为推断、非实证**）。
+  - **`target/tmp/` 才是当前真正的用户文件聚集地**：实测 359 个条目（一次性脚本、审计草稿、沙箱、备份），**全部在 `cargo clean` 的销毁半径内**（clean 覆盖整个 `target/`，不只 `debug/`）。与原雷区清单同名可追溯的三处：`target/tmp/contest-plan/_archive_all.py`、`target/tmp/nasal-hack/staging/`、`target/tmp/tcm-kg-audit/staging/`。**"三处"不是全仓残留的上限**——`target/tmp/` 的 359 项未逐一核对归属，勿据此认为其余条目可随意清理。
   - **纪律本身不过期，只是清单要跟着实测走**：①重要文件绝不寄居 `target/`（含 `target/tmp/`）；②**删除任何目录前必须先列出内容确认无用户文件**；③"清 X"类命令一律写成 `cargo clean -p <crate>`，禁止模糊的"清 debug 目录"（详见 §12 磁盘清理硬性规则）；④清理前先确认无 cargo 在跑
 
 ---
@@ -156,10 +156,9 @@ $env:QIDI_AGENT = "pure"; qidi         # 等价
 
 **① `-ms-222` 后缀不代表 ModelScope 直连。** `[model.deepseek-v4-1-flash-1017-ms-222]`
 名字带 ms、`group = "modelscope"`，但 `base_url` 实际是 `https://luyou.qidiai.ltd:8443/v1`。
-**本机所有模型条目都走同一个 luyou 网关，没有"换上游即可并行"这条路**——
-按名字挑"另一个上游"派并行工，只会在同一网关上叠加并发触发 429（实测：T2 用该条目
-与 T1 并行，两个任务一起被挤爆，报错模型名还被归一化成 `amd/DeepSeek-V4.1-Flash`）。
-**要并行只能错开时间（串行）。**
+**本机并非只有 luyou 一个上游（2026-11-14 实测：241 个 `[model.*]` 中 199 条显式 `base_url` 指向 luyou，其余 32 条为 apigoto/sensenova/局域网/官方直连等）**——
+但**不要按名字假设"换上游就能并行"**：实测 T2 与 T1 并行时仍被一起挤爆（报错模型名被归一化成 `amd/DeepSeek-V4.1-Flash`），说明并行取决于条目实际打到哪个上游及其并发/配额。
+**没有核实 `base_url` 之前，当前实践仍是错开时间（串行）最稳。**
 
 **② 项目级 `.qidi/config.toml` 的 `[model.*]` 不进模型目录。** 模型目录唯一来源是
 `ConfigLayers::load()`（`cf-config/src/loader.rs:186-200`），只由 `system_managed` /
@@ -201,7 +200,7 @@ maxTurns: 0  → agent_name='qidi-build-plan', current_model_id='step-5-preview-
 ## 8. Skills（技能）
 
 - 触发：`/<技能名>` 或自然语言触发词（`SkillInfo.when_to_use`）；技能库 `C:\Users\ASUS\.qidi\skills\`
-- **技能库资产状态（2026-10-19 批次3 清理后）**：398 个 SKILL.md（原 432）。已清：6 个 malformed frontmatter、29 组同 scope 重名（删 34 个捆绑副本+4 个改名消歧）、1 个 `Skill.md` 大小写、9 个 BOM、`.bak`/孤立 references 残留；验收五项（malformed/大小写/BOM/重名/总数对账）全过，Essential 投影 29 白名单无损。**回滚备份**：`target/tmp/fix-batch3/skills-backup/`（463 文件，cargo clean 前先转移）。已知残留（记录未处理）：10 个脚本类 BOM（.py/.ps1/.xsd，PowerShell 5.1 的 BOM 有解码语义待单独裁决）、16 个 .bak、`_skill_mirror/`、420→368 个技能缺 triggers/when_to_use（生态缺口）、`handdraw-style` 等 4 个改名的产品显示名待用户复核
+- **技能库资产状态（2026-10-19 批次3 清理后；2026-11-14 复测更新计数）**：401 个 SKILL.md（其中 1 个位于 `.backup-agnes-20261022-*` 备份目录，有效技能 400；原 432）。已清：6 个 malformed frontmatter、29 组同 scope 重名（删 34 个捆绑副本+4 个改名消歧）、1 个 `Skill.md` 大小写、9 个 BOM、`.bak`/孤立 references 残留；验收五项（malformed/大小写/BOM/重名/总数对账）全过，Essential 投影 29 白名单无损。**回滚备份**：`target/tmp/fix-batch3/skills-backup/`（463 文件，cargo clean 前先转移）。已知残留（记录未处理）：10 个脚本类 BOM（.py/.ps1/.xsd，PowerShell 5.1 的 BOM 有解码语义待单独裁决）、18 个 .bak（2026-11-14 复测；新增 bid-review/bid-write 的 `.bak-v46*`）、`_skill_mirror/`（位于仓库根，非技能库）、420→368 个技能缺 triggers/when_to_use（生态缺口）、`handdraw-style` 等 4 个改名的产品显示名待用户复核
 - 技能 frontmatter 可带 `effort:`（枚举含独立 `Max`，见 §7 分层）与 `model:` 覆盖
 - 创建/修改技能用内置 `/create-skill`
 - **子代理技能面（现状；历经 10-16 深挖 → F1/F2R 修复 → 11-07 席位能力补记）**：子代理**能**用技能——工具面含 `skill` 调用工具（`default_qidi_build_toolset()` 内 config.rs:303 接线，F1=362eb07c）+ Essential 投影的基线技能清单（`inject_subagent_baseline_listing` 在真实初始化点 spawn.rs:1011/session_setup.rs:104 调用，F2R=432cb8ee）；危险技能门禁 `subagent_gate.rs` 默认拒 `qwen-image-lowvram`/`pdf-to-word-ocr`/`seal-extractor`/`bid-*`/`wecom-*` 前缀（wecom- = 2026-10-20 v3 决策 1：堵子代理经 wecom-unified 直发微信、绕过 wecom-bridge daemon 审计的外泄面），先于投影作用于 listing 与运行时集。**⚠️ 2026-11-07 席位能力实测补记：`subagent_type="explore"`/`plan` 是只读型、工具面没有终端——派工时写"用 `grep`/`python` 跑某某门禁命令"对它们是无效指令**（席会如实报"无 shell 权限，已改人工复核"并跳过全部机器校验，合肥标书 R2 三席中有两席如此）；需要边读边跑门禁的复核席一律用 `general-purpose`＋`capability_mode="read-write"`（或明确禁止改文件的读写席）；纯只读席的任务书写"按证据行号人工核对，并列出你无法执行的检查项"。内容层兜底：`read_file` 出 workspace 边界被拒，但 `run_terminal_command`+`Get-Content -Encoding UTF8` 可读任意 SKILL.md
@@ -396,7 +395,7 @@ maxTurns: 0  → agent_name='qidi-build-plan', current_model_id='step-5-preview-
 
 1. ~~**本机无 `rg`**；内置 grep 工具在本环境 **100% 返空**~~ → **2026-11-03 已修复**：`rg.exe` 装进 `%USERPROFILE%\.cargo\bin`（该目录在启动期 PATH 内，免重启），内置 grep **实测可用**（搜已跟踪文件 15 行、未跟踪文件 1 行，见 §13）。`git grep` 不再是唯一选择，但注意它**只搜已跟踪文件**——历史上多次误判（"某处没调用"）都源于此盲区，现在用内置 grep 可避免。根因归档：`cf-tools/build.rs` 在 `target_os == "windows"` 时**主动跳过捆绑**并注明 "Users install ripgrep separately"，`grep/ripgrep.rs:169` 运行时回落 PATH 裸名 `rg`。
 2. **PowerShell 不支持 `&&`**（用 `;`）；控制台 GBK 中文乱码 → `Get-Content -Encoding UTF8`。⚠️ **2026-11-03 起工具层 shell 已切换为 Git Bash**（`QIDI_SHELL=bash`，见 §13.2）——工具调用里跑的是 **bash 语法**（`&&`/管道/循环可用），不再是 PowerShell。仅当显式 `QIDI_SHELL=powershell` 时才用本条的 PS 规则。
-3. **禁止递归扫描**：`target/`、`mem-log/`、`tmp_relay/`、`9.22方案/scripts`、`C:\Users\ASUS\.qidi\sessions\`（1.9 万文件）——都会卡死。**会话压缩阈值实测（2026-10-20）**：默认 **85%**（`cf-shell/src/util/config/resolve/compaction.rs:2` `DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT`），优先级 env `QIDI_AUTO_COMPACT_THRESHOLD_PERCENT` > 用户 config `[model.<id>].auto_compact_threshold_percent` / `[session]` > 服务端下发 > 默认；**1M 窗口模型要到 ~85 万 token 才触发压缩**——大窗口下"一天不压缩"属预期（实测 973K 会话确实在越阈后自动压缩）；嫌晚可设 env=60 提前触发；`[skills].subagent_denied_skills` 是**显式替换**非合并（写配置=整体取代默认集）（按需小范围扫可以，全量递归必卡）；**会话归档用 junction 模式**（2026-10-20 首用）：7 天未活动的会话 `Move-Item` 到 `E:\qidi-sessions-archive\<项目>\` + 原位 `mklink /J` 回填——C 盘字节真释放且选择器/`/resume` 无感；归档包带 README+catalog（convention 见 `G:\qidi-sessions-archive\2026-09-18\`）；反向=删 junction（`rmdir` 纯联接勿加 /s）+ move 回
+3. **禁止递归扫描**：`target/`、`mem-log/`、`tmp_relay/`、`C:\Users\ASUS\.qidi\sessions\`（2026-11-14 实测 84,970 个文件，含每会话终端日志）——都会卡死。**会话压缩阈值实测（2026-10-20）**：默认 **85%**（`cf-shell/src/util/config/resolve/compaction.rs:2` `DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT`），优先级 env `QIDI_AUTO_COMPACT_THRESHOLD_PERCENT` > 用户 config `[model.<id>].auto_compact_threshold_percent` / `[session]` > 服务端下发 > 默认；**1M 窗口模型要到 ~85 万 token 才触发压缩**——大窗口下"一天不压缩"属预期（实测 973K 会话确实在越阈后自动压缩）；嫌晚可设 env=60 提前触发；`[skills].subagent_denied_skills` 是**显式替换**非合并（写配置=整体取代默认集）（按需小范围扫可以，全量递归必卡）；**会话归档用 junction 模式**（2026-10-20 首用）：7 天未活动的会话 `Move-Item` 到 `E:\qidi-sessions-archive\<项目>\` + 原位 `mklink /J` 回填——C 盘字节真释放且选择器/`/resume` 无感；归档包带 README+catalog（convention 见 `G:\qidi-sessions-archive\2026-09-18\`）；反向=删 junction（`rmdir` 纯联接勿加 /s）+ move 回
 4. `Format-Table` 输出有缓冲错位——重要判断以具体值/行号为准，勿凭表格位置
 5. `read_file` 只能读 workspace 内文件（C 盘日志用终端 `-Encoding UTF8` 读）
 6. 机器上有 25+ 常驻 python/node 进程（用户其它会话的活）——**绝不擅自杀进程**
@@ -417,25 +416,25 @@ maxTurns: 0  → agent_name='qidi-build-plan', current_model_id='step-5-preview-
 
 | 操作 | 命令 | 耗时/备注 |
 |---|---|---|
-| 出产品 exe | `cargo build --release -p cf-pager-bin --bin qidi -j 4` | 冷 30-90 分钟；有缓存快；**运行中的 qidi.exe 无法覆盖 → 先改名旧 exe（Windows 允许改名不允许覆盖）**。**当前在位 `qidi 0.1.220-alpha.4 (5b601d33)`**（2026-11-09 换装，含 R11-B 模型回落显式告警与 kill 进程树测试；被换下的 `ad405830`（10-25）在 `G:\qidi-exe-backup\qidi-ad405830-20261109-swapped-out.exe`）。换装四步：备份旧→改名旧→拷新→`--version` 验；桌面 `QIDI Code.lnk` 与 `QIDI Code (Pure).lnk` 均指向 `G:\qidicode\target\release\qidi.exe`，已开窗口仍是旧进程需重开。长构建用 WMI 在 Job 外起（§11.17；`nohup`/`&` 无效） |
+| 出产品 exe | `cargo build --release -p cf-pager-bin --bin qidi -j 4` | 冷 30-90 分钟；有缓存快；**运行中的 qidi.exe 无法覆盖 → 先改名旧 exe（Windows 允许改名不允许覆盖）**。**当前在位 `qidi 0.1.220-alpha.4 (25299d4f)`**（2026-11-14 实测 `--version`；exe mtime 2026-11-10 11:10，对应 11-10 10:23 的 25299d4f 提交。11-09 曾换装 5b601d33；被换下的 `ad405830`（10-25）在 `G:\qidi-exe-backup\qidi-ad405830-20261109-swapped-out.exe`）。换装四步：备份旧→改名旧→拷新→`--version` 验；桌面 `QIDI Code.lnk` 与 `QIDI Code (Pure).lnk` 均指向 `G:\qidicode\target\release\qidi.exe`，已开窗口仍是旧进程需重开。长构建用 WMI 在 Job 外起（§11.17；`nohup`/`&` 无效） |
 | cf-memory 测试 | `cargo test -p cf-memory --lib` | ~2-10 分钟 |
 | **cf-shell 测试** | `CARGO_TARGET_DIR='C:\qidi-cfshell-test' CARGO_PROFILE_TEST_DEBUG=0 cargo test -p cf-shell --lib -j 4 -- --skip A --skip B`（Git Bash 写法；PowerShell 等价写法用 `$env:` 前缀） | **热缓存全量 ~2.5–3 分钟；基线 5661 passed / 0 failed / 7 ignored（2026-11-09 12:50，12 filtered，178.78s）**。`DEBUG=0` 是内存 OOM 解药（本机 16GB，cf-shell 测试二进制直跑必 OOM）。**既有环境失败 17 项按名跳过、勿当回归上报也勿改数字**：`cli_models::tests::resolve_*` 全组（本机预置多枚 API key 必败，kimi-k3-moonshot 条目 env 探针翻转，测试注释有载该机制）、`auth_method::tests::enterprise_byok_config_does_not_require_login`、`agent::config::tests::has_own_credentials_guards_session_vs_external_key`、`acp_session::cancel_running_task_tests::persist_ack_waits_for_disk_flush_before_success`（栈溢出会**中断整个 harness**）、`drain_finished_thread_returns_immediately`（负载敏感 flaky）等；或 `cargo test -p cf-shell --lib mvp_agent::` 过滤跑。**两个易踩点**：① `--skip` 必须用 `--` 与 cargo 参数分隔，否则报 `unexpected argument` 并在 2 秒内退出（**看似失败实则一条测试都没跑**）；② 工具层 shell 是 Git Bash（§11.2），`$env:` 写法不生效。G 盘 target 直跑会 OOM，一律 C 盘热 target（跑前看 C 盘余量，见本节末） |
 | cf-chat-state 测试 | `cargo test -p cf-chat-state --lib`（G 盘直跑） | G 盘冷编（禁 sccache）~21 分钟；基线 **387 passed / 0 failed**（2026-11-06 实测）。2026-10-04 曾报 G 盘链接确定性挂起（link.exe ~369MB 零 I/O 冻结，两次复现），10-09 复测未复现（冷编 21m22s 正常完成）；若再现挂起，改用 C 盘热 target 方案（同 cf-shell 行） |
-| **cf-pager 测试** | ⚠️ G 盘冷链**严重偏离旧记载**（2026-10-04 实测 >90 分钟未完成，pdb 1.6GB 链接为瓶颈）→ **一律用 C 盘热 target 方案**（同 cf-shell 行） | C 盘热缓存 ~40 分钟；基线 **7055 passed + 6 ignored / 0 failed**（2026-10-19 批次1修复后实测，7061 总数；旧值 7033 作废）——**必须加 `$env:QIDI_FORCE_LEGACY_CONSOLE='0'`**：旧记载"53 预先存在字形失败"已作废（根因=legacy OEM 代码页遗留，非环境字体）；另注意既有 flaky：`needs_animation_gates_prompt_history_tick_delivery`（时序敏感，隔离重跑即过） |
+| **cf-pager 测试** | ⚠️ G 盘冷链**严重偏离旧记载**（2026-10-04 实测 >90 分钟未完成，pdb 1.6GB 链接为瓶颈）→ **一律用 C 盘热 target 方案**（同 cf-shell 行） | C 盘热缓存 ~40 分钟；基线 **7055 passed + 6 ignored / 0 failed**（2026-10-19 批次1修复后实测，7061 总数；旧值 7033 作废）——**必须加 `QIDI_FORCE_LEGACY_CONSOLE=0`（Git Bash；PowerShell 写法 `$env:QIDI_FORCE_LEGACY_CONSOLE='0'`）**：旧记载"53 预先存在字形失败"已作废（根因=legacy OEM 代码页遗留，非环境字体）；另注意既有 flaky：`needs_animation_gates_prompt_history_tick_delivery`（时序敏感，隔离重跑即过） |
 | 快速全局校验 | `cargo check --workspace` | 0 errors 为过 |
 | **macOS 构建** | `.github/workflows/ci.yml` 的 macos-build job（直推 main 自动触发，`git push origin feat/xxx:main`） | aarch64-apple-darwin 产物挂 artifact `qidi-macos-arm64`（~59MB）可下载；libc 依赖门教训（b507ae61）：依赖 cfg 不得比代码使用面窄（`cfg(unix)` ⊃ macos） |
 | **ai-bridge 多工具桥** | Hub `http://127.0.0.1:9800`（`/api/dispatch` 等，鉴权 token=用户级环境变量 `AI_BRIDGE_TOKEN`） | claude-code 与 opencode 适配器已改 **stdin 传参**（2026-10-14——arg 模式多行长文本丢失实锤）；opencode 已注册免费模型 `opencode-go/deepseek-v4-flash`；开关状态在 switches.json（`/api/toggle`）；Hub 挂了用 WMI 拉起（`Win32_Process.Create`，脱离 Job Object）；**dispatch 是外部工具委派**（把任务交给 claude-code/opencode 等外部 CLI），**不属于 qidicode 子代理机制、不受 `MAX_SUBAGENT_DEPTH` 约束**——因此 max depth=1 拦得住原生 `spawn_subagent`，拦不住 MCP 派发；**勿把 dispatch 当作嵌套 spawn 通道**（无 depth 链、无父子会话生命周期、无子代理工具面投影）。⚠️ **空返回不等于成功**：dispatch 无内容返回时按失败处置并核对 `/api/logs`（2026-10-19 实测，Hub 侧尚无可区分的错误码）。**2026-11-05 追加实测（dispatch 通道能力边界）**：① **长任务静默失败**——task+context 超过一定长度后 CLI 收完不干活，hub 日志 `recordTokens: cli:X {"input":N,"output":0}` 即假成功（qoder 189 输入/0 输出、workbuddy 605 输入/0 输出 两例，文件零改动）；② **小切片可靠**——单文件、步骤明确的切片任务（如"改这一个文件的三件事"）workbuddy 98-258s 内正确落地（bootstrap.ps1/sh 两片全对）；③ **qoder 通道当日不可用**（探针与实任务双假成功）；④ 派工后**必须核实战果**（git status/diff 实证），不能信 task_status 的 done；⑤ dispatch 适合「小而具体」的切片，大任务要么拆片要么走 spawn 子代理。**2026-11-06 追加实测（A3 五片审计轮，5/5 片复盘）**：⑥ **workbuddy 适配器仍 `inputMode:"arg"`**（tools.json：`codebuddy -p {{task}}`；hub `server.js:802` 拼 `## 上下文\n{context}\n\n## 任务\n{task}` 后经 cli-adapter `spawn(shell:false)` 传参）——**首个换行后全文丢失**（实证：CodeBuddy 会话只收到字面 `## 上下文`，模型礼貌回复"消息不完整"；claude-code/opencode 2026-10-14 改 stdin 时 workbuddy 漏修）。**解法：派工 task 写成单行指针**——规格全文落盘 + 绝对路径指引编码手 Read，多行任务必假成功；⑦ hub 异步任务 **600s SIGTERM 后盘上产物仍可能完整**（五片同型：报告已含 `CODER RESULT: DONE` 才被杀）——`task_status` 的 done / `0 tokens` / SIGTERM 文案**均不可作成败判据**，只认盘上报告文件 + `git status` 零改动实证 |
 | **playwright（MCP 25 工具 + 内置 5 `browser_*`）** | 2026-10-19 实测：枚举自洽（25=宣称数）、内置 5 工具全链路（导航/快照/读/点击/输入提交/错误路径）全部达成、错误路径报错清晰 | **⚠️ 双上下文陷阱：MCP 面 `playwright__*` 与内置 `browser_*` 操作两个完全隔离的浏览器上下文**——一面导航另一面不可见，带登录态/页面状态的任务严禁混用（静默错乱）；跳转后首次调用偶发 `Cannot find context with specified id`（~25%，操作实际均成功，重试即过）；**⚠️ 用完必自查：内置 `browser_*` 的 headless 会话不会自动回收（F9 / §11 第 15 条），任务结束前先跑清理命令** |
 | **P1 缺陷台账（2026-10-19 全面测试发现；批次1修复 commit `45828f22`+`69677775`）** | **五项全部已修**：①grep 静默返空→错误可见化（spawn 失败文本附带 `RG_UNAVAILABLE_NOTICE`；rg 已于 2026-11-03 装好，见 §11.1，捆绑根治不再需要）②冒号族广告即败→registry 归一化查找（含 `tool_identity` 残肢，7 常量全部恢复可调用）④headless `--worktree` 静默失效→显式报错退出 ③`capability_mode=read-only/execute` 不禁 write→`5c110091` 根治（F4：`capability_mode.allows_write()` 传给 builder 的 `write_file_enabled`，抑制默认 `OpenCodeWriteTool` 回填注入）⑤headless 浏览器会话泄漏→`1fa821e8` 修复（每进程一浏览器+退出杀 Edge 进程树+删 `%TEMP%\qidi-browser-*`；**纪律仍在**：用完浏览器工具须按 §11.15 自查清理） | 规格与批次见 `docs/fix-plans/2026-10-19-缺陷修复方案.md`；F8 Dashboard 代理类型选择已随批次1落地（Alt+A） |
-| 清理 | `cargo clean` | 先备份 `target/release/qidi.exe` 到 `G:\qidi-exe-backup\`；**注意 §6 雷区清单（2026-11-06 实测修订：target/debug 已只剩纯 cargo 产物，用户文件残留现聚集在 `target/tmp/`）** |
+| 清理 | `cargo clean` | 先备份 `target/release/qidi.exe` 到 `G:\qidi-exe-backup\`；**注意 §6 雷区清单（2026-11-14 实测修订：`target/debug/` 目录当前不存在；用户文件残留聚集在 `target/tmp/`，359 个条目）** |
 
-⚠️ **磁盘清理硬性规则（2026-10-10 事故后强制，对所有编码手通用）**：target/debug 下**曾**混有大量历史用户文件（`_archive/`、`staging/`、`sagent/`、`少儿英语小程序/`、`quant_deploy_*.zip` 等——2026-10-10 被 DeepSeek 按"清 debug"指令**整目录删除后丢失**，无备份，仅部分有外部副本。**2026-11-06 实测勘误**：上述 target/debug 清单已全部不存在，残留现聚集在 `target/tmp/`（295 项，同样在销毁半径内）——清单以 §6 的实测口径为准）。**规则本身不过期**：
+⚠️ **磁盘清理硬性规则（2026-10-10 事故后强制，对所有编码手通用）**：target/debug 下**曾**混有大量历史用户文件（`_archive/`、`staging/`、`sagent/`、`少儿英语小程序/`、`quant_deploy_*.zip` 等——2026-10-10 被 DeepSeek 按"清 debug"指令**整目录删除后丢失**，无备份，仅部分有外部副本。**2026-11-06 实测勘误**：上述 target/debug 清单已全部不存在，残留现聚集在 `target/tmp/`（2026-11-14 实测 359 项，同样在销毁半径内）——清单以 §6 的实测口径为准）。**规则本身不过期**：
 1. **"清 X"类命令一律写为 `cargo clean -p <crate>`**（只删包内产物）——绝不写模糊的"清 debug 目录"
 2. **删除任何目录前必须先 `Get-ChildItem` 列出内容确认无用户文件**——发现 §6 列名文件立即排除并上报指挥官
 3. **编码手任务书模板**：磁盘清理指令必须附带排除清单（"清除 cargo 托管产物，保留 _archive/staging/sagent 等用户文件"）
 4. **违反后果**：不可恢复丢失（Remove-Item -Force 不走回收站；HDD 未覆盖前 winfr 可部分捞回但不可依赖）
 
-注意：cf-shell 的 **test profile** 在 G 盘 target 直跑会 OOM——一律走上面的 C 盘热 target 方案（**每次跑前手动设** `$env:CARGO_PROFILE_TEST_DEBUG='0'`——未持久化到用户环境变量，规范命令行见上表 cf-shell 行）。
+注意：cf-shell 的 **test profile** 在 G 盘 target 直跑会 OOM——一律走上面的 C 盘热 target 方案（**每次跑前手动设** `CARGO_PROFILE_TEST_DEBUG=0`（Git Bash；PowerShell 写法 `$env:CARGO_PROFILE_TEST_DEBUG='0'`）——未持久化到用户环境变量，规范命令行见上表 cf-shell 行）。
 ⚠️ **C 盘热 target 会无界增长**（2026-10-06 实测：`C:\qidi-cfshell-test` 累积 **44GB** 构建产物把 C: 盘填满到 0 bytes，cf-shell 测试编译报 `rustc-LLVM ERROR: IO failure on output stream: no space on device`）→ 每次跑前 `Get-PSDrive C` 看余量，低于 ~20GB 先清该目录（纯构建产物，可整目录删；cf-shell 冷重建 ~2 分钟）。带 `CARGO_PROFILE_TEST_DEBUG='0'` 时增量产物很小，44GB 是历史 debug 全量残留。**2026-10-19 实测更新**：该目录达 **72.1GB**（构成：`debug/incremental/` **47.2GB ≈65%**、`debug/deps/` 23.3GB、`debug/build/` 2.5GB）——**`incremental/` 是增量编译缓存，删除后 cargo 自动重建且不动 deps 热缓存，是精准清理首选**（当日经 §6 雷区守卫扫描后删除，回收 45.5GB，C: 56.1→101.5GB；删除前必须复扫 `_archive/staging/sagent/quant_deploy*/少儿英语*/*.zip` 雷区，且确认无 cargo 在跑）。
 
 14. **upstream（SMB 基线）使用注意**（2026-10-05 实测）：① `git fetch upstream` 会报 "shallow roots are not allowed to be updated"（浅历史纠缠），**读上游更新改用直读**：`git --git-dir='\\192.168.1.222\程序开发\grok-build-upstream\.git' log/diff ...`（SMB 上可执行，慢但可用）；② 上游是 monorepo 镜像（提交均称 "Synced from monorepo"，每周 1-3 次）；③ 上游 crate 命名为 `xai-grok-*`，我们 7-25 已 rebrand 为 `cf-*`——**路径全不同，直接 merge 不可行**，同步只能按主题 cherry-pick + 手工改名适配；④ fork（2026-07-19）以来从未同步过上游；⑤ **定位声明（2026-10-05 用户确认）：上游为低频情报参考源、非合并目标**——分叉已深且双向加速演进，仅安全类修复（RUSTSEC/依赖漏洞）值得定期扫一眼，功能类改进一律以我们自己的设计与实现为准
@@ -484,7 +483,7 @@ maxTurns: 0  → agent_name='qidi-build-plan', current_model_id='step-5-preview-
 | 状态 | 工具 | 说明 |
 |---|---|---|
 | ✅ 真可用 | `git` `gh` `python` `node` `cargo` `rustc` `tar` `tree` `ssh` `scp` `docker` `kubectl` | 裸名可调 |
-| ✅ **2026-11-03 新增** | `rg`（`.cargo\bin`）、`.shims` 20 件（jq/xxd/sha256sum/base64/sed/awk/diff/file/unzip/patch/perl/openssl/cygpath 等） | 需重启 qidi 后 `.shims` 生效 |
+| ✅ **2026-11-03 新增** | `rg`（`.cargo\bin`）、`.shims` 20 个第三方工具 shim（jq/xxd/sha256sum/base64/sed/awk/diff/file/unzip/patch/perl/openssl/cygpath 等；另有 2026-11-08 新增的 6 个 qidi 启动包装器 `qidi`/`qidi.cmd`/`qidi-local`/`qidi-local.cmd`/`qidi-pure`/`qidi-pure.cmd`） | 需重启 qidi 后 `.shims` 生效 |
 | ⚠️ **别名陷阱** | `curl` 必须写 `curl.exe`；`wget` **根本不存在**（只有 PS 别名）；`bash` 裸名 → `C:\Windows\system32\bash.exe`（WSL，会卡住） | 见 13.3 |
 | ❌ 仍缺 | `fd` `sqlite3` `7z` `uv` `bat` `delta` | 非阻塞项 |
 
