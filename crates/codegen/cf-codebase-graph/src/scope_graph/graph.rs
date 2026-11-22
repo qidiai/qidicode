@@ -740,6 +740,15 @@ impl ScopeGraphIndex {
 
     /// Check if a file's content has changed based on mtime/size.
     /// Returns true if the file is stale (changed or missing).
+    ///
+    /// ⚠️ `path` is used **both** as the index key and as the disk probe, and
+    /// every key in a fast-built index is root-relative
+    /// (`to_relative_path`, `manager/builder.rs`). A relative key therefore
+    /// resolves against the **process CWD**, not the workspace — under
+    /// `cargo test` that is the crate directory, which silently compares a
+    /// different file that happens to share the relative path. Callers that
+    /// hold an index key must probe the root-anchored path instead:
+    /// `get_file_meta(key)` + `FileMeta::is_stale(root.join(key))`.
     pub fn is_file_stale(&self, path: &Path) -> bool {
         let path_str = path.to_string_lossy();
         match self

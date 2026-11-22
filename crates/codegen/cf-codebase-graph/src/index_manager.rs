@@ -147,10 +147,11 @@ pub enum IndexCommand {
     },
     /// Background refresh: reindex stale/new files discovered in background
     BackgroundRefresh {
-        /// Files that need reindexing (stale or new)
-        stale_files: Vec<String>,
+        /// Files that need reindexing (stale or new). **Absolute** paths —
+        /// `reindex_file` re-derives the index key via `to_relative_path`.
+        stale_files: Vec<PathBuf>,
         /// Files that were deleted
-        deleted_files: Vec<String>,
+        deleted_files: Vec<PathBuf>,
     },
     /// Get the number of indexed files (lightweight, no clone)
     GetFileCount(tokio::sync::oneshot::Sender<usize>),
@@ -1097,21 +1098,23 @@ impl IndexManager {
     }
 
     /// Process background refresh results.
-    fn process_background_refresh(&mut self, stale_files: Vec<String>, deleted_files: Vec<String>) {
+    ///
+    /// Both lists carry **absolute** paths; `reindex_file` / `remove_file`
+    /// re-derive the index key via `to_relative_path`.
+    fn process_background_refresh(&mut self, stale_files: Vec<PathBuf>, deleted_files: Vec<PathBuf>) {
         let start = Instant::now();
         let stale_count = stale_files.len();
         let deleted_count = deleted_files.len();
 
         // Remove deleted files
-        for path in deleted_files {
-            Arc::make_mut(&mut self.index).remove_file(Path::new(&path));
+        for path in &deleted_files {
+            Arc::make_mut(&mut self.index).remove_file(path);
         }
 
         // Reindex stale files
-        for path in stale_files {
-            let path_ref = Path::new(&path);
-            if self.registry.is_supported(path_ref) {
-                self.reindex_file(path_ref);
+        for path in &stale_files {
+            if self.registry.is_supported(path) {
+                self.reindex_file(path);
             }
         }
 
@@ -1345,13 +1348,19 @@ fn background_index_refresh(
     let (stale_from_cache, deleted): (Vec<_>, Vec<_>) = cached_data
         .par_iter()
         .filter_map(|(path, cached_meta)| {
-            let path_ref = Path::new(path);
-            if cached_meta.is_stale(path_ref) {
+            // Index keys are **root-relative** (that is what the builder
+            // stores), so a bare `Path::new(path)` handed to `fs::metadata`
+            // resolves against the process CWD instead of the workspace.
+            // Anchor to `root_path` and emit the anchored path, so
+            // `process_background_refresh` -> `reindex_file` re-derives the
+            // very same key via `to_relative_path`.
+            let path_ref = anchored(&root_path, path);
+            if cached_meta.is_stale(&path_ref) {
                 // Check if file exists or is deleted
                 if path_ref.exists() {
-                    Some((Some(path.clone()), None)) // Stale
+                    Some((Some(path_ref), None)) // Stale
                 } else {
-                    Some((None, Some(path.clone()))) // Deleted
+                    Some((None, Some(path_ref))) // Deleted
                 }
             } else {
                 None // Up to date
@@ -1387,10 +1396,13 @@ fn background_index_refresh(
     );
 
     // Phase 2: Walk filesystem to find new files (not in cache)
+    // `cached_set` holds **relative** index keys while the walker yields
+    // absolute paths — compare like with like (anchored), otherwise every
+    // cached file reads as "new" and the whole tree is reindexed on launch.
     let cached_set: HashSet<&str> = cached_data.iter().map(|(p, _)| p.as_str()).collect();
     let registry = crate::languages::LanguageRegistry::new();
 
-    let new_files: Vec<String> = ignore::WalkBuilder::new(&root_path)
+    let new_files: Vec<PathBuf> = ignore::WalkBuilder::new(&root_path)
         .hidden(true) // Skip hidden files/dirs
         .git_ignore(true) // Respect .gitignore
         .git_global(true)
@@ -1399,8 +1411,11 @@ fn background_index_refresh(
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().map(|ft| ft.is_file()).unwrap_or(false))
         .filter(|e| registry.is_supported(e.path()))
-        .filter(|e| !cached_set.contains(e.path().to_string_lossy().as_ref()))
-        .map(|e| e.path().to_string_lossy().into_owned())
+        .map(|e| e.path().to_path_buf())
+        .filter(|p| {
+            let rel = to_relative_path(&root_path, p);
+            !cached_set.contains(rel.to_string_lossy().as_ref())
+        })
         .collect();
 
     let walk_elapsed = start.elapsed() - stat_elapsed;
@@ -1591,6 +1606,22 @@ fn is_binary_file(path: &Path) -> bool {
         return false;
     };
     buf[..n].contains(&0)
+}
+
+/// Anchor an index key to the workspace root.
+///
+/// Every key in a fast-built index is root-relative (`to_relative_path`), so
+/// it is **not** a filesystem path: `fs::metadata("src\lib.rs")` resolves
+/// against the process CWD (under `cargo test` that is the crate directory),
+/// which silently points at a different file that happens to share the
+/// relative path. Absolute keys are passed through untouched.
+fn anchored(root: &Path, key: &str) -> PathBuf {
+    let p = Path::new(key);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        root.join(p)
+    }
 }
 
 /// Check if a path is under a hidden directory (component starting with `.`).

@@ -187,19 +187,40 @@ impl GraphSymbolBackend {
 
     /// §四.1: single-file incremental reindex on staleness (mtime/size check
     /// lives in the snapshot); the current snapshot still serves queries.
+    ///
+    /// `key` is an **index key**, not a filesystem path: the fast builder
+    /// stores `to_relative_path(root, walked_path)` (`manager/builder.rs`),
+    /// so it is root-relative with native separators. Handing it straight to
+    /// `fs::metadata` resolves it against the **process CWD** — under
+    /// `cargo test` that is the crate directory, so a different file that
+    /// happens to share the relative path (`src\lib.rs`) compares as stale and
+    /// gets reindexed *over the queried file's slot*. The index then answers
+    /// `outline` from one file and `find` from another (the two query paths
+    /// disagree on the very same key). Anchor first, then probe the disk.
     fn refresh_if_stale(&self, handle: &Arc<IndexManagerHandle>, key: &Path) {
         let Ok(snapshot) = handle.get_snapshot() else {
             return;
         };
-        // `has_file_meta`, not `is_indexed`: the fast builder never fills
-        // `graphs`, so `is_indexed` is false for every real index (slice B1
-        // finding) and staleness-driven reindex would never fire.
-        if snapshot.has_file_meta(key) && snapshot.is_file_stale(key) {
+        // `get_file_meta`, not `is_file_stale`: the latter takes a single path
+        // and uses it both as the index key and as the disk probe, which is
+        // exactly the conflation that caused the bug. Look the cached meta up
+        // by key, compare against the root-anchored path.
+        let Some(cached) = snapshot.get_file_meta(&key.to_string_lossy()) else {
+            return;
+        };
+        let fs_path = if key.is_absolute() {
+            key.to_path_buf()
+        } else {
+            self.root.join(key)
+        };
+        if cached.is_stale(&fs_path) {
             tracing::debug!(
                 path = % key.display(),
                 "symbol index stale -> sending single-file reindex event"
             );
-            let _ = handle.send_event(FileEvent::modified(key.to_path_buf()));
+            // Send the **absolute** path — `reindex_file` re-derives the index
+            // key from it via `to_relative_path`, so the key stays stable.
+            let _ = handle.send_event(FileEvent::modified(fs_path));
         }
     }
 
