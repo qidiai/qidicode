@@ -260,6 +260,23 @@ mod tests {
         assert_eq!(estimate_tokens(&"x".repeat(4000)), 1000);
     }
 
+    /// Regression lock: [`estimate_tokens`] divides **bytes**, not runes
+    /// (`char`s). Every other case in this module feeds it pure ASCII,
+    /// where `s.len() == s.chars().count()`, so swapping the
+    /// implementation to a rune count would keep all of them green while
+    /// silently cutting CJK estimates to a third (UTF-8 Han is 3 bytes/字,
+    /// so bytes/4 prices 0.75 token/字 vs 0.25 under a rune count). These
+    /// assertions pin the byte semantics for multi-byte input.
+    #[test]
+    fn estimate_tokens_counts_bytes_not_runes() {
+        // "你好你好" = 4 chars × 3 UTF-8 bytes = 12 bytes -> 12 / 4 = 3.
+        // A rune-count implementation would report 4 / 4 = 1.
+        assert_eq!(estimate_tokens("你好你好"), 3);
+        // Same byte length, same price: the heuristic is byte-length driven,
+        // script-independent.
+        assert_eq!(estimate_tokens("你好你好"), estimate_tokens("aaaaaaaaaaaa"));
+    }
+
     #[test]
     fn cjk_ratio_constants_expose_the_tunable() {
         // Locks the current tuning surface; re-tuning against a real
