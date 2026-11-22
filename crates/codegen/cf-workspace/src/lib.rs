@@ -16,6 +16,8 @@ pub mod discovery;
 pub mod envrc;
 pub mod error;
 pub mod file_system;
+// Phase 1 symbol tools: IndexManager-backed SymbolBackend impl (§二.4 cache path).
+pub mod symbol_backend;
 pub mod folder_trust;
 pub mod foreign_sessions;
 pub mod fs_notify;

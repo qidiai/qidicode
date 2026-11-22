@@ -10,6 +10,7 @@ pub mod opencode;
 pub mod read_file;
 pub mod search_tool;
 pub mod skills;
+pub mod symbols;
 pub mod task_output;
 pub mod browser;
 pub mod think;

@@ -63,6 +63,7 @@ async fn bridge_with_skill_names(names: &[&str]) -> crate::tools::bridge::ToolBr
         web_search_config: Default::default(),
         web_fetch_config: Default::default(),
         lsp: None,
+        symbols: None,
         image_gen_config: Default::default(),
         video_gen_config: Default::default(),
         app_builder_deployer_config: Default::default(),

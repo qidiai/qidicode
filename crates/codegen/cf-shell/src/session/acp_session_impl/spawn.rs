@@ -910,6 +910,7 @@ pub(crate) async fn spawn_session_actor(
         context_window_tokens,
         prompt_working_directory: prompt_display_cwd.clone(),
         lsp: tool_context.lsp.clone(),
+        symbols: tool_context.symbols.clone(),
         plugin_registry: plugin_registry.clone(),
         api_key_provider: api_key_provider.clone(),
         attribution_callback: attribution_callback_for_spec,

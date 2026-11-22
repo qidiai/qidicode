@@ -322,6 +322,13 @@ pub struct SessionContext {
     /// passed to every session. Same pattern as `fs` and `backend`.
     /// When `Some`, inserted into `Resources` so `LspTool` can use it.
     pub lsp: Option<std::sync::Arc<dyn crate::implementations::lsp::LspBackend>>,
+    /// Optional code-graph symbol backend (Phase 1). Injected by the shell only
+    /// when the enable gate (`QIDI_SYMBOL_TOOLS` / `[features] symbol_tools`)
+    /// passes **and** the repository passes the file-count gate. `None` means the
+    /// `symbol_*` tools must answer with an explicit "not enabled" hint, never a
+    /// silent empty result. Spec:
+    /// docs/fix-plans/2026-11-22-codebase-graph-phase1-spec.md §二.3.
+    pub symbols: Option<std::sync::Arc<dyn crate::implementations::symbols::SymbolBackend>>,
     /// Optional image generation configuration. When `Enabled`, an `ImageGenClient`
     /// is created and injected into `Resources` so the `image_gen` tool can
     /// call the xAI Imagine API. When `Disabled` (default), the tool is not
@@ -2314,6 +2321,7 @@ mod tests {
             web_fetch_config:
                 crate::implementations::qidi_build::web_fetch::WebFetchConfig::default(),
             lsp: None,
+            symbols: None,
             image_gen_config:
                 crate::implementations::qidi_build::image_gen::ImageGenConfig::default(),
             video_gen_config:

@@ -3350,6 +3350,38 @@ impl MvpAgent {
                 tool_ctx.lsp = Some(adapter as std::sync::Arc<dyn LspBackend>);
             }
         }
+        // ------------------------------------------------------------------
+        // Symbol tools (code-graph) — Phase 1 slice A.
+        // Spec: docs/fix-plans/2026-11-22-codebase-graph-phase1-spec.md
+        //
+        // Gate order (§二.3 then §二.5):
+        //   1. enable flag: QIDI_SYMBOL_TOOLS / [features] symbol_tools (default off)
+        //   2. file-count gate: `git ls-files` indexable sources > 8000 -> skip
+        // Only then is a backend assembled — and it is **lazy**: assembling it
+        // spawns no process and builds no index (that starts on the first
+        // `symbol_*` query). This is deliberately different from the eager
+        // `adapter.ensure_started_background()` used for LSP above.
+        // Cache path is forced to grok_home inside
+        // `GraphSymbolBackend::for_workspace` (get_index_cache_path) — never the
+        // engine default `<repo root>/.goto_index.bin` (§二.4).
+        // ------------------------------------------------------------------
+        if tool_ctx.symbols.is_none() && self.cfg.borrow().resolve_symbol_tools() {
+            let gate =
+                cf_tools::implementations::symbols::symbol_tools_gate(tool_ctx.cwd.as_path());
+            if gate.is_allowed() {
+                let backend = cf_workspace::symbol_backend::GraphSymbolBackend::for_workspace(
+                    tool_ctx.cwd.as_path(),
+                );
+                tool_ctx.symbols = Some(std::sync::Arc::new(backend)
+                    as std::sync::Arc<dyn cf_tools::implementations::symbols::SymbolBackend>);
+            } else {
+                tracing::warn!(
+                    cwd = % tool_ctx.cwd.as_path().display(),
+                    reason = % gate.refusal_reason().unwrap_or_default(),
+                    "symbol tools requested but the backend was not assembled"
+                );
+            }
+        }
         let inference_idle_timeout_secs = {
             let models = self.models_manager.models();
             let cfg = self.cfg.borrow();

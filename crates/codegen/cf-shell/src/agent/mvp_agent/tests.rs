@@ -1200,6 +1200,7 @@ async fn file_toolset_override_e2e_to_finalized_toolset() {
         web_search_config: cf_tools::implementations::web_search::WebSearchConfig::default(),
         web_fetch_config: Default::default(),
         lsp: None,
+        symbols: None,
         image_gen_config: cf_tools::implementations::qidi_build::image_gen::ImageGenConfig::default(),
         video_gen_config: cf_tools::implementations::qidi_build::video_gen::VideoGenConfig::default(),
         app_builder_deployer_config: cf_tools::implementations::qidi_build::deploy_app::AppBuilderDeployerConfig::default(),

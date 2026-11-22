@@ -93,6 +93,7 @@ pub struct AgentBuilder {
     backend_search: bool,
     web_fetch_config: cf_tools::implementations::qidi_build::web_fetch::WebFetchConfig,
     lsp: Option<std::sync::Arc<dyn cf_tools::implementations::lsp::LspBackend>>,
+    symbols: Option<std::sync::Arc<dyn cf_tools::implementations::symbols::SymbolBackend>>,
     image_gen_config: cf_tools::implementations::qidi_build::image_gen::ImageGenConfig,
     video_gen_config: cf_tools::implementations::qidi_build::video_gen::VideoGenConfig,
     app_builder_deployer_config:
@@ -223,6 +224,7 @@ impl AgentBuilder {
             backend_search: false,
             web_fetch_config: Default::default(),
             lsp: None,
+            symbols: None,
             image_gen_config: Default::default(),
             video_gen_config: Default::default(),
             app_builder_deployer_config: Default::default(),
@@ -454,6 +456,19 @@ impl AgentBuilder {
         handle: std::sync::Arc<dyn cf_tools::implementations::lsp::LspBackend>,
     ) -> Self {
         self.lsp = Some(handle);
+        self
+    }
+    /// Inject the code-graph symbol backend (`symbol_*` tools).
+    ///
+    /// The shell only calls this when the enable gate and the file-count gate
+    /// both pass (spec docs/fix-plans/2026-11-22-codebase-graph-phase1-spec.md
+    /// §二.3/§二.5). The backend is lazy: no process and no index exist until the
+    /// first `symbol_*` query.
+    pub fn with_symbols(
+        mut self,
+        handle: std::sync::Arc<dyn cf_tools::implementations::symbols::SymbolBackend>,
+    ) -> Self {
+        self.symbols = Some(handle);
         self
     }
     /// Set the image generation configuration.
@@ -1044,6 +1059,7 @@ impl AgentBuilder {
                 web_search_config: self.web_search_config,
                 web_fetch_config: self.web_fetch_config,
                 lsp: self.lsp,
+                symbols: self.symbols,
                 image_gen_config: self.image_gen_config,
                 video_gen_config: self.video_gen_config,
                 app_builder_deployer_config: self.app_builder_deployer_config,
