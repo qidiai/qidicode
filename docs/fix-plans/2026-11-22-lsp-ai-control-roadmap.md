@@ -108,8 +108,14 @@ D1（pending 永不清除/500ms 税）、D2（workspaceSymbol token 炸弹）、
 
 ## 八、开工前 TODO（Phase 2 前置取证）
 
-1. **TODO-1（阻塞 Phase 2a 开工）**：子代理 LSP 现状三层取证——定义处（`subagent/mod.rs:163` 字段）→ 构造回填处（谁给子代理 tool_ctx.lsp 赋值）→ 运行时消费处。已知线索：生产侧 `LspManager::new` 仅 `agent_ops.rs:3340` 一处、`spawn.rs:680` 只传 `lsp_server_names` 名单、`tool_context.rs:143/179/235` 三处默认空。结论直接决定"乘法效应"叙事与单例设计（审计 B3：v1 的"子代理各自独立 manager"未证实）。
-2. **TODO-2**：`~/.qidi/lsp.json` 与项目 `.qidi/lsp.json` 不存在性的复验（11-21 实测过，跨设备/跨会话以开工时为准）。
+1. **TODO-1（已完成 2026-11-22，deepseek 取证席）**：子代理 LSP 三层取证结论——
+   - **子代理"继承式"持有 LSP**：`handle_request.rs:821` 纯 `Arc::clone` 父会话 backend（`subagent_coordinator.rs:380-388` 取父），**同一实例、同一批 rust-analyzer 子进程**，`Arc::as_ptr` 相等有测试锁定（`subagent/tests/mod.rs:141`）；
+   - **"乘法效应"论断收窄**：子代理不新建 manager，乘法只发生在**顶层会话维度**（N 个顶层会话各自 `LspManager::new`）；子代理走 `spawn_session_on_thread` 直通车，永不到达构造点（`agent_ops.rs:3340` 生产唯一）；
+   - **子代理无自行启用路径**：旗标唯一读取点 `agent_ops.rs:3288` 只在顶层会话创建路径内；
+   - **两个实证缺口**（现有未披露行为）：① worktree 隔离子代理 cwd≠父 cwd 但 LSP 仍绑父 workspace_root——worktree 子代理拿到的诊断其实来自父工作树；② `lsp_server_names` 不传播到子代理（telemetry 恒空，既有缺陷）；
+   - **Drop 语义约束**：`impl Drop for LspBackendAdapter`（`dispatch.rs:150-159`）= 引用计数归零才 shutdown——单例必须保证最后一个 owner 才关，任何会话不得主动 shutdown；
+   - **对 Phase 2a 的影响**：单例收益从"消会话乘法"改为"顶层会话间共享 + 冷索引只付一次"；继承链（coordinator→handle_request→builder→Resources 六处）无需改；`lsp_server_names` 传播先修（fingerprint 与可观测性都依赖它）；worktree root 错配需在规格里显式决策（复用父根 or 另起）。
+2. **TODO-2（已完成）**：2026-11-22 已装 rust-analyzer standalone（`C:ust-analyzerust-analyzer.exe`，0.3.3121，GitHub release 经首尔代理下载）并写好 `~/.qidi/lsp.json`（单 server，startupTimeout 60000，restartOnCrash true，maxRestarts 3）——灰度基建就绪。
 
 ## 九、待用户拍板的三个决策点
 
