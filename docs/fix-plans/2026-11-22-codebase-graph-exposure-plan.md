@@ -80,12 +80,29 @@
 - Phase 0 探针禁起重型进程（禁 cargo check 全量、禁起 rust-analyzer）；
 - 派工纪律：≤20 次工具调用切片；回执按 `docs/orchestra/回执规范.md`；禁 commit。
 
-## 七、待拍板（v1.1 增 1 项）
+## 七、决策记录与待拍板
 
-1. **【新，产品决策】GrokWeb 门对齐**：symbol 工具是走“全会话可用（CLI 会话从此常态化建图，16GB 首次真实暴露）”，还是“沿用 GrokWeb 门（本地 CLI 仍不建图，工具在 CLI 会话不可见）”，还是“显式开启才建（默认关、用户/agent 可开——与 LSP 自治路线同一形态）”？Phase 0 生死项的数据是决策输入；
-2. Phase 0 发现不达标（建图 >10 分钟或 >4GB）时：接受“闸门降级+rg 兜底”还是先优化引擎（改 cf-codebase-graph 本身）？
+**已拍板（2026-11-22 用户）**：
+1. **【GrokWeb 门对齐】symbol 工具走"显式开启才建"**（用户选 3）：默认不挂载/不建图；开启路径与 LSP 自治同一形态（flag/config，默认关）。理由与今日全部实测一致：**重活不默认常驻**（rust-analyzer 6.8GB 判死、机器卡死前车之鉴）。默认态零内存零建图成本；Phase 0 生死项数据决定"开启态"成本（>4GB 则开启态加二次确认/限额，>6GB 开启态也不提供——仅留 rg 兜底）；
+2. Phase 0 不达标时：接受"闸门降级+rg 兜底"（细化待 Phase 0 数据）。
+
+**待拍板**：
 3. 工具命名：AtomCode 式（`list_symbols`）还是 `qidi_build` 命名空间风格？
 4. Phase 2 观测指标是否并进 LSP 自治路线 Phase 1（status 操作）一起做？
+
+## 八、Phase 0 派工单（待派，下一会话直接 dispatch）
+
+**席位**：general-purpose + `capability_mode="all"`；模型按当日探活选（2026-11-22 状态：`deepseek-v4-1-flash-1017-ms-222` luyou 池额度耗尽、`r4-*` 已废；备选 `qwen3.8-flash-next-ms-222`/`codely-flash`）；**派后 30 秒内验 `summary.json` 的 `current_model_id`，不符即杀**（平台有 model 回落前科，11-22 实证两次）。
+
+**任务**：按本方案 §三 跑 Phase 0 实测，产出数据表 + 挂载策略建议。要点：
+1. `RUSTC_WRAPPER=''` 起手；跑 `bench_index G:\qidicode` 期间每 15s 采一次 RSS，**>4GB 自动中止并报告已得数据**；
+2. 用 crate 自带设施：`bench_index`（建图墙钟+内存）、`code-graph stats`（覆盖率）、`code-graph definition/references --symbol`（20 个锚点符号抽验，锚点见 §三-3）；
+3. 增量：先手动 spawn 索引再测单文件变更重索引（fs_watch 只对已存在索引发事件）；
+4. 缓存体积：建图后量 grok_home 对应 indexes 目录下 bin 尺寸；
+5. 语言：核 5 语言模块注册启用度；
+6. 禁起重型进程（禁 cargo check/test 全量、禁起语言服务器）；禁改任何生产代码；探针产物落 `target/tmp/graph-phase0/`；
+7. 回执按 `docs/orchestra/回执规范.md`（六态+可验证物+未验证项）；禁 commit。
+
 
 **工作量合计**：Phase 0 半天 + Phase 1 1–2 天 + Phase 2 半天 ≈ **2–3 天**（引擎复用省掉的是“新引擎正确性验证链”，不是天数）。
 
