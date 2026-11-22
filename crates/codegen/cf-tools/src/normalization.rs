@@ -130,6 +130,8 @@ pub fn canonical_input(input: &ToolInput) -> Option<serde_json::Value> {
         | ToolInput::ExitPlanMode(_)
         | ToolInput::AskUserQuestion(_)
         | ToolInput::Lsp(_)
+        | ToolInput::SymbolOutline(_)
+        | ToolInput::SymbolFind(_)
         | ToolInput::Monitor(_)
         | ToolInput::SchedulerCreate(_)
         | ToolInput::SchedulerDelete(_)

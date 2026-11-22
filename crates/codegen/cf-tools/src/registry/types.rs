@@ -810,6 +810,8 @@ impl ToolRegistryBuilder {
         b.register::<qidi_build::WebSearchTool>();
         b.register_with_params::<qidi_build::WebFetchTool, qidi_build::web_fetch::WebFetchParams>();
         b.register::<qidi_build::LspTool>();
+        b.register::<qidi_build::SymbolOutlineTool>();
+        b.register::<qidi_build::SymbolFindTool>();
         b.register::<qidi_build::ImageGenTool>();
         b.register::<qidi_build::ImageEditTool>();
         b.register::<qidi_build::ImageToVideoTool>();
@@ -1147,6 +1149,9 @@ impl ToolRegistryBuilder {
         }
         if let Some(lsp) = ctx.lsp {
             resources.insert(lsp);
+        }
+        if let Some(symbols) = ctx.symbols {
+            resources.insert(symbols);
         }
         if ctx.image_gen_config.has_credentials() {
             match crate::implementations::qidi_build::image_gen::ImageGenClient::new(

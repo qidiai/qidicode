@@ -28,11 +28,14 @@
 //!    just that file (ms-level increment).
 
 pub mod gate;
+pub mod infer;
+pub mod types;
 
 pub use gate::{
     count_indexable_source_files, resolve_symbol_tools, symbol_tools_gate, GateDecision,
     SYMBOL_MAX_INDEXABLE_FILES,
 };
+pub use types::{SymbolFindInput, SymbolOutlineInput};
 
 use std::fmt;
 
@@ -54,19 +57,101 @@ pub enum SymbolIndexStatus {
 /// Kind of a symbol definition.
 ///
 /// `ScopeGraphIndex` stores definitions as `(name, range)` only — there is no
-/// kind metadata in the graph. `outline` therefore reports `Unknown` today;
-/// slice B decides whether to refine it (signature-line heuristics or a
-/// tree-sitter re-query per file).
+/// kind metadata in the graph. Slice B1 therefore **infers** the kind from the
+/// definition's source line (see [`infer::derive_kind_from_line`]): the value is
+/// a real reading of the file, never fabricated. When the line text does not
+/// start with a recognisable definition keyword the kind stays `Unknown` and
+/// the tool renders it as `kind=?` (spec §三: 不许虚构 kind).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymbolKind {
+    Fn,
+    Struct,
+    Enum,
+    Trait,
+    Impl,
+    Mod,
+    Const,
+    Static,
+    Type,
+    Macro,
+    Field,
+    /// Not inferable from the source line (or not read).
     Unknown,
 }
 
 impl SymbolKind {
-    /// Wire name used by the tool layer (`unknown`).
+    /// Wire name used by the tool layer (`fn`, `struct`, …, `unknown`).
     pub fn as_str(&self) -> &'static str {
         match self {
+            SymbolKind::Fn => "fn",
+            SymbolKind::Struct => "struct",
+            SymbolKind::Enum => "enum",
+            SymbolKind::Trait => "trait",
+            SymbolKind::Impl => "impl",
+            SymbolKind::Mod => "mod",
+            SymbolKind::Const => "const",
+            SymbolKind::Static => "static",
+            SymbolKind::Type => "type",
+            SymbolKind::Macro => "macro",
+            SymbolKind::Field => "field",
             SymbolKind::Unknown => "unknown",
+        }
+    }
+
+    /// Short display token for skeleton tables: `?` when not inferable.
+    pub fn token(&self) -> &'static str {
+        match self {
+            SymbolKind::Unknown => "?",
+            other => other.as_str(),
+        }
+    }
+}
+
+/// `kind=` filter for `symbol_find` (spec §三.2).
+///
+/// Semantic parameter: an unknown value is a **hard error** (serde rejects the
+/// enum variant) — never silently clamped/ignored. Because the graph index
+/// stores no kind metadata, the filter matches the **inferred** kind
+/// ([`infer::derive_kind_from_line`]); definitions whose kind cannot be
+/// inferred are excluded when a filter is active, and the tool says so.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SymbolKindFilter {
+    Fn,
+    Struct,
+    Enum,
+    Trait,
+    Impl,
+    Mod,
+    Const,
+}
+
+impl SymbolKindFilter {
+    /// Wire name (JSON value) of this filter.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SymbolKindFilter::Fn => "fn",
+            SymbolKindFilter::Struct => "struct",
+            SymbolKindFilter::Enum => "enum",
+            SymbolKindFilter::Trait => "trait",
+            SymbolKindFilter::Impl => "impl",
+            SymbolKindFilter::Mod => "mod",
+            SymbolKindFilter::Const => "const",
+        }
+    }
+
+    /// The [`SymbolKind`] this filter selects.
+    pub fn as_symbol_kind(&self) -> SymbolKind {
+        match self {
+            SymbolKindFilter::Fn => SymbolKind::Fn,
+            SymbolKindFilter::Struct => SymbolKind::Struct,
+            SymbolKindFilter::Enum => SymbolKind::Enum,
+            SymbolKindFilter::Trait => SymbolKind::Trait,
+            SymbolKindFilter::Impl => SymbolKind::Impl,
+            SymbolKindFilter::Mod => SymbolKind::Mod,
+            SymbolKindFilter::Const => SymbolKind::Const,
         }
     }
 }
@@ -76,12 +161,16 @@ impl SymbolKind {
 pub struct SymbolDef {
     /// Symbol name as stored in the graph.
     pub name: String,
-    /// Kind of definition (see [`SymbolKind`] — currently always `Unknown`).
+    /// Kind of definition — **inferred** from the definition's source line
+    /// (see [`SymbolKind`]); `Unknown` renders as `kind=?`.
     pub kind: SymbolKind,
     /// 1-indexed line of the definition start.
     pub line: usize,
     /// 1-indexed line of the definition end, when known.
     pub end_line: Option<usize>,
+    /// Enclosing `impl`/`trait`/`mod` block label when the definition is
+    /// nested in one, else the file stem (spec §三.1 `[container]` column).
+    pub container: Option<String>,
 }
 
 /// One location hit (`symbol_find` / `symbol_references` row).

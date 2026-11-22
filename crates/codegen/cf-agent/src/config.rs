@@ -187,6 +187,11 @@ pub fn workspace_qidi_build_toolset() -> ToolServerConfig {
     tools.push((&memory::search_tool::MemorySearchImpl).into());
     tools.push((&memory::get_tool::MemoryGetImpl).into());
     tools.push((&qidi_build::LspTool).into());
+    // Code-graph symbol tools (Phase 1). The workspace server executes every
+    // advertised tool; when the local gate is off the backend is `None` and
+    // the tools answer with the enable hint instead of an empty result.
+    tools.push((&qidi_build::SymbolOutlineTool).into());
+    tools.push((&qidi_build::SymbolFindTool).into());
     ToolServerConfig {
         tools,
         behavior_preset: None,

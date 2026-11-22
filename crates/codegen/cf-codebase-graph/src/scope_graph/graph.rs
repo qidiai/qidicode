@@ -985,6 +985,48 @@ impl ScopeGraphIndex {
             .is_some_and(|id| self.graphs.contains_key(&id))
     }
 
+    /// Definitions recorded for one file: `(name, 1-indexed line)`, sorted by
+    /// line then name.
+    ///
+    /// This is the **only** way to list a file's symbols on an index built by
+    /// the fast builder (`manager::builder::build_fast`): that path records
+    /// flat `(name, line)` occurrences and deliberately skips materializing
+    /// per-file [`ScopeGraph`]s, so [`Self::get_graph`] returns `None` and
+    /// [`Self::is_indexed`] answers `false` for every file it produced. The
+    /// fast builder is the engine's only build path, which made both APIs
+    /// dead weight for every real index (slice B1 finding).
+    ///
+    /// Cost is one pass over the definitions map (~100k entries on a large
+    /// repo — sub-millisecond), which is acceptable for a per-file query.
+    pub fn definitions_in_file(&self, path: &Path) -> Vec<(String, usize)> {
+        let Some(path_id) = self.get_id(&path.to_string_lossy()) else {
+            return Vec::new();
+        };
+        let mut out: Vec<(String, usize)> = Vec::new();
+        for (symbol_id, locations) in &self.definitions {
+            let Some(name) = self.interner.get_lossy(*symbol_id) else {
+                continue;
+            };
+            for (loc_path, line) in locations {
+                if *loc_path == path_id {
+                    out.push((name.to_string(), *line as usize));
+                }
+            }
+        }
+        out.sort_unstable_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        out
+    }
+
+    /// Is this file known to the index at all (has staleness metadata)?
+    ///
+    /// Unlike [`Self::is_indexed`] this does not require a materialized
+    /// [`ScopeGraph`], so it is the correct "is this file in the index" probe
+    /// for fast-built indexes.
+    pub fn has_file_meta(&self, path: &Path) -> bool {
+        self.get_id(&path.to_string_lossy())
+            .is_some_and(|id| self.file_meta.contains_key(&id))
+    }
+
     /// Get the scope graph for a file.
     pub fn get_graph(&self, path: &Path) -> Option<&ScopeGraph> {
         let path_id = self.get_id(&path.to_string_lossy())?;

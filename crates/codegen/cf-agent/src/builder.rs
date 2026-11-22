@@ -747,6 +747,19 @@ impl AgentBuilder {
                     .tools
                     .push((&cf_tools::implementations::qidi_build::LspTool).into());
             }
+            if self.symbols.is_some() {
+                // Gate already passed upstream (QIDI_SYMBOL_TOOLS / config
+                // feature + file-count gate, spec §二.3/§二.5): the shell only
+                // injects a backend when the tools are enabled and the repo is
+                // under the size limit, so advertising them here is exactly
+                // "registered because enabled".
+                tool_config
+                    .tools
+                    .push((&cf_tools::implementations::qidi_build::SymbolOutlineTool).into());
+                tool_config
+                    .tools
+                    .push((&cf_tools::implementations::qidi_build::SymbolFindTool).into());
+            }
             if self.image_gen_config.image_gen_enabled() {
                 tool_config
                     .tools

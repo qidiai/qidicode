@@ -29,7 +29,7 @@ use cf_codebase_graph::{
     FileEvent, IndexManager, IndexManagerConfig, IndexManagerHandle, SymbolLocation,
 };
 use cf_tools::implementations::symbols::{
-    SymbolBackend, SymbolDef, SymbolHit, SymbolIndexStatus, SymbolKind, SymbolQueryError,
+    infer, SymbolBackend, SymbolDef, SymbolHit, SymbolIndexStatus, SymbolKind, SymbolQueryError,
 };
 use parking_lot::Mutex;
 
@@ -39,6 +39,19 @@ use crate::file_system::get_index_cache_path;
 struct LazyIndex {
     handle: Option<Arc<IndexManagerHandle>>,
     spawn_attempted: bool,
+}
+
+/// Re-spell a path with this platform's separator (index keys are produced by
+/// walking the tree, so on Windows they use `\`).
+fn native_separators(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from(path.to_string_lossy().replace('/', "\\"))
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
 }
 
 /// Code-graph backed [`SymbolBackend`].
@@ -146,11 +159,29 @@ impl GraphSymbolBackend {
         }
     }
 
+    /// Path forms that may match an index key.
+    ///
+    /// Slice B1 finding (real-index probe): the engine stores
+    /// `to_relative_path(root, walked_path)` (`manager/builder.rs`), which on
+    /// Windows carries **backslash** separators — so the workspace-relative
+    /// argument as typed (`src/lib.rs`) matches nothing until it is re-spelled
+    /// with native separators and joined to the root. Candidates are tried in
+    /// order and the first one the snapshot recognises wins.
     fn path_candidates(&self, file: &Path) -> Vec<PathBuf> {
-        let mut out = vec![self.root.join(file), file.to_path_buf()];
+        let mut out = vec![file.to_path_buf(), self.root.join(file)];
+        // NOTE: compare the **string** forms, not the `Path`s — on Windows
+        // `Path` equality treats `/` and `\` as the same separator, so a
+        // `Path` comparison would report "unchanged" and skip the re-spelling
+        // that the index keys actually need.
+        let native = native_separators(file);
+        if native.to_string_lossy() != file.to_string_lossy() {
+            out.push(self.root.join(&native));
+            out.push(native);
+        }
         if let Ok(canonical) = dunce::canonicalize(self.root.join(file)) {
             out.push(canonical);
         }
+        out.dedup();
         out
     }
 
@@ -160,7 +191,10 @@ impl GraphSymbolBackend {
         let Ok(snapshot) = handle.get_snapshot() else {
             return;
         };
-        if snapshot.is_indexed(key) && snapshot.is_file_stale(key) {
+        // `has_file_meta`, not `is_indexed`: the fast builder never fills
+        // `graphs`, so `is_indexed` is false for every real index (slice B1
+        // finding) and staleness-driven reindex would never fire.
+        if snapshot.has_file_meta(key) && snapshot.is_file_stale(key) {
             tracing::debug!(
                 path = % key.display(),
                 "symbol index stale -> sending single-file reindex event"
@@ -181,7 +215,32 @@ impl GraphSymbolBackend {
             .collect()
     }
 
+    /// Slice B1 kind/container annotation for an outline.
+    ///
+    /// `defs` must already be sorted by line. The kind is inferred from the
+    /// definition's own source line. The container is the enclosing
+    /// `impl`/`trait`/`mod` block label found by scanning the source upward
+    /// with brace tracking — the graph cannot answer this (`impl_item` is a
+    /// *reference* capture, not a definition), and `None` means top-level (the
+    /// tool layer renders the file stem in that case).
+    fn annotate_outline_defs(defs: &mut [SymbolDef], source: &[u8]) {
+        let text = String::from_utf8_lossy(source);
+        let lines: Vec<&str> = text.lines().collect();
+        for def in defs.iter_mut() {
+            let Some(line_text) = lines.get(def.line.saturating_sub(1)).copied() else {
+                continue; // stale index entry — leave Unknown / no container
+            };
+            def.kind = infer::derive_kind_from_line(line_text);
+            def.container = infer::find_container_label(&lines, def.line);
+        }
+    }
+
     /// Blocking body of [`SymbolBackend::outline`] (also exercised by tests).
+    ///
+    /// Slice B1: reads the file's symbols through
+    /// [`ScopeGraphIndex::definitions_in_file`] — the fast builder never
+    /// materializes per-file `ScopeGraph`s, so `get_graph` is a dead end on
+    /// every real index (verified against a live index in the tests below).
     pub fn outline_blocking(
         &self,
         file: &str,
@@ -196,31 +255,30 @@ impl GraphSymbolBackend {
         let key = self
             .path_candidates(rel)
             .into_iter()
-            .find(|candidate| snapshot.is_indexed(candidate))
+            .find(|candidate| snapshot.has_file_meta(candidate))
             .ok_or_else(|| SymbolQueryError::FileNotIndexed(file.to_string()))?;
 
         self.refresh_if_stale(&handle, &key);
 
         let source = std::fs::read(self.root.join(rel))
             .map_err(|err| SymbolQueryError::Backend(format!("read {file}: {err}")))?;
-        let graph = snapshot
-            .get_graph(&key)
-            .ok_or_else(|| SymbolQueryError::FileNotIndexed(file.to_string()))?;
 
-        // NOTE(slice B): the graph stores `(name, range)` only — no kind
-        // metadata, so `SymbolKind::Unknown` for now.
-        let mut defs: Vec<SymbolDef> = graph
-            .get_definitions(&source)
+        // The index stores `(name, line)` only — no kind, no range. Kind and
+        // container are **inferred** from the definition's own source line
+        // (spec §三: 不许虚构 kind); unreadable lines stay `Unknown` and the
+        // tool renders them as `kind=?`. `end_line` is therefore unknown.
+        let mut defs: Vec<SymbolDef> = snapshot
+            .definitions_in_file(&key)
             .into_iter()
-            .map(|(name, range)| SymbolDef {
+            .map(|(name, line)| SymbolDef {
                 name,
                 kind: SymbolKind::Unknown,
-                line: range.start_line_1indexed(),
-                end_line: Some(range.end_line_1indexed()),
+                line,
+                end_line: None,
+                container: None,
             })
             .collect();
-        defs.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
-        defs.dedup();
+        Self::annotate_outline_defs(&mut defs, &source);
         defs.truncate(limit);
         Ok(defs)
     }
@@ -376,6 +434,152 @@ mod tests {
         assert_ne!(path, root.join(".goto_index.bin"));
         assert!(!path.starts_with(&root), "cache must not sit in the repo");
         assert!(!backend.spawn_attempted(), "cache path inspection must not spawn");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // ---- Slice B1: kind/container inference + real-index key matching ----
+
+    #[test]
+    fn annotate_outline_defs_infers_kind_and_impl_container() {
+        let source = b"pub struct Alpha;\nimpl Trait for Alpha {\n    pub fn beta() {}\n}\n";
+        let mut defs = vec![
+            SymbolDef {
+                name: "Alpha".into(),
+                kind: SymbolKind::Unknown,
+                line: 1,
+                end_line: Some(1),
+                container: None,
+            },
+            SymbolDef {
+                name: "beta".into(),
+                kind: SymbolKind::Unknown,
+                line: 3,
+                end_line: Some(3),
+                container: None,
+            },
+        ];
+        GraphSymbolBackend::annotate_outline_defs(&mut defs, source);
+        assert_eq!(defs[0].kind, SymbolKind::Struct);
+        assert_eq!(defs[0].container, None, "top-level def has no container");
+        assert_eq!(defs[1].kind, SymbolKind::Fn);
+        assert_eq!(
+            defs[1].container.as_deref(),
+            Some("impl Trait for Alpha"),
+            "method must be attributed to its impl block"
+        );
+    }
+
+    #[test]
+    fn annotate_outline_defs_leaves_unknown_when_line_is_missing() {
+        let mut defs = vec![SymbolDef {
+            name: "ghost".into(),
+            kind: SymbolKind::Unknown,
+            line: 99,
+            end_line: Some(100),
+            container: None,
+        }];
+        GraphSymbolBackend::annotate_outline_defs(&mut defs, b"only one line\n");
+        assert_eq!(defs[0].kind, SymbolKind::Unknown);
+        assert_eq!(defs[0].container, None);
+    }
+
+    /// Real-index verification (slice A's open item): which path form does the
+    /// snapshot key on, and does a **workspace-relative** `file` argument hit
+    /// it? The contract under test is `outline("src/lib.rs")` — the probe
+    /// lines below record which candidate form the index actually stores.
+    #[test]
+    fn outline_resolves_workspace_relative_path_against_a_real_index() {
+        let root = temp_workspace("real-index");
+        // Richer fixture than the shared helper: a top-level struct, a method
+        // inside an impl block, and a top-level fn after the closed impl.
+        std::fs::write(
+            root.join("src/lib.rs"),
+            "pub struct Alpha;\n\nimpl Shape for Alpha {\n    pub fn beta() {}\n}\n\npub fn gamma() {}\n",
+        )
+        .expect("write fixture");
+        let backend =
+            GraphSymbolBackend::for_test(&root, root.join("cache").join("goto_index.bin"));
+
+        // First query degrades; poll the background build until ready.
+        assert!(matches!(
+            backend.outline_blocking("src/lib.rs", 50),
+            Err(SymbolQueryError::IndexBuilding)
+        ));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while backend.status() != SymbolIndexStatus::Ready {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "index build did not finish within 60s"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+
+        let handle = backend.ensure_handle();
+        let snapshot = handle.get_snapshot().expect("snapshot");
+        // Probe: the engine keys files by `to_relative_path(root, walked_path)`
+        // (manager/builder.rs) — on Windows that is a **backslash** relative
+        // path, so the as-typed forward-slash argument matches nothing until
+        // `path_candidates` re-spells it with native separators (slice B1 fix).
+        let rel = Path::new("src/lib.rs");
+        let engine_key = native_separators(rel);
+        let as_typed_defs = snapshot.definitions_in_file(rel);
+        let engine_defs = snapshot.definitions_in_file(&engine_key);
+        let diag: Vec<String> = snapshot
+            .file_paths_with_meta()
+            .map(|(path, _)| path.to_string())
+            .collect();
+        println!(
+            "symbol index key probe: engine_relative_hits={} as_typed_hits={} file_count={} paths={:?}",
+            engine_defs.len(),
+            as_typed_defs.len(),
+            snapshot.file_count(),
+            diag
+        );
+        assert!(
+            !engine_defs.is_empty(),
+            "index must key files by root-relative paths (engine key form)"
+        );
+        #[cfg(windows)]
+        assert!(
+            as_typed_defs.is_empty(),
+            "forward-slash spelling must NOT match on Windows — this is why path_candidates re-spells"
+        );
+
+        // The tool-facing contract: workspace-relative `file` resolves.
+        let defs = backend
+            .outline_blocking("src/lib.rs", 50)
+            .expect("relative path must resolve after the build");
+        let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
+        assert!(names.contains(&"Alpha"), "defs: {names:?}");
+        assert!(names.contains(&"beta"), "defs: {names:?}");
+        assert!(names.contains(&"gamma"), "defs: {names:?}");
+        let alpha = defs.iter().find(|d| d.name == "Alpha").expect("Alpha");
+        assert_eq!(alpha.kind, SymbolKind::Struct, "kind inferred from source line");
+        assert_eq!(alpha.container, None, "top-level def has no container");
+        let beta = defs.iter().find(|d| d.name == "beta").expect("beta");
+        assert_eq!(beta.kind, SymbolKind::Fn, "kind inferred from source line");
+        assert_eq!(
+            beta.container.as_deref(),
+            Some("impl Shape for Alpha"),
+            "method must be attributed to its impl block (impl is a *reference* capture in the graph, so this comes from the source scan)"
+        );
+        let gamma = defs.iter().find(|d| d.name == "gamma").expect("gamma");
+        assert_eq!(
+            gamma.container, None,
+            "top-level fn after a closed impl must not inherit its container"
+        );
+
+        // `find` against the same live index: the engine resolves names through
+        // the flat definitions table, so it works independently of the outline
+        // path (slice B1 verification of both query surfaces).
+        let hits = backend
+            .find_blocking("beta", 10)
+            .expect("find must resolve a live definition");
+        assert!(
+            hits.iter().any(|hit| hit.line == 4),
+            "find must locate `beta` at its definition line: {hits:?}"
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }
