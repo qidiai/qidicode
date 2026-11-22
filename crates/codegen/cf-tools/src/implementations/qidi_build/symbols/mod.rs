@@ -901,3 +901,706 @@ mod tests {
         assert!(err.to_string().contains("QIDI_SYMBOL_TOOLS=1"), "{err}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// symbol_references (spec §三.3 — approximate, tag is mandatory)
+// ---------------------------------------------------------------------------
+
+use crate::implementations::symbols::{SymbolImplementationsInput, SymbolReferencesInput};
+
+/// Hard ceiling for `symbol_references`'s `limit` (spec §三.3: clamp 200).
+pub const REFERENCES_MAX_LIMIT: usize = 200;
+/// Hard ceiling for `symbol_implementations`'s `limit`. Spec §三.4 states only
+/// the default (50); the ceiling mirrors `symbol_references` for symmetry.
+pub const IMPLEMENTATIONS_MAX_LIMIT: usize = 200;
+/// Fetch cap so "… and M more" reports a truthful total (mirrors
+/// `FIND_FETCH_CAP`); bounds memory/IO on ambiguous names.
+const REFERENCES_FETCH_CAP: usize = 5000;
+
+/// Fixed first line for `symbol_references` (spec §三.3 — hard requirement:
+/// Phase 0 measured `load_servers` false negatives, so this can never drop).
+pub const REFERENCES_APPROX_TAG: &str =
+    "[approximate: name-based matching, may miss method-call forms; verify with rg]";
+
+/// Fixed first line for `symbol_implementations` (spec §三.4 — approximate).
+pub const IMPLEMENTATIONS_APPROX_TAG: &str =
+    "[approximate: name-based textual scan of indexed files (mirrors `rg 'impl .* for'`); may miss generic/qualified/macro forms — verify with rg]";
+
+#[derive(Debug, Default)]
+pub struct SymbolReferencesTool;
+
+impl ToolMetadata for SymbolReferencesTool {
+    fn kind(&self) -> ToolKind {
+        // See `SymbolOutlineTool::kind` — code-intelligence family.
+        ToolKind::Lsp
+    }
+
+    fn tool_namespace(&self) -> ToolNamespace {
+        ToolNamespace::QidiBuild
+    }
+
+    fn description_template(&self) -> &str {
+        r#"Approximate reference (call-site) lookup for a name across the workspace (in-process code-graph index).
+APPROXIMATE, name-based matching — the first output line is always tagged `[approximate: ...]` because the index matches the name textually and misses method-call / qualified / re-exported forms (Phase 0 measured false negatives, e.g. `load_servers`). An empty result is NOT proof the name is unused — always confirm with the `rg` command the tool prints.
+Parameters: `name` (required), `file` (optional — narrows results to references inside one workspace-relative file), `limit` (default 50, clamped to 200).
+The first query triggers a background index build (about 60s cold, about 14s warm); afterwards cached + incrementally updated. While building the tool says so and suggests `grep`. Only available when explicitly enabled (env QIDI_SYMBOL_TOOLS=1 or config `[features] symbol_tools = true`) and under the file-count gate. Use `symbol_find` for definitions."#
+    }
+}
+
+impl cf_tool_runtime::Tool for SymbolReferencesTool {
+    type Args = SymbolReferencesInput;
+    type Output = SymbolToolOutput;
+
+    fn id(&self) -> cf_tool_protocol::ToolId {
+        cf_tool_protocol::ToolId::new("symbol_references").expect("valid tool id")
+    }
+
+    fn description(&self, _ctx: &ListToolsContext) -> ToolDescription {
+        ToolDescription::new(
+            "symbol_references",
+            ToolMetadata::description_template(self),
+        )
+    }
+
+    fn capabilities(&self) -> cf_tool_protocol::ToolCapabilities {
+        cf_tool_protocol::ToolCapabilities {
+            is_read_only: true,
+            tool_scope: Some(cf_tool_protocol::ToolScope::Read),
+            ..Default::default()
+        }
+    }
+
+    async fn run(
+        &self,
+        ctx: ToolCallContext,
+        input: SymbolReferencesInput,
+    ) -> Result<SymbolToolOutput, cf_tool_runtime::ToolError> {
+        let resources = shared_resources(&ctx)?;
+        let Some(backend) = symbol_backend(&resources).await else {
+            return Err(cf_tool_runtime::ToolError::custom(
+                "symbol_index",
+                SYMBOL_TOOLS_ENABLE_HINT.to_string(),
+            ));
+        };
+
+        let name = input.name.trim();
+        let file = input
+            .file
+            .as_deref()
+            .map(str::trim)
+            .filter(|f| !f.is_empty());
+        let requested = input.limit;
+        let limit = requested.min(REFERENCES_MAX_LIMIT);
+        // Fetch the full candidate set so "… and M more" is truthful.
+        let hits = backend
+            .references(name, file, REFERENCES_FETCH_CAP)
+            .await
+            .map_err(backend_error)?;
+
+        Ok(SymbolToolOutput(render_references(
+            name, file, &hits, requested, limit,
+        )))
+    }
+}
+
+/// Render reference sites. The approximate tag is ALWAYS the first line.
+fn render_references(
+    name: &str,
+    file: Option<&str>,
+    hits: &[SymbolHit],
+    requested: usize,
+    limit: usize,
+) -> String {
+    let mut out = format!("{REFERENCES_APPROX_TAG}\n");
+    let total = hits.len();
+    let total_display = if total >= REFERENCES_FETCH_CAP {
+        format!("≥{REFERENCES_FETCH_CAP}")
+    } else {
+        total.to_string()
+    };
+    let scope = file.map(|f| format!(" in `{f}`")).unwrap_or_default();
+    let shown: Vec<&SymbolHit> = hits.iter().take(limit).collect();
+
+    out.push_str(&format!(
+        "symbol_references: `{name}`{scope} — {total_display} reference site(s) (approximate; showing {})\n",
+        shown.len()
+    ));
+    for hit in &shown {
+        // Native separators → forward slashes so rows paste into other tools.
+        let f = hit.file.replace('\\', "/");
+        out.push_str(&format!("  {f}:{}\n", hit.line));
+    }
+    if shown.is_empty() {
+        out.push_str(&format!(
+            "No reference sites for `{name}`{scope} in the index — this is NOT proof of absence (approximate name matching). Confirm with rg below.\n"
+        ));
+    }
+    if requested > REFERENCES_MAX_LIMIT {
+        out.push_str(&format!(
+            "[note: limit clamped {requested} → {REFERENCES_MAX_LIMIT}]\n"
+        ));
+    }
+    if total > shown.len() {
+        out.push_str(&format!(
+            "… and {} more (raise `limit`, max {REFERENCES_MAX_LIMIT}, or narrow with `file`)\n",
+            total - shown.len()
+        ));
+    }
+    // Spec §三.3: one rg follow-up command (the false-negative guard).
+    let rg = match file {
+        Some(f) => format!("rg -n '{name}' {f}"),
+        None => format!("rg -n '{name}'"),
+    };
+    out.push_str(&format!("[verify with rg: {rg}]\n"));
+    out
+}
+
+// ---------------------------------------------------------------------------
+// symbol_implementations (spec §三.4 — who implements a trait)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Default)]
+pub struct SymbolImplementationsTool;
+
+impl ToolMetadata for SymbolImplementationsTool {
+    fn kind(&self) -> ToolKind {
+        ToolKind::Lsp
+    }
+
+    fn tool_namespace(&self) -> ToolNamespace {
+        ToolNamespace::QidiBuild
+    }
+
+    fn description_template(&self) -> &str {
+        r#"List `impl <Trait> for <Type>` sites for a trait across the workspace.
+APPROXIMATE — the code-graph index stores no trait→impl relation, so the backend answers with a name-based textual scan of indexed files (the in-engine equivalent of `rg 'impl .* for'`). The first output line is always tagged `[approximate]`: blanket / macro-generated / fully-qualified impls can be missed, and an empty result is NOT proof the trait is unimplemented. Confirm with the printed `rg` command.
+Parameters: `trait` (required trait name, e.g. `LspBackend`), `limit` (default 50, clamped to 200).
+The first query triggers a background index build (about 60s cold, about 14s warm); afterwards cached + incrementally updated. Only available when explicitly enabled (env QIDI_SYMBOL_TOOLS=1 or config `[features] symbol_tools = true`) and under the file-count gate."#
+    }
+}
+
+impl cf_tool_runtime::Tool for SymbolImplementationsTool {
+    type Args = SymbolImplementationsInput;
+    type Output = SymbolToolOutput;
+
+    fn id(&self) -> cf_tool_protocol::ToolId {
+        cf_tool_protocol::ToolId::new("symbol_implementations").expect("valid tool id")
+    }
+
+    fn description(&self, _ctx: &ListToolsContext) -> ToolDescription {
+        ToolDescription::new(
+            "symbol_implementations",
+            ToolMetadata::description_template(self),
+        )
+    }
+
+    fn capabilities(&self) -> cf_tool_protocol::ToolCapabilities {
+        cf_tool_protocol::ToolCapabilities {
+            is_read_only: true,
+            tool_scope: Some(cf_tool_protocol::ToolScope::Read),
+            ..Default::default()
+        }
+    }
+
+    async fn run(
+        &self,
+        ctx: ToolCallContext,
+        input: SymbolImplementationsInput,
+    ) -> Result<SymbolToolOutput, cf_tool_runtime::ToolError> {
+        let resources = shared_resources(&ctx)?;
+        let Some(backend) = symbol_backend(&resources).await else {
+            return Err(cf_tool_runtime::ToolError::custom(
+                "symbol_index",
+                SYMBOL_TOOLS_ENABLE_HINT.to_string(),
+            ));
+        };
+
+        let trait_name = input.trait_name.trim();
+        let requested = input.limit;
+        let limit = requested.min(IMPLEMENTATIONS_MAX_LIMIT);
+        let hits = backend
+            .implementations(trait_name, REFERENCES_FETCH_CAP)
+            .await
+            .map_err(backend_error)?;
+
+        let cwd = crate::types::tool_metadata::resolve_cwd(&ctx, &resources).await?;
+        Ok(SymbolToolOutput(render_implementations(
+            &cwd, trait_name, &hits, requested, limit,
+        )))
+    }
+}
+
+/// Read the source line behind each hit (grouped per file, one open per file).
+/// Unreadable rows render as `<line unreadable>` (stale index / deleted file).
+fn read_hit_lines(cwd: &Path, hits: &[&SymbolHit]) -> Vec<Option<String>> {
+    let mut by_file: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, hit) in hits.iter().enumerate() {
+        by_file.entry(hit.file.as_str()).or_default().push(i);
+    }
+    let mut out: Vec<Option<String>> = vec![None; hits.len()];
+    for (file, idxs) in by_file {
+        let wanted: Vec<usize> = idxs.iter().map(|&i| hits[i].line).collect();
+        let lines = infer::read_lines_at(&cwd.join(file), &wanted);
+        for &i in &idxs {
+            if let Some(text) = lines.get(&hits[i].line) {
+                out[i] = Some(text.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Render the `impl <Trait> for <Type>` list. Approximate tag is always first.
+fn render_implementations(
+    cwd: &Path,
+    trait_name: &str,
+    hits: &[SymbolHit],
+    requested: usize,
+    limit: usize,
+) -> String {
+    let mut out = format!("{IMPLEMENTATIONS_APPROX_TAG}\n");
+    let total = hits.len();
+    let total_display = if total >= REFERENCES_FETCH_CAP {
+        format!("≥{REFERENCES_FETCH_CAP}")
+    } else {
+        total.to_string()
+    };
+    let shown: Vec<&SymbolHit> = hits.iter().take(limit).collect();
+    out.push_str(&format!(
+        "symbol_implementations: `impl {trait_name} for …` — {total_display} site(s) (approximate; showing {})\n",
+        shown.len()
+    ));
+
+    let lines = read_hit_lines(cwd, &shown);
+    let mut unreadable = 0usize;
+    for (i, hit) in shown.iter().enumerate() {
+        let f = hit.file.replace('\\', "/");
+        match &lines[i] {
+            Some(text) => out.push_str(&format!("  {f}:{}  {}\n", hit.line, text.trim())),
+            None => {
+                unreadable += 1;
+                out.push_str(&format!("  {f}:{}  <line unreadable>\n", hit.line));
+            }
+        }
+    }
+    if shown.is_empty() {
+        out.push_str(&format!(
+            "No `impl {trait_name} for …` found by the textual scan — this is NOT proof of absence (blanket/macro/qualified impls are invisible to a name-based scan). Confirm with rg below.\n"
+        ));
+    }
+    if requested > IMPLEMENTATIONS_MAX_LIMIT {
+        out.push_str(&format!(
+            "[note: limit clamped {requested} → {IMPLEMENTATIONS_MAX_LIMIT}]\n"
+        ));
+    }
+    if total > shown.len() {
+        out.push_str(&format!(
+            "… and {} more (raise `limit`, max {IMPLEMENTATIONS_MAX_LIMIT})\n",
+            total - shown.len()
+        ));
+    }
+    if unreadable > 0 {
+        out.push_str(&format!(
+            "[note: {unreadable} row(s) could not be read from disk (stale index?)]\n"
+        ));
+    }
+    out.push_str(&format!(
+        "[verify with rg: rg -n 'impl .*{trait_name}.* for']\n"
+    ));
+    out
+}
+
+#[cfg(test)]
+mod references_impl_tests {
+    use super::*;
+    use crate::implementations::symbols::{SymbolDef, SymbolIndexStatus, SymbolQueryError};
+    use crate::types::resources::{Cwd, Resources};
+    use crate::types::tool_metadata::test_ctx;
+
+    /// In-memory backend serving references/implementations — no index, no CLI,
+    /// no grok_home cache (spec §五).
+    #[derive(Debug)]
+    struct RefImplBackend {
+        status: SymbolIndexStatus,
+        references: Result<Vec<SymbolHit>, SymbolQueryError>,
+        implementations: Result<Vec<SymbolHit>, SymbolQueryError>,
+        seen_ref_file: std::sync::Mutex<Option<Option<String>>>,
+        seen_impl_trait: std::sync::Mutex<Option<String>>,
+    }
+
+    impl RefImplBackend {
+        fn new(
+            status: SymbolIndexStatus,
+            references: Result<Vec<SymbolHit>, SymbolQueryError>,
+            implementations: Result<Vec<SymbolHit>, SymbolQueryError>,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                status,
+                references,
+                implementations,
+                seen_ref_file: std::sync::Mutex::new(None),
+                seen_impl_trait: std::sync::Mutex::new(None),
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl SymbolBackend for RefImplBackend {
+        fn status(&self) -> SymbolIndexStatus {
+            self.status
+        }
+        async fn outline(
+            &self,
+            _file: &str,
+            _limit: usize,
+        ) -> Result<Vec<SymbolDef>, SymbolQueryError> {
+            Ok(vec![])
+        }
+        async fn find(
+            &self,
+            _name: &str,
+            _limit: usize,
+        ) -> Result<Vec<SymbolHit>, SymbolQueryError> {
+            Ok(vec![])
+        }
+        async fn references(
+            &self,
+            _name: &str,
+            file: Option<&str>,
+            _limit: usize,
+        ) -> Result<Vec<SymbolHit>, SymbolQueryError> {
+            *self.seen_ref_file.lock().unwrap() = Some(file.map(str::to_string));
+            self.references
+                .as_ref()
+                .map(|h| h.clone())
+                .map_err(|e| e.clone())
+        }
+        async fn implementations(
+            &self,
+            trait_name: &str,
+            _limit: usize,
+        ) -> Result<Vec<SymbolHit>, SymbolQueryError> {
+            *self.seen_impl_trait.lock().unwrap() = Some(trait_name.to_string());
+            self.implementations
+                .as_ref()
+                .map(|h| h.clone())
+                .map_err(|e| e.clone())
+        }
+    }
+
+    fn hit(file: &str, line: usize) -> SymbolHit {
+        SymbolHit {
+            file: file.to_string(),
+            line,
+            matched_symbol: None,
+        }
+    }
+
+    fn ctx(backend: Option<Arc<dyn SymbolBackend>>, cwd: &Path) -> ToolCallContext {
+        let mut resources = Resources::new();
+        if let Some(backend) = backend {
+            resources.insert(backend);
+        }
+        resources.insert(Cwd(cwd.to_path_buf()));
+        test_ctx(resources.into_shared())
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("cf-tools-symbolref-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    // ---- symbol_references ----
+
+    #[tokio::test]
+    async fn references_first_line_is_the_fixed_approximate_tag() {
+        let backend = RefImplBackend::new(
+            SymbolIndexStatus::Ready,
+            Ok(vec![hit("src/a.rs", 10), hit("src/b.rs", 3)]),
+            Ok(vec![]),
+        );
+        let out = cf_tool_runtime::Tool::run(
+            &SymbolReferencesTool,
+            ctx(Some(backend as Arc<dyn SymbolBackend>), Path::new(".")),
+            SymbolReferencesInput {
+                name: "load_servers".into(),
+                file: None,
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap();
+        let text = out.0;
+        assert_eq!(text.lines().next().unwrap(), REFERENCES_APPROX_TAG, "{text}");
+        assert!(text.contains("src/a.rs:10"), "{text}");
+        assert!(text.contains("src/b.rs:3"), "{text}");
+        assert!(
+            text.contains("[verify with rg: rg -n 'load_servers']"),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn references_file_narrowing_reaches_backend_and_rg() {
+        let backend =
+            RefImplBackend::new(SymbolIndexStatus::Ready, Ok(vec![hit("src/a.rs", 1)]), Ok(vec![]));
+        let out = cf_tool_runtime::Tool::run(
+            &SymbolReferencesTool,
+            ctx(Some(backend.clone() as Arc<dyn SymbolBackend>), Path::new(".")),
+            SymbolReferencesInput {
+                name: "x".into(),
+                file: Some("src/a.rs".into()),
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            *backend.seen_ref_file.lock().unwrap(),
+            Some(Some("src/a.rs".to_string()))
+        );
+        assert!(
+            out.0.contains("[verify with rg: rg -n 'x' src/a.rs]"),
+            "{}",
+            out.0
+        );
+    }
+
+    #[tokio::test]
+    async fn references_clamps_limit_and_counts_the_rest() {
+        let hits: Vec<SymbolHit> = (1..=300).map(|i| hit("src/a.rs", i)).collect();
+        let backend = RefImplBackend::new(SymbolIndexStatus::Ready, Ok(hits), Ok(vec![]));
+        let out = cf_tool_runtime::Tool::run(
+            &SymbolReferencesTool,
+            ctx(Some(backend as Arc<dyn SymbolBackend>), Path::new(".")),
+            SymbolReferencesInput {
+                name: "x".into(),
+                file: None,
+                limit: 500,
+            },
+        )
+        .await
+        .unwrap();
+        let text = out.0;
+        assert!(text.contains("[note: limit clamped 500 → 200]"), "{text}");
+        assert_eq!(text.matches("src/a.rs:").count(), 200, "{text}");
+        assert!(text.contains("… and 100 more"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn references_empty_still_tags_approximate_and_is_not_silent() {
+        let backend = RefImplBackend::new(SymbolIndexStatus::Ready, Ok(vec![]), Ok(vec![]));
+        let out = cf_tool_runtime::Tool::run(
+            &SymbolReferencesTool,
+            ctx(Some(backend as Arc<dyn SymbolBackend>), Path::new(".")),
+            SymbolReferencesInput {
+                name: "ghost".into(),
+                file: None,
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap();
+        let text = out.0;
+        assert_eq!(text.lines().next().unwrap(), REFERENCES_APPROX_TAG, "{text}");
+        assert!(text.contains("NOT proof of absence"), "{text}");
+        assert!(text.contains("rg -n 'ghost'"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn references_index_building_degrades_with_hint() {
+        let backend = RefImplBackend::new(
+            SymbolIndexStatus::Building,
+            Err(SymbolQueryError::IndexBuilding),
+            Ok(vec![]),
+        );
+        let err = cf_tool_runtime::Tool::run(
+            &SymbolReferencesTool,
+            ctx(Some(backend as Arc<dyn SymbolBackend>), Path::new(".")),
+            SymbolReferencesInput {
+                name: "x".into(),
+                file: None,
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("构建中"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn references_without_backend_returns_enable_hint() {
+        let err = cf_tool_runtime::Tool::run(
+            &SymbolReferencesTool,
+            ctx(None, Path::new(".")),
+            SymbolReferencesInput {
+                name: "x".into(),
+                file: None,
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("QIDI_SYMBOL_TOOLS=1"), "{err}");
+    }
+
+    // ---- symbol_implementations ----
+
+    #[tokio::test]
+    async fn implementations_lists_impl_for_rows_and_tags_approximate() {
+        let dir = temp_dir("impl-list");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/lsp.rs"),
+            "pub trait LspBackend {}\nimpl LspBackend for LspBackendAdapter {\n    fn x() {}\n}\nimpl LspBackend for Other {\n}\n",
+        )
+        .unwrap();
+        let backend = RefImplBackend::new(
+            SymbolIndexStatus::Ready,
+            Ok(vec![]),
+            Ok(vec![hit("src/lsp.rs", 2), hit("src/lsp.rs", 5)]),
+        );
+        let out = cf_tool_runtime::Tool::run(
+            &SymbolImplementationsTool,
+            ctx(Some(backend as Arc<dyn SymbolBackend>), &dir),
+            SymbolImplementationsInput {
+                trait_name: "LspBackend".into(),
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap();
+        let text = out.0;
+        assert_eq!(
+            text.lines().next().unwrap(),
+            IMPLEMENTATIONS_APPROX_TAG,
+            "{text}"
+        );
+        assert!(
+            text.contains("src/lsp.rs:2  impl LspBackend for LspBackendAdapter {"),
+            "{text}"
+        );
+        assert!(text.contains("src/lsp.rs:5  impl LspBackend for Other {"), "{text}");
+        assert!(
+            text.contains("[verify with rg: rg -n 'impl .*LspBackend.* for']"),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn implementations_passes_trait_name_to_backend() {
+        let backend = RefImplBackend::new(SymbolIndexStatus::Ready, Ok(vec![]), Ok(vec![]));
+        let _ = cf_tool_runtime::Tool::run(
+            &SymbolImplementationsTool,
+            ctx(Some(backend.clone() as Arc<dyn SymbolBackend>), Path::new(".")),
+            SymbolImplementationsInput {
+                trait_name: "Tool".into(),
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            *backend.seen_impl_trait.lock().unwrap(),
+            Some("Tool".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn implementations_clamps_limit() {
+        let hits: Vec<SymbolHit> = (1..=300).map(|i| hit("src/a.rs", i)).collect();
+        let dir = temp_dir("impl-clamp");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/a.rs"),
+            (1..=300)
+                .map(|i| format!("impl X for Y{i} {{}}\n"))
+                .collect::<String>(),
+        )
+        .unwrap();
+        let backend = RefImplBackend::new(SymbolIndexStatus::Ready, Ok(vec![]), Ok(hits));
+        let out = cf_tool_runtime::Tool::run(
+            &SymbolImplementationsTool,
+            ctx(Some(backend as Arc<dyn SymbolBackend>), &dir),
+            SymbolImplementationsInput {
+                trait_name: "X".into(),
+                limit: 500,
+            },
+        )
+        .await
+        .unwrap();
+        let text = out.0;
+        assert!(text.contains("[note: limit clamped 500 → 200]"), "{text}");
+        assert!(text.contains("… and 100 more"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn implementations_empty_is_not_silent() {
+        let backend = RefImplBackend::new(SymbolIndexStatus::Ready, Ok(vec![]), Ok(vec![]));
+        let out = cf_tool_runtime::Tool::run(
+            &SymbolImplementationsTool,
+            ctx(Some(backend as Arc<dyn SymbolBackend>), Path::new(".")),
+            SymbolImplementationsInput {
+                trait_name: "NoSuchTrait".into(),
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap();
+        let text = out.0;
+        assert_eq!(
+            text.lines().next().unwrap(),
+            IMPLEMENTATIONS_APPROX_TAG,
+            "{text}"
+        );
+        assert!(text.contains("NOT proof of absence"), "{text}");
+        assert!(
+            text.contains("rg -n 'impl .*NoSuchTrait.* for'"),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn implementations_index_building_degrades() {
+        let backend = RefImplBackend::new(
+            SymbolIndexStatus::NotStarted,
+            Ok(vec![]),
+            Err(SymbolQueryError::IndexBuilding),
+        );
+        let err = cf_tool_runtime::Tool::run(
+            &SymbolImplementationsTool,
+            ctx(Some(backend as Arc<dyn SymbolBackend>), Path::new(".")),
+            SymbolImplementationsInput {
+                trait_name: "X".into(),
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("构建中"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn implementations_unsupported_backend_degrades_with_rg_advice() {
+        let backend = RefImplBackend::new(
+            SymbolIndexStatus::Ready,
+            Ok(vec![]),
+            Err(SymbolQueryError::Unsupported("implementations".into())),
+        );
+        let err = cf_tool_runtime::Tool::run(
+            &SymbolImplementationsTool,
+            ctx(Some(backend as Arc<dyn SymbolBackend>), Path::new(".")),
+            SymbolImplementationsInput {
+                trait_name: "X".into(),
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("rg"), "{err}");
+    }
+}

@@ -132,6 +132,8 @@ pub fn canonical_input(input: &ToolInput) -> Option<serde_json::Value> {
         | ToolInput::Lsp(_)
         | ToolInput::SymbolOutline(_)
         | ToolInput::SymbolFind(_)
+        | ToolInput::SymbolReferences(_)
+        | ToolInput::SymbolImplementations(_)
         | ToolInput::Monitor(_)
         | ToolInput::SchedulerCreate(_)
         | ToolInput::SchedulerDelete(_)

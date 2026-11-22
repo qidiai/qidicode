@@ -55,7 +55,9 @@ pub use scheduler::create::{
 pub use scheduler::delete::{SCHEDULER_DELETE_TOOL_NAME, SchedulerDeleteTool};
 pub use scheduler::list::SchedulerListTool;
 pub use search_replace::SearchReplaceTool;
-pub use symbols::{SymbolFindTool, SymbolOutlineTool};
+pub use symbols::{
+    SymbolFindTool, SymbolImplementationsTool, SymbolOutlineTool, SymbolReferencesTool,
+};
 pub use task::TaskTool;
 pub use task_output::{GetTerminalCommandOutputTool, TaskOutputTool, WaitTasksTool};
 pub use todo::TodoWriteTool;

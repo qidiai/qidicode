@@ -759,6 +759,12 @@ impl AgentBuilder {
                 tool_config
                     .tools
                     .push((&cf_tools::implementations::qidi_build::SymbolFindTool).into());
+                tool_config
+                    .tools
+                    .push((&cf_tools::implementations::qidi_build::SymbolReferencesTool).into());
+                tool_config
+                    .tools
+                    .push((&cf_tools::implementations::qidi_build::SymbolImplementationsTool).into());
             }
             if self.image_gen_config.image_gen_enabled() {
                 tool_config

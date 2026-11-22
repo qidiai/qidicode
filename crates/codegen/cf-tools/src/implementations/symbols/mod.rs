@@ -35,7 +35,9 @@ pub use gate::{
     count_indexable_source_files, resolve_symbol_tools, symbol_tools_gate, GateDecision,
     SYMBOL_MAX_INDEXABLE_FILES,
 };
-pub use types::{SymbolFindInput, SymbolOutlineInput};
+pub use types::{
+    SymbolFindInput, SymbolImplementationsInput, SymbolOutlineInput, SymbolReferencesInput,
+};
 
 use std::fmt;
 

@@ -30,7 +30,9 @@ use crate::implementations::qidi_build::video_gen::{ImageToVideoInput, Reference
 use crate::implementations::qidi_build::web_fetch::WebFetchInput;
 use crate::implementations::qidi_build::web_search::WebSearchInput;
 use crate::implementations::lsp::LspToolInput;
-use crate::implementations::symbols::{SymbolFindInput, SymbolOutlineInput};
+use crate::implementations::symbols::{
+    SymbolFindInput, SymbolImplementationsInput, SymbolOutlineInput, SymbolReferencesInput,
+};
 use crate::implementations::memory::types::{MemoryGetInput, MemorySearchInput};
 use crate::implementations::opencode::write::WriteInput;
 use crate::implementations::search_tool::SearchToolInput;
@@ -106,6 +108,8 @@ pub enum ToolInput {
     Lsp(LspToolInput),
     SymbolOutline(SymbolOutlineInput),
     SymbolFind(SymbolFindInput),
+    SymbolReferences(SymbolReferencesInput),
+    SymbolImplementations(SymbolImplementationsInput),
     Monitor(crate::implementations::qidi_build::monitor::types::MonitorInput),
     SchedulerCreate(crate::implementations::qidi_build::scheduler::create::SchedulerCreateInput),
     SchedulerDelete(crate::implementations::qidi_build::scheduler::delete::SchedulerDeleteInput),

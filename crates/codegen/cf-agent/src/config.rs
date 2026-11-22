@@ -192,6 +192,8 @@ pub fn workspace_qidi_build_toolset() -> ToolServerConfig {
     // the tools answer with the enable hint instead of an empty result.
     tools.push((&qidi_build::SymbolOutlineTool).into());
     tools.push((&qidi_build::SymbolFindTool).into());
+    tools.push((&qidi_build::SymbolReferencesTool).into());
+    tools.push((&qidi_build::SymbolImplementationsTool).into());
     ToolServerConfig {
         tools,
         behavior_preset: None,

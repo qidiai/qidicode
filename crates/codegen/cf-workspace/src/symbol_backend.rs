@@ -310,6 +310,204 @@ impl GraphSymbolBackend {
             .map_err(|err| SymbolQueryError::Backend(err.to_string()))?;
         Ok(Self::hits(locations, limit))
     }
+
+    /// Blocking body of [`SymbolBackend::implementations`] (spec §三.4).
+    ///
+    /// The graph index stores no trait→impl relation (the fast builder records
+    /// `impl_item` as a *reference* capture, never a queryable impl edge), so
+    /// this is a name-based **textual scan** of the indexed files — the
+    /// in-engine equivalent of `rg 'impl .* for'`. The tool tags every result
+    /// `[approximate]` (spec §三.4). Enumeration is gitignore-aware
+    /// (`file_paths_with_meta`); `target/` is outside the index by the gate.
+    pub fn implementations_blocking(
+        &self,
+        trait_name: &str,
+        limit: usize,
+    ) -> Result<Vec<SymbolHit>, SymbolQueryError> {
+        let handle = self.require_ready()?;
+        let snapshot = handle
+            .get_snapshot()
+            .map_err(|err| SymbolQueryError::Backend(err.to_string()))?;
+        let root = self.root.clone();
+        // Lazily read each indexed file (reading stops once the cap is hit).
+        let files = snapshot.file_paths_with_meta().filter_map(move |(rel, _meta)| {
+            let bytes = std::fs::read(root.join(rel)).ok()?;
+            Some((rel.to_string(), String::from_utf8_lossy(&bytes).into_owned()))
+        });
+        Ok(collect_impl_hits(files, trait_name, IMPL_SCAN_CAP)
+            .into_iter()
+            .take(limit)
+            .collect())
+    }
+}
+
+/// Cap on impl hits gathered per query (bounds memory/IO; the tool reports
+/// "… and M more" against this, mirroring `symbol_find`'s fetch cap).
+const IMPL_SCAN_CAP: usize = 5000;
+
+/// Collect `impl <…> <trait_name> <…> for <Type>` hits from `(path, contents)`
+/// pairs. Pure (no IO) so it is unit-tested without a live index. Stops at
+/// `cap` — the caller's iterator is lazy, so unread files are never opened.
+fn collect_impl_hits<I>(files: I, trait_name: &str, cap: usize) -> Vec<SymbolHit>
+where
+    I: Iterator<Item = (String, String)>,
+{
+    let mut hits = Vec::new();
+    for (rel, contents) in files {
+        for (idx, line) in contents.lines().enumerate() {
+            if line_impls_trait(line, trait_name) {
+                hits.push(SymbolHit {
+                    file: rel.clone(),
+                    line: idx + 1,
+                    matched_symbol: None,
+                });
+                if hits.len() >= cap {
+                    return hits;
+                }
+            }
+        }
+    }
+    hits
+}
+
+/// Does `line` read as `impl <…> <trait_name> <…> for <Type>`?
+///
+/// Approximate + textual (mirrors `rg 'impl .* for'`): requires the `impl`
+/// keyword, then `trait_name` as a **whole identifier token**, then ` for `.
+/// Whole-token matching avoids `Tool` matching inside `ToolCall`; false
+/// negatives on macro / blanket / fully-qualified impls are expected and are
+/// exactly what the tool's `[approximate]` tag documents.
+fn line_impls_trait(line: &str, trait_name: &str) -> bool {
+    if trait_name.is_empty() {
+        return false;
+    }
+    let l = line.trim();
+    if l.starts_with("//") || l.starts_with("/*") || l.starts_with('*') {
+        return false;
+    }
+    let Some(for_idx) = l.find(" for ") else {
+        return false;
+    };
+    let Some(impl_idx) = l.find("impl") else {
+        return false;
+    };
+    if impl_idx >= for_idx {
+        return false;
+    }
+    token_present(&l[impl_idx..for_idx], trait_name)
+}
+
+/// Is `needle` present in `hay` as a whole identifier token (not glued to
+/// other identifier characters)? Byte-safe: `hay.get(from..)` never panics on
+/// a non-char-boundary offset.
+fn token_present(hay: &str, needle: &str) -> bool {
+    let bytes = hay.as_bytes();
+    let nb = needle.as_bytes();
+    if nb.is_empty() || nb.len() > bytes.len() {
+        return false;
+    }
+    let mut from = 0usize;
+    while from <= bytes.len() {
+        let Some(sub) = hay.get(from..) else {
+            return false;
+        };
+        let Some(rel) = sub.find(needle) else {
+            return false;
+        };
+        let start = from + rel;
+        let end = start + nb.len();
+        let before_ok = start == 0 || !is_ident_byte(bytes[start - 1]);
+        let after_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
+        if before_ok && after_ok {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+#[cfg(test)]
+mod impl_scan_tests {
+    use super::*;
+
+    #[test]
+    fn line_impls_trait_matches_the_impl_for_form() {
+        assert!(line_impls_trait("impl LspBackend for LspBackendAdapter {", "LspBackend"));
+        assert!(line_impls_trait("    impl<T> Handler<T> for Foo {", "Handler"));
+        assert!(line_impls_trait("unsafe impl Send for X {}", "Send"));
+        assert!(line_impls_trait("impl foo::Tool for Bar {}", "Tool"));
+    }
+
+    #[test]
+    fn line_impls_trait_rejects_non_matches() {
+        // Trait on the wrong side of `for`.
+        assert!(!line_impls_trait("impl Foo for LspBackend {}", "LspBackend"));
+        // Substring of a longer identifier is not a whole token.
+        assert!(!line_impls_trait("impl ToolCall for X {}", "Tool"));
+        // Comments are skipped.
+        assert!(!line_impls_trait("// impl Foo for Bar", "Foo"));
+        assert!(!line_impls_trait("/// impl Foo for Bar", "Foo"));
+        // No ` for `.
+        assert!(!line_impls_trait("impl Foo {}", "Foo"));
+        // Empty trait name never matches.
+        assert!(!line_impls_trait("impl Foo for Bar", ""));
+    }
+
+    #[test]
+    fn collect_impl_hits_scans_contents_and_caps() {
+        let files = vec![
+            (
+                "src/a.rs".to_string(),
+                "impl Tool for A {}\nfn x() {}\nimpl Tool for B {}\n".to_string(),
+            ),
+            (
+                "src/b.rs".to_string(),
+                "struct C;\nimpl Tool for C {}\n".to_string(),
+            ),
+        ];
+        let hits = collect_impl_hits(files.into_iter(), "Tool", 100);
+        assert_eq!(hits.len(), 3, "{hits:?}");
+        assert_eq!(
+            hits[0],
+            SymbolHit {
+                file: "src/a.rs".into(),
+                line: 1,
+                matched_symbol: None
+            }
+        );
+        assert_eq!(
+            hits[1],
+            SymbolHit {
+                file: "src/a.rs".into(),
+                line: 3,
+                matched_symbol: None
+            }
+        );
+        assert_eq!(
+            hits[2],
+            SymbolHit {
+                file: "src/b.rs".into(),
+                line: 2,
+                matched_symbol: None
+            }
+        );
+
+        // Cap short-circuits.
+        let capped = collect_impl_hits(
+            vec![(
+                "a".to_string(),
+                "impl Tool for A {}\nimpl Tool for B {}\n".to_string(),
+            )]
+            .into_iter(),
+            "Tool",
+            1,
+        );
+        assert_eq!(capped.len(), 1);
+    }
 }
 
 #[async_trait::async_trait]
@@ -345,15 +543,9 @@ impl SymbolBackend for GraphSymbolBackend {
     async fn implementations(
         &self,
         trait_name: &str,
-        _limit: usize,
+        limit: usize,
     ) -> Result<Vec<SymbolHit>, SymbolQueryError> {
-        // Slice A scope: the engine has no impl-relation query (spec §三.4 left
-        // this open: scope_graph feasibility unverified → rg fallback or P2).
-        let _ = trait_name;
-        Err(SymbolQueryError::Unsupported(
-            "symbol_implementations（scope_graph 不提供 impl 关系查询，待 slice B 落地 rg 兜底）"
-                .to_string(),
-        ))
+        self.implementations_blocking(trait_name, limit)
     }
 }
 
@@ -585,7 +777,10 @@ mod tests {
     }
 
     #[test]
-    fn implementations_reports_unsupported_with_a_next_step() {
+    fn implementations_first_query_degrades_like_other_queries() {
+        // Slice B2: `implementations` is now implemented (textual scan), so the
+        // first query follows the same non-blocking degrade contract as
+        // outline/find — `IndexBuilding`, never a block on the build (§四.3).
         let root = temp_workspace("impls");
         let backend =
             GraphSymbolBackend::for_test(&root, root.join("cache").join("goto_index.bin"));
@@ -594,12 +789,12 @@ mod tests {
             .expect("runtime");
         let err = runtime
             .block_on(SymbolBackend::implementations(&backend, "SymbolBackend", 10))
-            .expect_err("implementations is unsupported in slice A");
-        match &err {
-            SymbolQueryError::Unsupported(what) => assert!(what.contains("symbol_implementations")),
-            other => panic!("expected Unsupported, got {other:?}"),
-        }
-        assert!(err.hint().contains("rg -n"), "hint must offer a next step");
+            .expect_err("first implementations query must degrade, not block");
+        assert!(
+            matches!(err, SymbolQueryError::IndexBuilding),
+            "got {err:?}"
+        );
+        assert!(backend.spawn_attempted(), "first query must spawn the actor");
 
         let _ = std::fs::remove_dir_all(&root);
     }

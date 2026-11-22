@@ -812,6 +812,8 @@ impl ToolRegistryBuilder {
         b.register::<qidi_build::LspTool>();
         b.register::<qidi_build::SymbolOutlineTool>();
         b.register::<qidi_build::SymbolFindTool>();
+        b.register::<qidi_build::SymbolReferencesTool>();
+        b.register::<qidi_build::SymbolImplementationsTool>();
         b.register::<qidi_build::ImageGenTool>();
         b.register::<qidi_build::ImageEditTool>();
         b.register::<qidi_build::ImageToVideoTool>();

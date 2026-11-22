@@ -37,6 +37,47 @@ pub struct SymbolFindInput {
     pub limit: usize,
 }
 
+/// Arguments for `symbol_references` (spec §三.3 — approximate, must be tagged).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct SymbolReferencesInput {
+    /// Symbol name whose reference (call) sites to list.
+    #[schemars(description = "Symbol name to find reference/call sites for (e.g. `load_servers`).")]
+    pub name: String,
+    /// Optional workspace-relative file to narrow results to references that
+    /// live inside that file only.
+    #[schemars(description = "Optional workspace-relative file to narrow results to references inside it.")]
+    #[serde(default)]
+    pub file: Option<String>,
+    /// Maximum number of reference rows. Default 50; values above the 200
+    /// ceiling are clamped (with a note in the output).
+    #[schemars(description = "Max reference rows (default 50, clamped to 200).")]
+    #[serde(default = "default_references_limit")]
+    pub limit: usize,
+}
+
+/// Arguments for `symbol_implementations` (spec §三.4 — who implements a trait).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct SymbolImplementationsInput {
+    /// Trait name to list `impl <Trait> for <Type>` sites for. The wire name is
+    /// `trait` (a Rust keyword, so the struct field is spelled `trait_name`).
+    #[schemars(description = "Trait name to list implementations for (e.g. `LspBackend`).")]
+    #[serde(rename = "trait")]
+    pub trait_name: String,
+    /// Maximum number of impl rows. Default 50; values above the 200 ceiling
+    /// are clamped (with a note in the output).
+    #[schemars(description = "Max impl rows (default 50, clamped to 200).")]
+    #[serde(default = "default_implementations_limit")]
+    pub limit: usize,
+}
+
+pub fn default_references_limit() -> usize {
+    50
+}
+
+pub fn default_implementations_limit() -> usize {
+    50
+}
+
 pub fn default_outline_limit() -> usize {
     200
 }
