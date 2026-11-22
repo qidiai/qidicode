@@ -682,6 +682,28 @@ pub enum ToolOutput {
     ImageEdit(MediaGenOutput),
 }
 impl ToolOutput {
+    /// Files whose contents this tool call changed, when the variant carries
+    /// that information.
+    ///
+    /// Only the two edit families reach the filesystem with content the caller
+    /// already holds: `search_replace` (also behind `edit`/`write`/hashline,
+    /// which wrap into `SearchReplace`) and `apply_patch`. Everything else
+    /// returns `None` — bash/git mutations are intentionally untracked.
+    pub fn touched_paths(&self) -> Option<Vec<std::path::PathBuf>> {
+        match self {
+            ToolOutput::SearchReplace(SearchReplaceOutput::EditsApplied(applied)) => {
+                Some(vec![applied.absolute_path.clone()])
+            }
+            ToolOutput::ApplyPatch(ApplyPatchOutput::Success { files, .. }) => Some(
+                files
+                    .iter()
+                    .flat_map(|f| std::iter::once(f.path.clone()).chain(f.move_to.clone()))
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
+
     /// Whether this output is a logical tool failure, for `tool.execution`'s
     /// `success`/`outcome`. Conservative: only known error variants count, so we
     /// never report a *false failure*.

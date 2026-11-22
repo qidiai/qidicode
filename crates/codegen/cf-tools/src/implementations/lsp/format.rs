@@ -56,6 +56,13 @@ pub fn format_locations_labeled(label: &str, locations: &[Location]) -> String {
     )
 }
 
+/// Maximum number of workspace symbols rendered into one tool result.
+///
+/// `workspaceSymbol` answers a fuzzy query with everything it can match; an
+/// unbounded list dumps thousands of lines into the context window. Document
+/// symbols are not capped — one file's symbol list is bounded by definition.
+pub const WORKSPACE_SYMBOL_LIMIT: usize = 100;
+
 pub fn format_symbols(symbols: &[SymbolInformation]) -> String {
     if symbols.is_empty() {
         return "No symbols found.".to_string();
@@ -69,4 +76,21 @@ pub fn format_symbols(symbols: &[SymbolInformation]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Like [`format_symbols`], but renders at most `limit` symbols and appends a
+/// hint telling the model how many results were dropped.
+pub fn format_symbols_capped(symbols: &[SymbolInformation], limit: usize) -> String {
+    if symbols.is_empty() {
+        return "No symbols found.".to_string();
+    }
+    let shown = &symbols[..symbols.len().min(limit)];
+    let mut out = format_symbols(shown);
+    if symbols.len() > limit {
+        out.push_str(&format!(
+            "\n… and {} more results (refine your query)",
+            symbols.len() - limit
+        ));
+    }
+    out
 }
