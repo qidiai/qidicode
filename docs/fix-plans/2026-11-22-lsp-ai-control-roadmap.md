@@ -115,9 +115,24 @@ D1（pending 永不清除/500ms 税）、D2（workspaceSymbol token 炸弹）、
    - **两个实证缺口**（现有未披露行为）：① worktree 隔离子代理 cwd≠父 cwd 但 LSP 仍绑父 workspace_root——worktree 子代理拿到的诊断其实来自父工作树；② `lsp_server_names` 不传播到子代理（telemetry 恒空，既有缺陷）；
    - **Drop 语义约束**：`impl Drop for LspBackendAdapter`（`dispatch.rs:150-159`）= 引用计数归零才 shutdown——单例必须保证最后一个 owner 才关，任何会话不得主动 shutdown；
    - **对 Phase 2a 的影响**：单例收益从"消会话乘法"改为"顶层会话间共享 + 冷索引只付一次"；继承链（coordinator→handle_request→builder→Resources 六处）无需改；`lsp_server_names` 传播先修（fingerprint 与可观测性都依赖它）；worktree root 错配需在规格里显式决策（复用父根 or 另起）。
-2. **TODO-2（已完成）**：2026-11-22 已装 rust-analyzer standalone（`C:ust-analyzerust-analyzer.exe`，0.3.3121，GitHub release 经首尔代理下载）并写好 `~/.qidi/lsp.json`（单 server，startupTimeout 60000，restartOnCrash true，maxRestarts 3）——灰度基建就绪。
+2. **TODO-2（已完成）**：2026-11-22 已装 rust-analyzer standalone（`C:/rust-analyzer/rust-analyzer.exe`，0.3.3121，GitHub release 经首尔代理下载）并写好 `~/.qidi/lsp.json`（单 server，startupTimeout 60000，restartOnCrash true，maxRestarts 3）——灰度基建就绪；**但灰度实测结论见 §九：本仓库默认形态不可行**。
+ust-analyzer
+ust-analyzer.exe`，0.3.3121，GitHub release 经首尔代理下载）并写好 `~/.qidi/lsp.json`（单 server，startupTimeout 60000，restartOnCrash true，maxRestarts 3）——灰度基建就绪。
 
-## 九、待用户拍板的三个决策点
+## 九、灰度实测结论（2026-11-22，真机探针，结论性）
+
+**方法**：rust-analyzer 0.3.3121 standalone + Python LSP 协议探针（`target/tmp/lsp_probe.py`）直连打本仓库，两次独立跑，安全阀 RSS>4GB 自动中止。
+
+**数据**：
+- 初始加载峰值 **~6.8GB RSS**，138 秒时仍在加载（未出诊断；workspaceSymbol 冷启 17.3s 仅回 2 个符号）；
+- 协议层全部打通（initialize/didOpen/definition/references/hover/workspaceSymbol/shutdown 均正常应答；探针锚点修正后 hover 返回正确符号文档）；
+- 本机 16GB、空闲 ~9GB——rust-analyzer + qidi 会话 + 日常负载 = 卡死配方（用户 11-22 刚经历一次机器卡死，同款压力）。
+
+**判定：qidicode 本仓库 LSP 灰度不可行（默认形态）。** Phase 0（缺陷修复）价值不变——修完的代码对小仓库场景、将来硬件扩容、代码质量均有效；但"在本仓库启用 LSP"被实测堵死，Phase 1–4（可观测/懒构造/单例/自治）在本仓库 ROI 大幅打折，**降级定位为"小仓库场景的完整路线"**。
+
+**备选（记录不展开）**：① 按项目配置（`<cwd>/.qidi/lsp.json`）只给小仓库开；② 轻量替代（ctags/tree-sitter 静态索引，MB 级）回到"穷人索引器"路线，覆盖"定义跳转/按名找符号"约 80% 需求；③ 内存扩容（≥32GB）后重估。已就绪基建（二进制 + `~/.qidi/lsp.json`）供小仓库场景直接使用。
+
+## 十、待用户拍板的三个决策点
 
 1. **idle 阈值默认值**（10 分钟？）与是否做后台 sweeper（还是只做机会式 GC）。
 2. **flag 语义变更**是否接受（unset = AI 自决），以及是否需要对 AI 的每次开启记审计日志。
