@@ -1,0 +1,24 @@
+{
+  "name": "QIDI Code · Xiao Qi",
+  "colors": {
+    "ink": "#141414",
+    "background": "#0E1118",
+    "panel": "#171C28",
+    "hood": "#172A4A",
+    "hair": "#17233F",
+    "blue": "#7AA2F7",
+    "cyan": "#7DCFFF",
+    "violet": "#BB9AF7",
+    "teal": "#1ABC9C",
+    "magenta": "#F7768E",
+    "ivory": "#F5F5F5"
+  },
+  "notes": {
+    "blue": "Primary accent; inherited from the default TokyoNight/GrokNight terminal palette.",
+    "cyan": "Eyes, code particles, tail highlight, focus states.",
+    "violet": "Command-cursor hairpin and thinking states.",
+    "teal": "Success and execution states.",
+    "magenta": "Blush, warnings, and expressive accents only.",
+    "ink": "Outlines, boots, terminal panels, and monochrome marks."
+  }
+}

@@ -4,6 +4,12 @@
 
 QIDI Code 是一个基于 Rust 构建的终端 AI 编码工具，支持多模型 Provider（OpenAI、Anthropic、xAI Grok 等），提供代码生成、重构、审查、调试、自动化工作流等能力。
 
+## 🐋 品牌角色：小启
+
+小启是 QIDICode 的原创“终端鲸灵”：延续产品已有的鲸鱼轮廓，用蓝青鲸尾、紫色光标发夹和终端外套承载聪明、可靠又调皮的性格。
+
+[查看角色总览](crates/codegen/cf-pager/assets/mascot/qidi-mascot-board.png) · [阅读设计规范](docs/branding/qidicode-mascot.md)
+
 ## ✨ 核心特性
 
 - **多 Provider 支持**：OpenAI（GPT-4o/o1）、Anthropic（Claude 3.5 Sonnet）、xAI（Grok），可插拔切换

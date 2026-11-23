@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+
+<defs>
+  <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#0E1118"/>
+    <stop offset="0.55" stop-color="#171C28"/>
+    <stop offset="1" stop-color="#0A0D14"/>
+  </linearGradient>
+  <radialGradient id="cyanGlow" cx="50%" cy="50%" r="50%">
+    <stop offset="0" stop-color="#7DCFFF" stop-opacity="0.28"/>
+    <stop offset="1" stop-color="#7DCFFF" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="violetGlow" cx="50%" cy="50%" r="50%">
+    <stop offset="0" stop-color="#BB9AF7" stop-opacity="0.22"/>
+    <stop offset="1" stop-color="#BB9AF7" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="hoodGrad" x1="0" y1="0" x2="0.8" y2="1">
+    <stop offset="0" stop-color="#214A75"/>
+    <stop offset="0.55" stop-color="#172A4A"/>
+    <stop offset="1" stop-color="#101C33"/>
+  </linearGradient>
+  <linearGradient id="hairGrad" x1="0" y1="0" x2="0.7" y2="1">
+    <stop offset="0" stop-color="#17233F"/>
+    <stop offset="0.65" stop-color="#1C355C"/>
+    <stop offset="1" stop-color="#235B91"/>
+  </linearGradient>
+  <linearGradient id="tailGrad" x1="0" y1="1" x2="1" y2="0">
+    <stop offset="0" stop-color="#235B91"/>
+    <stop offset="0.55" stop-color="#7AA2F7"/>
+    <stop offset="1" stop-color="#7DCFFF"/>
+  </linearGradient>
+  <linearGradient id="jacketGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#343C4D"/>
+    <stop offset="1" stop-color="#252B38"/>
+  </linearGradient>
+  <linearGradient id="terminalGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#1E2A42" stop-opacity="0.96"/>
+    <stop offset="1" stop-color="#111827" stop-opacity="0.96"/>
+  </linearGradient>
+  <filter id="softGlow" x="-80%" y="-80%" width="260%" height="260%">
+    <feGaussianBlur stdDeviation="12"/>
+  </filter>
+  <filter id="smallGlow" x="-80%" y="-80%" width="260%" height="260%">
+    <feGaussianBlur stdDeviation="5"/>
+  </filter>
+  <filter id="shadow" x="-40%" y="-40%" width="180%" height="200%">
+    <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#000000" flood-opacity="0.35"/>
+  </filter>
+  <mask id="whaleMask">
+    <path d="M 206 520 C 132 492 106 426 132 366 L 82 304 L 192 326 C 242 242 352 198 482 208 C 654 221 796 330 824 470 C 850 602 760 714 618 748 C 494 778 364 742 300 674 L 206 704 C 234 640 236 578 206 520 Z" fill="white"/>
+    <path d="M 196 448 L 242 486 L 196 524 M 258 524 L 316 524" fill="none" stroke="black" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  </mask>
+</defs>
+
+
+<mask id="whaleMonoMask">
+  <path d="M 206 520 C 132 492 106 426 132 366 L 82 304 L 192 326 C 242 242 352 198 482 208 C 654 221 796 330 824 470 C 850 602 760 714 618 748 C 494 778 364 742 300 674 L 206 704 C 234 640 236 578 206 520 Z" fill="white"/>
+  <path d="M 196 448 L 242 486 L 196 524 M 258 524 L 316 524" fill="none" stroke="black" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="674" cy="438" r="24" fill="black"/>
+</mask>
+
+<rect width="1024" height="1024" fill="none"/><g mask="url(#whaleMonoMask)"><rect width="1024" height="1024" fill="#F5F5F5"/></g><path d="M 602 270 C 580 246 590 222 612 214 C 634 206 652 222 648 244 C 644 266 622 282 602 270 Z" fill="#F5F5F5"/><circle cx="714" cy="206" r="18" fill="#F5F5F5"/><circle cx="774" cy="258" r="12" fill="#F5F5F5"/><path d="M 728 310 L 754 264 L 746 326 L 772 344 L 734 350 Z" fill="#F5F5F5"/>
+</svg>
