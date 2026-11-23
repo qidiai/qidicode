@@ -6,7 +6,7 @@ QIDI Code 是一个基于 Rust 构建的终端 AI 编码工具，支持多模型
 
 ## 🐋 品牌角色：小启
 
-小启是 QIDICode 的原创“终端鲸灵”：延续产品已有的鲸鱼轮廓，用蓝青鲸尾、紫色光标发夹和终端外套承载聪明、可靠又调皮的性格。
+小启是 QIDICode 的原创卡通角色：一个爱笑、好奇、充满行动力的橙衣代码少年。黑色短发、橙色球衣、紫色领口和比耶手势，让技术品牌更亲切、更有活力。
 
 [查看角色总览](crates/codegen/cf-pager/assets/mascot/qidi-mascot-board.png) · [阅读设计规范](docs/branding/qidicode-mascot.md)
 

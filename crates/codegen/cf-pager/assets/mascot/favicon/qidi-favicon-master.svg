@@ -1,57 +1,51 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
 
 <defs>
-  <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="#0E1118"/>
-    <stop offset="0.55" stop-color="#171C28"/>
-    <stop offset="1" stop-color="#0A0D14"/>
+  <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FFF1C9"/>
+    <stop offset="0.62" stop-color="#E9F6D8"/>
+    <stop offset="1" stop-color="#B7DE8C"/>
   </linearGradient>
-  <radialGradient id="cyanGlow" cx="50%" cy="50%" r="50%">
-    <stop offset="0" stop-color="#7DCFFF" stop-opacity="0.28"/>
-    <stop offset="1" stop-color="#7DCFFF" stop-opacity="0"/>
+  <linearGradient id="grassGrad" x1="0" y1="0" x2="0.8" y2="1">
+    <stop offset="0" stop-color="#B7DE8C"/>
+    <stop offset="1" stop-color="#6FAE58"/>
+  </linearGradient>
+  <radialGradient id="sunGlow" cx="50%" cy="50%" r="50%">
+    <stop offset="0" stop-color="#FFF7C2" stop-opacity="0.95"/>
+    <stop offset="0.45" stop-color="#FFE69A" stop-opacity="0.55"/>
+    <stop offset="1" stop-color="#FFE69A" stop-opacity="0"/>
   </radialGradient>
-  <radialGradient id="violetGlow" cx="50%" cy="50%" r="50%">
-    <stop offset="0" stop-color="#BB9AF7" stop-opacity="0.22"/>
-    <stop offset="1" stop-color="#BB9AF7" stop-opacity="0"/>
-  </radialGradient>
-  <linearGradient id="hoodGrad" x1="0" y1="0" x2="0.8" y2="1">
-    <stop offset="0" stop-color="#214A75"/>
-    <stop offset="0.55" stop-color="#172A4A"/>
-    <stop offset="1" stop-color="#101C33"/>
+  <linearGradient id="skinGrad" x1="0" y1="0" x2="0.8" y2="1">
+    <stop offset="0" stop-color="#FFE0C2"/>
+    <stop offset="1" stop-color="#FFC9A3"/>
   </linearGradient>
   <linearGradient id="hairGrad" x1="0" y1="0" x2="0.7" y2="1">
-    <stop offset="0" stop-color="#17233F"/>
-    <stop offset="0.65" stop-color="#1C355C"/>
-    <stop offset="1" stop-color="#235B91"/>
+    <stop offset="0" stop-color="#303648"/>
+    <stop offset="0.55" stop-color="#171A24"/>
+    <stop offset="1" stop-color="#0B0E16"/>
   </linearGradient>
-  <linearGradient id="tailGrad" x1="0" y1="1" x2="1" y2="0">
-    <stop offset="0" stop-color="#235B91"/>
-    <stop offset="0.55" stop-color="#7AA2F7"/>
-    <stop offset="1" stop-color="#7DCFFF"/>
+  <linearGradient id="jerseyGrad" x1="0" y1="0" x2="0.9" y2="1">
+    <stop offset="0" stop-color="#FFB25B"/>
+    <stop offset="0.55" stop-color="#FF932E"/>
+    <stop offset="1" stop-color="#F97316"/>
   </linearGradient>
-  <linearGradient id="jacketGrad" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="#343C4D"/>
-    <stop offset="1" stop-color="#252B38"/>
+  <linearGradient id="purpleGrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#C4B5FD"/>
+    <stop offset="1" stop-color="#8B5CF6"/>
   </linearGradient>
-  <linearGradient id="terminalGrad" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="#1E2A42" stop-opacity="0.96"/>
-    <stop offset="1" stop-color="#111827" stop-opacity="0.96"/>
+  <linearGradient id="shoeGrad" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#FFFFFF"/>
+    <stop offset="1" stop-color="#E7EAF0"/>
   </linearGradient>
-  <filter id="softGlow" x="-80%" y="-80%" width="260%" height="260%">
-    <feGaussianBlur stdDeviation="12"/>
+  <filter id="softShadow" x="-50%" y="-50%" width="200%" height="220%">
+    <feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#4B3A24" flood-opacity="0.20"/>
   </filter>
-  <filter id="smallGlow" x="-80%" y="-80%" width="260%" height="260%">
-    <feGaussianBlur stdDeviation="5"/>
+  <filter id="tinyShadow" x="-50%" y="-50%" width="200%" height="200%">
+    <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#4B3A24" flood-opacity="0.18"/>
   </filter>
-  <filter id="shadow" x="-40%" y="-40%" width="180%" height="200%">
-    <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#000000" flood-opacity="0.35"/>
-  </filter>
-  <mask id="whaleMask">
-    <path d="M 206 520 C 132 492 106 426 132 366 L 82 304 L 192 326 C 242 242 352 198 482 208 C 654 221 796 330 824 470 C 850 602 760 714 618 748 C 494 778 364 742 300 674 L 206 704 C 234 640 236 578 206 520 Z" fill="white"/>
-    <path d="M 196 448 L 242 486 L 196 524 M 258 524 L 316 524" fill="none" stroke="black" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
-  </mask>
+  <filter id="blur12"><feGaussianBlur stdDeviation="12"/></filter>
 </defs>
 
 
-<rect width="1024" height="1024" fill="none"/><circle cx="512" cy="512" r="448" fill="#0E1118"/><g mask="url(#whaleMask)"><rect x="70" y="190" width="810" height="600" fill="url(#tailGrad)"/></g><path d="M 300 604 C 412 684 574 708 704 646 C 640 734 516 770 414 724 C 356 702 320 660 300 604 Z" fill="#F5F5F5"/><circle cx="674" cy="438" r="30" fill="#0B1020"/><circle cx="682" cy="428" r="8" fill="#FFFFFF"/><path d="M 728 310 L 754 264 L 746 326 L 772 344 L 734 350 Z" fill="#BB9AF7"/>
+<rect width="1024" height="1024" fill="none"/><rect x="82" y="82" width="860" height="860" rx="230" fill="url(#jerseyGrad)"/><rect x="104" y="104" width="816" height="816" rx="210" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="5"/><path d="M 286 350 L 190 512 L 286 674 M 738 350 L 834 512 L 738 674" fill="none" stroke="#FFFFFF" stroke-width="74" stroke-linecap="round" stroke-linejoin="round"/><path d="M 452 662 L 596 362" fill="none" stroke="#111827" stroke-width="86" stroke-linecap="round"/><path d="M 452 662 L 596 362" fill="none" stroke="#67E8F9" stroke-width="58" stroke-linecap="round"/><circle cx="724" cy="260" r="58" fill="url(#purpleGrad)"/><path d="M 724 208 L 742 256 L 790 274 L 742 292 L 724 340 L 706 292 L 658 274 L 706 256 Z" fill="#FFFFFF"/>
 </svg>
