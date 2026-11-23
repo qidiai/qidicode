@@ -251,4 +251,44 @@ mod tests {
         let failed_patch = ToolOutput::ApplyPatch(ApplyPatchOutput::ParseError("x".into()));
         assert!(SkillDiscoveryReminder::extract_activation_paths(&failed_patch).is_empty());
     }
+
+    /// Regression for the `touched_paths()` refactor: the edit family must
+    /// keep feeding BOTH skill-activation paths and the single-path walk-up
+    /// discovery (removing either would silently disable post-edit skill
+    /// discovery while staying green on unrelated tests).
+    #[test]
+    fn search_replace_output_still_feeds_activation_and_walk_up() {
+        let edits = crate::types::output::SearchReplaceEditsApplied {
+            old_string: "a".into(),
+            new_string: "b".into(),
+            tool_output_for_prompt: String::new(),
+            tool_output_for_prompt_concise: None,
+            absolute_path: PathBuf::from("/r/a.rs"),
+            edits: crate::types::output::SearchReplaceEditContextInformation::default(),
+            patch: None,
+            unicode_normalized: false,
+        };
+        let output = ToolOutput::SearchReplace(SearchReplaceOutput::EditsApplied(edits));
+
+        assert_eq!(
+            SkillDiscoveryReminder::extract_activation_paths(&output),
+            vec![PathBuf::from("/r/a.rs")],
+        );
+        assert_eq!(
+            SkillDiscoveryReminder::extract_target_path(&output),
+            Some(Path::new("/r/a.rs")),
+        );
+
+        // apply_patch keeps activation (multi-file) but has no single walk-up
+        // target by design.
+        let patch = ToolOutput::ApplyPatch(ApplyPatchOutput::Success {
+            files: vec![edited("/r/x.rs", None)],
+            tool_output_for_prompt: String::new(),
+        });
+        assert_eq!(
+            SkillDiscoveryReminder::extract_activation_paths(&patch),
+            vec![PathBuf::from("/r/x.rs")],
+        );
+        assert_eq!(SkillDiscoveryReminder::extract_target_path(&patch), None);
+    }
 }

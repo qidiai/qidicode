@@ -1,0 +1,28 @@
+{
+  "name": "QIDI Code · Xiao Qi",
+  "colors": {
+    "ink": "#202433",
+    "ink_deep": "#111827",
+    "cream": "#FFF8E8",
+    "paper": "#FFFDF7",
+    "orange": "#F97316",
+    "orange_light": "#FFB25B",
+    "purple": "#8B5CF6",
+    "purple_light": "#C4B5FD",
+    "green": "#6FAE58",
+    "green_light": "#B7DE8C",
+    "skin": "#FFE0C2",
+    "hair": "#171A24",
+    "cyan": "#67E8F9",
+    "pink": "#FB7185"
+  },
+  "notes": {
+    "orange": "Primary accent; basketball jersey, energy, warmth, and approachability.",
+    "purple": "Jersey trim, cursor details, thinking states, and secondary accent.",
+    "green": "Outdoor background, growth, focus, and calm moments.",
+    "cream": "Main presentation background and documentation surfaces.",
+    "cyan": "Code symbols and small execution highlights only.",
+    "pink": "Blush and light error/embarrassment expressions.",
+    "ink": "Hair, outlines, shorts, shoes, and monochrome marks."
+  }
+}

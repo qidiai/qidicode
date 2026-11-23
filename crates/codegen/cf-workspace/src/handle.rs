@@ -552,8 +552,9 @@ impl WorkspaceHandle {
                     true,
                     cf_tools::notification::ToolNotificationHandle::noop(),
                 )));
+                // Construction must stay side-effect free: dispatch/ensure_ready
+                // starts the server lazily on the first real code-intelligence query.
                 let adapter = Arc::new(LspBackendAdapter::new(mgr));
-                adapter.ensure_started_background();
                 Some(adapter)
             }
         };
@@ -3738,7 +3739,7 @@ pub async fn connect_local_workspace(
         ))
     })?;
     let api_base_url = std::env::var("QIDI_CLI_CHAT_PROXY_BASE_URL")
-        .unwrap_or_else(|_| "https://cli-chat-proxy.grok.com/v1".to_string());
+        .unwrap_or_else(|_| "https://api.qidiai.ltd/v1".to_string());
     let data_collection_disabled =
         std::env::var("QIDI_WORKSPACE_DATA_COLLECTION_DISABLED").as_deref() != Ok("false");
     let mut factory = WorkspaceSessionContextFactory::with_auth(auth.clone(), api_base_url.clone());
@@ -4360,6 +4361,75 @@ pub(crate) mod tests {
     use cf_tools::registry::types::ToolServerConfig;
     use cf_tools::types::tool::ToolKind;
     use cf_workspace_types::WorkspaceEvent;
+
+    #[tokio::test]
+    async fn workspace_lsp_backend_starts_only_on_first_dispatch() {
+        use cf_tools::implementations::lsp::{LspBackend, LspOperation, LspToolInput};
+
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::LockedTestEnv::lock().set("QIDI_HOME", home.path());
+        let marker = root.path().join("lsp-started");
+        let script = root.path().join(if cfg!(windows) { "fake_lsp.cmd" } else { "fake_lsp.sh" });
+        let (command, args) = if cfg!(windows) {
+            std::fs::write(&script, "@echo off\r\necho started> \"%~1\"\r\nping -n 30 127.0.0.1 >nul\r\n")
+                .unwrap();
+            (
+                "cmd",
+                vec![
+                    "/C".to_string(),
+                    script.to_string_lossy().into_owned(),
+                    marker.to_string_lossy().into_owned(),
+                ],
+            )
+        } else {
+            std::fs::write(&script, "#!/bin/sh\nprintf started > \"$1\"\nsleep 30\n").unwrap();
+            (
+                "sh",
+                vec![
+                    script.to_string_lossy().into_owned(),
+                    marker.to_string_lossy().into_owned(),
+                ],
+            )
+        };
+        std::fs::create_dir_all(root.path().join(".qidi")).unwrap();
+        std::fs::write(
+            root.path().join(".qidi").join("lsp.json"),
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "fake": {
+                    "command": command,
+                    "args": args,
+                    "extensions": { ".rs": "rust" },
+                    "startupTimeout": 2000
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let factory = Arc::new(TestSessionContextFactory::new());
+        let handle = WorkspaceHandle::new(WorkspaceHandle::test_config(
+            root.path().to_path_buf(),
+            factory,
+        ))
+        .expect("workspace with LSP config should construct");
+        let lsp = handle.shared.lsp.clone().expect("LSP backend should be present");
+
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(!marker.exists(), "constructing a workspace must not spawn its LSP server");
+
+        let _ = lsp
+            .dispatch(&LspToolInput {
+                operation: LspOperation::WorkspaceSymbol,
+                file_path: None,
+                line: None,
+                character: None,
+                query: Some("probe".into()),
+            })
+            .await;
+        assert!(marker.exists(), "first real LSP query should start the server");
+    }
+
     /// Create a test workspace handle with a "main" session pre-created.
     pub(crate) fn make_handle() -> WorkspaceHandle {
         make_handle_with_rewind_all_outcomes(false)

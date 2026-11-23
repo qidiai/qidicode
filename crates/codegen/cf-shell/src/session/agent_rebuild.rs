@@ -113,6 +113,9 @@ pub(crate) struct AgentRebuildSpec {
     pub context_window_tokens: u64,
     pub prompt_working_directory: Option<String>,
     pub lsp: Option<Arc<dyn LspBackend>>,
+    /// Phase 1 symbol tools backend (gated + lazy; spec
+    /// docs/fix-plans/2026-11-22-codebase-graph-phase1-spec.md §二.3).
+    pub symbols: Option<Arc<dyn cf_tools::implementations::symbols::SymbolBackend>>,
     pub plugin_registry: Option<Arc<cf_agent::plugins::PluginRegistry>>,
     pub api_key_provider: Option<SharedApiKeyProvider>,
     pub attribution_callback: Option<cf_tools::SharedAttributionCallback>,
@@ -207,6 +210,7 @@ impl AgentRebuildSpec {
             context_window_tokens,
             prompt_working_directory,
             lsp,
+            symbols,
             plugin_registry,
             api_key_provider,
             attribution_callback,
@@ -282,6 +286,9 @@ impl AgentRebuildSpec {
         }
         if let Some(lsp) = lsp.clone() {
             builder = builder.with_lsp(lsp);
+        }
+        if let Some(symbols) = symbols.clone() {
+            builder = builder.with_symbols(symbols);
         }
         if let Some(plugin_registry) = plugin_registry.clone() {
             builder = builder.with_plugin_registry(plugin_registry);
@@ -409,6 +416,7 @@ pub(crate) fn test_rebuild_spec_default() -> Arc<AgentRebuildSpec> {
         context_window_tokens: 256_000,
         prompt_working_directory: None,
         lsp: None,
+        symbols: None,
         plugin_registry: None,
         api_key_provider: None,
         attribution_callback: None,

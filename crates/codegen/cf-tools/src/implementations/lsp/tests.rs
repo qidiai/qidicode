@@ -45,12 +45,13 @@ def send_message(msg):
     sys.stdout.write(body)
     sys.stdout.flush()
 
-def send_diagnostics(uri):
+def send_diagnostics(uri, version):
     send_message({
         "jsonrpc": "2.0",
         "method": "textDocument/publishDiagnostics",
         "params": {
             "uri": uri,
+            "version": version,
             "diagnostics": [
                 {
                     "range": {
@@ -98,10 +99,10 @@ while True:
         pass
     elif method == "textDocument/didOpen":
         uri = msg["params"]["textDocument"]["uri"]
-        send_diagnostics(uri)
+        send_diagnostics(uri, msg["params"]["textDocument"].get("version", 0))
     elif method == "textDocument/didChange":
         uri = msg["params"]["textDocument"]["uri"]
-        send_diagnostics(uri)
+        send_diagnostics(uri, msg["params"]["textDocument"].get("version", 0))
     elif method == "textDocument/didSave":
         pass
     elif method == "textDocument/definition":
@@ -150,6 +151,128 @@ fn write_mock_server() -> (tempfile::TempDir, std::path::PathBuf) {
     let script_path = dir.path().join("mock_lsp.py");
     std::fs::write(&script_path, MOCK_LSP_SERVER).unwrap();
     (dir, script_path)
+}
+
+/// Mock server with a selectable publish behaviour:
+///
+/// * `clean` — answers every didOpen/didChange with an empty diagnostic list
+///   carrying the document version.
+/// * `versionless_clean` — same, but omits `version` (seq-only servers).
+/// * `versionless_errors` — one error per publish, no `version`.
+/// * `stale_version` — one error per publish, always reporting `version: 1`
+///   (older than any real edit) to exercise the stale-publish guard.
+/// * `only_a_clean` — empty answer with version, but only for paths whose
+///   file name contains `a.`; other documents get no publish at all.
+fn write_configured_diagnostics_server(mode: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    const CONFIGURED_SERVER: &str = r#"
+import json, sys
+# Windows python stdout is text-mode and would translate CRLF
+# into CR-CRLF, corrupting LSP headers.
+try:
+    sys.stdout.reconfigure(newline='')
+except AttributeError:
+    pass
+
+MODE = "__MODE__"
+
+ERROR_DIAG = {
+    "range": {
+        "start": {"line": 0, "character": 0},
+        "end": {"line": 0, "character": 5}
+    },
+    "severity": 1,
+    "source": "configured",
+    "message": "configured mock error"
+}
+
+def read_message():
+    headers = {}
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            return None
+        if line.strip() == '':
+            break
+        if ':' in line:
+            key, value = line.split(':', 1)
+            headers[key.strip()] = value.strip()
+    length = int(headers.get('Content-Length', 0))
+    if length == 0:
+        return None
+    return json.loads(sys.stdin.read(length))
+
+def send_message(msg):
+    body = json.dumps(msg)
+    sys.stdout.write(f"Content-Length: {len(body)}\r\n\r\n{body}")
+    sys.stdout.flush()
+
+def publish(uri, version):
+    if MODE == "clean":
+        params = {"uri": uri, "version": version, "diagnostics": []}
+    elif MODE == "versionless_clean":
+        params = {"uri": uri, "diagnostics": []}
+    elif MODE == "versionless_errors":
+        params = {"uri": uri, "diagnostics": [ERROR_DIAG]}
+    elif MODE == "stale_version":
+        params = {"uri": uri, "version": 1, "diagnostics": [ERROR_DIAG]}
+    elif MODE == "only_a_clean":
+        if "/a." not in uri:
+            return
+        params = {"uri": uri, "version": version, "diagnostics": []}
+    else:
+        return
+    send_message({
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": params
+    })
+
+while True:
+    msg = read_message()
+    if msg is None:
+        break
+    method = msg.get("method")
+    msg_id = msg.get("id")
+    if method == "initialize":
+        send_message({
+            "jsonrpc": "2.0",
+            "id": msg_id,
+            "result": {"capabilities": {"textDocumentSync": 1}}
+        })
+    elif method == "initialized":
+        pass
+    elif method == "textDocument/didOpen":
+        doc = msg["params"]["textDocument"]
+        publish(doc["uri"], doc.get("version", 0))
+    elif method == "textDocument/didChange":
+        doc = msg["params"]["textDocument"]
+        publish(doc["uri"], doc.get("version", 0))
+    elif method == "shutdown":
+        send_message({"jsonrpc": "2.0", "id": msg_id, "result": None})
+    elif method == "exit":
+        break
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let script_path = dir.path().join("configured_lsp.py");
+    std::fs::write(&script_path, CONFIGURED_SERVER.replace("__MODE__", mode)).unwrap();
+    (dir, script_path)
+}
+
+/// Single-server manager (already initialized) running the configured mock.
+async fn configured_manager(
+    script_path: &Path,
+    workspace: &tempfile::TempDir,
+) -> LspManager {
+    let mut servers = BTreeMap::new();
+    servers.insert("configured".to_string(), mock_server_config(script_path));
+    let mut mgr = LspManager::new(
+        servers,
+        workspace.path().to_path_buf(),
+        false,
+        crate::notification::ToolNotificationHandle::noop(),
+    );
+    mgr.ensure_initialized().await;
+    mgr
 }
 
 fn write_delayed_diagnostics_server() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -488,7 +611,7 @@ async fn e2e_did_open_publishes_diagnostics() {
 
     let test_file = workspace.path().join("test.ts");
     std::fs::write(&test_file, "const x = 1;\n").unwrap();
-    client.notify_file_change(&test_file, "const x = 1;\n", "typescript");
+    let _ = client.notify_file_change(&test_file, "const x = 1;\n", "typescript");
 
     let diags = poll_diagnostics(&client, &test_file, 2).await;
     assert_eq!(diags.len(), 2, "expected 2 diagnostics, got {:?}", diags);
@@ -511,7 +634,7 @@ async fn e2e_goto_definition() {
     let (_dir, workspace, mut client) = start_mock_client().await;
     let test_file = workspace.path().join("test.ts");
     std::fs::write(&test_file, "const x = 1;\n").unwrap();
-    client.notify_file_change(&test_file, "const x = 1;\n", "typescript");
+    let _ = client.notify_file_change(&test_file, "const x = 1;\n", "typescript");
 
     let locations = client.goto_definition(&test_file, 0, 5).await.unwrap();
     assert_eq!(
@@ -582,12 +705,12 @@ async fn e2e_did_change_updates_diagnostics() {
     std::fs::write(&test_file, "const x = 1;\n").unwrap();
 
     // First open.
-    client.notify_file_change(&test_file, "const x = 1;\n", "typescript");
+    let _ = client.notify_file_change(&test_file, "const x = 1;\n", "typescript");
     let diags = poll_diagnostics(&client, &test_file, 2).await;
     assert_eq!(diags.len(), 2);
 
     // Second call triggers didChange, not didOpen.
-    client.notify_file_change(&test_file, "const x = 2;\n", "typescript");
+    let _ = client.notify_file_change(&test_file, "const x = 2;\n", "typescript");
     let diags = poll_diagnostics(&client, &test_file, 2).await;
     assert_eq!(diags.len(), 2);
 }
@@ -762,7 +885,7 @@ async fn e2e_real_typescript_language_server() {
 
     assert_eq!(client.server_name(), "tsserver");
 
-    client.notify_file_change(&ts_file, "const x: number = 'hello';\n", "typescript");
+    let _ = client.notify_file_change(&ts_file, "const x: number = 'hello';\n", "typescript");
 
     // Real servers take longer — poll for up to 10 seconds.
     let diags = {
@@ -1354,8 +1477,8 @@ async fn e2e_restart_replay_requeues_pending_diagnostics() {
         let uri = url::Url::parse(uri_str).expect("tracked doc uri");
         let path = uri.to_file_path().expect("tracked doc is a file");
         let content = std::fs::read_to_string(&path).unwrap();
-        restarted.notify_file_change(&path, &content, lang_id);
-        mgr.mark_path_pending_diagnostics("delayed", lifecycle_id, &path);
+        let _ = restarted.notify_file_change(&path, &content, lang_id);
+        mgr.mark_path_pending_diagnostics("delayed", lifecycle_id, &path, 0, 0);
     }
     mgr.clients.insert("delayed".to_string(), restarted);
 
@@ -1367,4 +1490,278 @@ async fn e2e_restart_replay_requeues_pending_diagnostics() {
     assert_eq!(summary.file_count, 1);
 
     mgr.lock().await.shutdown().await;
+}
+
+// ── D1: pending markers must settle (and be cleared) ────────────────────
+
+/// A clean answer for the pending edit must clear the marker immediately:
+/// returning `None` is correct, but waiting out the drain timeout is not.
+#[tokio::test(flavor = "current_thread")]
+async fn e2e_clean_publish_clears_pending_without_waiting_out_timeout() {
+    let (_dir, script_path) = write_configured_diagnostics_server("clean");
+    let workspace = tempfile::tempdir().unwrap();
+    let mut mgr = configured_manager(&script_path, &workspace).await;
+
+    let file = workspace.path().join("clean.ts");
+    std::fs::write(&file, "const x = 1;\n").unwrap();
+    mgr.notify_file_changed(&file, "const x = 1;\n");
+    assert!(mgr.is_uri_pending(&file));
+
+    wait_for_server(&mgr, &file, 2000).await;
+
+    let mgr = tokio::sync::Mutex::new(mgr);
+    let started = std::time::Instant::now();
+    let summary = drain_lsp_diagnostics(&mgr, std::time::Duration::from_millis(500)).await;
+    let elapsed = started.elapsed();
+
+    assert!(summary.is_none(), "a clean file produces no summary");
+    assert!(
+        !mgr.lock().await.has_pending_diagnostics(),
+        "settled clean marker must be cleared"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_millis(100),
+        "drain must early-exit once nothing is pending, took {elapsed:?}"
+    );
+
+    mgr.lock().await.shutdown().await;
+}
+
+/// A publish whose version is older than the document version we sent must
+/// not settle the marker (multi-edit races produce late answers like this).
+#[tokio::test(flavor = "current_thread")]
+async fn e2e_stale_publish_version_does_not_clear_pending() {
+    let (_dir, script_path) = write_configured_diagnostics_server("stale_version");
+    let workspace = tempfile::tempdir().unwrap();
+    let mut mgr = configured_manager(&script_path, &workspace).await;
+
+    let file = workspace.path().join("stale.ts");
+    std::fs::write(&file, "const x = 1;\n").unwrap();
+    mgr.notify_file_changed(&file, "const x = 1;\n");
+    wait_for_server(&mgr, &file, 2000).await;
+
+    // Simulate a newer edit: the server keeps reporting version 1, which is
+    // now behind the document version we sent.
+    let lifecycle_id = mgr
+        .clients
+        .get("configured")
+        .expect("configured server")
+        .lifecycle_id;
+    mgr.mark_path_pending_diagnostics("configured", lifecycle_id, &file, 7, 0);
+
+    let mgr = tokio::sync::Mutex::new(mgr);
+    let summary = drain_lsp_diagnostics(&mgr, std::time::Duration::from_millis(100)).await;
+
+    assert!(
+        summary.is_none(),
+        "stale publish must not be reported as the answer to the edit"
+    );
+    assert!(
+        mgr.lock().await.is_uri_pending(&file),
+        "stale publish must not clear the marker"
+    );
+
+    mgr.lock().await.shutdown().await;
+}
+
+/// Servers that never publish a version settle through the per-URI seq.
+#[tokio::test(flavor = "current_thread")]
+async fn e2e_versionless_publish_settles_via_seq() {
+    let (_dir, script_path) = write_configured_diagnostics_server("versionless_errors");
+    let workspace = tempfile::tempdir().unwrap();
+    let mut mgr = configured_manager(&script_path, &workspace).await;
+
+    let file = workspace.path().join("plain.ts");
+    std::fs::write(&file, "const x = 1;\n").unwrap();
+    mgr.notify_file_changed(&file, "const x = 1;\n");
+    wait_for_server(&mgr, &file, 2000).await;
+
+    let mgr = tokio::sync::Mutex::new(mgr);
+    let summary = drain_lsp_diagnostics(&mgr, std::time::Duration::from_secs(2))
+        .await
+        .expect("versionless publish should settle the marker");
+    assert!(summary.text.contains("configured mock error"), "{}", summary.text);
+    assert!(!mgr.lock().await.has_pending_diagnostics());
+
+    // Boundary: a marker captured *after* the publish (expected_seq = current
+    // seq) requires a strictly newer publish to settle.
+    {
+        let mut guard = mgr.lock().await;
+        let uri = file_uri(&file).unwrap().to_string();
+        let current_seq = guard
+            .clients
+            .get("configured")
+            .unwrap()
+            .diagnostics
+            .read()
+            .unwrap()
+            .get(&uri)
+            .expect("diagnostics entry")
+            .seq;
+        let lifecycle_id = guard.clients.get("configured").unwrap().lifecycle_id;
+        guard.mark_path_pending_diagnostics("configured", lifecycle_id, &file, 0, current_seq);
+        assert!(guard.is_uri_pending(&file));
+    }
+    assert!(
+        drain_lsp_diagnostics(&mgr, std::time::Duration::from_millis(100))
+            .await
+            .is_none(),
+        "an already-seen publish must not settle a newer marker"
+    );
+    assert!(mgr.lock().await.is_uri_pending(&file));
+
+    mgr.lock().await.shutdown().await;
+}
+
+/// Restart leftovers: markers for a vanished or pre-restart client are
+/// dropped on the next drain instead of taxing every tool call.
+#[tokio::test(flavor = "current_thread")]
+async fn e2e_missing_or_stale_lifecycle_pending_is_pruned() {
+    let (_dir, script_path) = write_configured_diagnostics_server("clean");
+    let workspace = tempfile::tempdir().unwrap();
+    let mut mgr = configured_manager(&script_path, &workspace).await;
+
+    let file = workspace.path().join("ghost.ts");
+    std::fs::write(&file, "const x = 1;\n").unwrap();
+
+    // Client gone entirely (server crashed and was removed).
+    mgr.mark_path_pending_diagnostics("ghost-server", 1, &file, 0, 0);
+    // Client replaced by a restart: marker belongs to the old lifecycle.
+    let lifecycle_id = mgr
+        .clients
+        .get("configured")
+        .expect("configured server")
+        .lifecycle_id;
+    mgr.mark_path_pending_diagnostics("configured", lifecycle_id + 1000, &file, 0, 0);
+    assert!(mgr.has_pending_diagnostics());
+
+    let mgr = tokio::sync::Mutex::new(mgr);
+    let started = std::time::Instant::now();
+    let summary = drain_lsp_diagnostics(&mgr, std::time::Duration::from_millis(500)).await;
+    let elapsed = started.elapsed();
+
+    assert!(summary.is_none());
+    assert!(
+        !mgr.lock().await.has_pending_diagnostics(),
+        "stale markers must be pruned"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_millis(100),
+        "pruning must allow an early exit, took {elapsed:?}"
+    );
+
+    mgr.lock().await.shutdown().await;
+}
+
+/// Per-URI seq (not a client-wide seq) decides settlement: one file's publish
+/// must never clear another file's marker.
+#[tokio::test(flavor = "current_thread")]
+async fn e2e_publish_for_one_file_does_not_clear_another_files_pending() {
+    let (_dir, script_path) = write_configured_diagnostics_server("only_a_clean");
+    let workspace = tempfile::tempdir().unwrap();
+    let mut mgr = configured_manager(&script_path, &workspace).await;
+
+    let a = workspace.path().join("a.ts");
+    let b = workspace.path().join("b.ts");
+    std::fs::write(&a, "const a = 1;\n").unwrap();
+    std::fs::write(&b, "const b = 1;\n").unwrap();
+    mgr.notify_file_changed(&a, "const a = 1;\n");
+    mgr.notify_file_changed(&b, "const b = 1;\n");
+
+    // Only a.ts is answered (and clean); b.ts is never published for.
+    wait_for_server(&mgr, &a, 2000).await;
+
+    let mgr = tokio::sync::Mutex::new(mgr);
+    let summary = drain_lsp_diagnostics(&mgr, std::time::Duration::from_millis(100)).await;
+    assert!(summary.is_none());
+    assert!(
+        mgr.lock().await.is_uri_pending(&b),
+        "a.ts publish must not settle b.ts"
+    );
+
+    mgr.lock().await.shutdown().await;
+}
+
+// ── D5: URI → display path ──────────────────────────────────────────────
+
+#[test]
+fn uri_to_display_path_decodes_file_uris() {
+    #[cfg(windows)]
+    assert_eq!(
+        super::uri_to_display_path("file:///G:/x%20y.rs"),
+        r"G:\x y.rs"
+    );
+    #[cfg(not(windows))]
+    assert_eq!(super::uri_to_display_path("file:///G:/x%20y.rs"), "/G:/x y.rs");
+    // Non-file URIs fall back to the raw string.
+    assert_eq!(
+        super::uri_to_display_path("untitled:Untitled-1"),
+        "untitled:Untitled-1"
+    );
+}
+
+// ── D2: workspaceSymbol cap + query normalisation ───────────────────────
+
+#[test]
+#[allow(deprecated)] // container_name is deprecated but still part of the LSP type
+fn format_symbols_capped_truncates_and_hints() {
+    let uri = url::Url::parse("file:///r/a.rs").unwrap();
+    let symbols: Vec<async_lsp::lsp_types::SymbolInformation> = (0..300)
+        .map(|i| async_lsp::lsp_types::SymbolInformation {
+            name: format!("sym{i}"),
+            kind: async_lsp::lsp_types::SymbolKind::FUNCTION,
+            tags: None,
+            deprecated: None,
+            location: async_lsp::lsp_types::Location {
+                uri: uri.clone(),
+                range: async_lsp::lsp_types::Range {
+                    start: async_lsp::lsp_types::Position {
+                        line: i,
+                        character: 0,
+                    },
+                    end: async_lsp::lsp_types::Position {
+                        line: i,
+                        character: 1,
+                    },
+                },
+            },
+            container_name: None,
+        })
+        .collect();
+
+    let rendered = super::format::format_symbols_capped(
+        &symbols,
+        super::format::WORKSPACE_SYMBOL_LIMIT,
+    );
+    let lines: Vec<&str> = rendered.lines().collect();
+    assert_eq!(
+        lines.len(),
+        super::format::WORKSPACE_SYMBOL_LIMIT + 1,
+        "100 symbol lines plus one truncation hint"
+    );
+    assert!(lines[0].contains("sym0"));
+    assert!(lines[99].contains("sym99"));
+    assert!(
+        lines[100].contains("200 more results"),
+        "hint line: {}",
+        lines[100]
+    );
+
+    // Under the limit: untouched output, no hint.
+    let small = super::format::format_symbols_capped(&symbols[..3], 100);
+    assert_eq!(small.lines().count(), 3);
+    assert!(!small.contains("more results"));
+}
+#[tokio::test]
+async fn workspace_symbol_blank_query_is_rejected() {
+    let input = LspToolInput {
+        operation: LspOperation::WorkspaceSymbol,
+        file_path: None,
+        line: None,
+        character: None,
+        query: Some("   ".into()),
+    };
+    let result = super::dispatch::dispatch_workspace_symbols(&input, vec![]).await;
+    assert!(result.is_error, "blank query must be a friendly error");
+    assert!(result.text.contains("Required: query"), "{}", result.text);
 }

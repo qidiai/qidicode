@@ -42,6 +42,28 @@ mod coordinator_lifecycle;
 mod coordinator_query;
 mod handle_request;
 pub(crate) use handle_request::handle_subagent_request;
+/// Shared notice for every "requested model id is not in the catalogue" fallback.
+///
+/// Reused **verbatim** by the three resolution sites in this module
+/// (`[subagents.models]` pin, `AgentDefinition.model`, runtime/goal override):
+/// as the `tracing::warn!` message *and* as text appended to the subagent's
+/// tool-visible result, so the downgrade is visible without reading logs.
+///
+/// Why not log-only: a bare `tracing::warn!` never reaches the model — the
+/// user sees a subagent quietly running on the parent model with no signal.
+/// Same pattern as `RG_UNAVAILABLE_NOTICE` in cf-tools' grep.
+///
+/// The text must keep all three elements: what happened, the consequence
+/// (silent downgrade, not an error), and how to fix it — including the
+/// catalogue-layer caveat from the project-level `[model.*]` trap.
+pub(crate) const MODEL_OVERRIDE_FALLBACK_NOTICE: &str = concat!(
+    "Subagent model override ignored: the requested model id is not in the model catalogue. ",
+    "The subagent silently fell back to the inherited model — this is a downgrade, not an error. ",
+    "To fix: check the id for typos, and make sure a `[model.<id>]` section exists in a layer ",
+    "that actually feeds the catalogue (system_managed / managed / user). A project-level ",
+    "`.qidi/config.toml` `[model.*]` block is NOT loaded into the catalogue, so an id defined ",
+    "only there resolves to nothing."
+);
 /// How the child session's initial context was bootstrapped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum InitialContextSource {
@@ -139,6 +161,9 @@ impl AutoCompactThresholdTiers {
 pub(crate) struct SubagentSpawnContext {
     /// Parent's LSP runtime — inherited via ToolContext, same as fs/terminal.
     pub lsp: Option<std::sync::Arc<dyn cf_tools::implementations::lsp::LspBackend>>,
+    /// Parent's lazy code-graph backend. `Some` only after the symbol-tool
+    /// enable and file-count gates pass in the parent session.
+    pub symbols: Option<std::sync::Arc<dyn cf_tools::implementations::symbols::SymbolBackend>>,
     #[expect(
         dead_code,
         reason = "unused in production; remove expect when wired or delete the item"
@@ -749,6 +774,25 @@ fn instant_to_epoch_ms(instant: std::time::Instant) -> u64 {
         .as_millis() as u64
 }
 use cf_subagent_resolution::resolve_effective_overrides;
+/// Result of model resolution for a subagent: the sampling config to use, the
+/// canonical model id it came from, and — when a requested override did not
+/// resolve — the shared [`MODEL_OVERRIDE_FALLBACK_NOTICE`] to surface to the
+/// model/user (resolution still succeeds by falling back; it never fails).
+struct ResolvedSubagentModel {
+    config: cf_sampler::SamplerConfig,
+    model_id: acp::ModelId,
+    /// Set ONLY when a model was actually requested and none of the requested
+    /// ids resolved, so the subagent really is running on the parent's model.
+    /// Never set when a pin did resolve — telling a subagent it "fell back"
+    /// while it is running on the model it asked for is a false diagnosis.
+    fallback_notice: Option<&'static str>,
+    /// True iff resolution ended on the parent's live model instead of a
+    /// resolved pin. Callers use this (not the notice, and not an id
+    /// comparison — an override may legitimately name the parent's own model)
+    /// to decide whether a higher-precedence override that failed to resolve
+    /// actually degraded the subagent.
+    inherited_parent: bool,
+}
 /// Resolve the sampling config and model ID for a subagent.
 ///
 /// Subagents inherit the parent session's model by default. Only an
@@ -780,10 +824,19 @@ async fn resolve_subagent_sampling_config(
     agent_name: &str,
     agent_model: &cf_agent::config::ModelOverride,
     ctx: &SubagentSpawnContext,
-) -> (cf_sampler::SamplerConfig, acp::ModelId) {
+) -> ResolvedSubagentModel {
     use cf_agent::config::ModelOverride;
     let (parent_config, parent_mid) = read_parent_sampling_config(ctx).await;
-    let try_pin = |model_id: &str, source: &'static str, unknown_msg: &'static str| {
+    // Whether a model pin was requested at all. Deliberately records the
+    // ATTEMPT (order-insensitive), not "some attempt failed": a pin that
+    // resolves returns immediately, so on the inherit path below every recorded
+    // attempt is necessarily an unresolved one. Deciding the notice here — at
+    // the point where we know we are inheriting — keeps it structural instead
+    // of comparing ids, which would mis-fire when an override happens to name
+    // the parent's own model.
+    let pin_attempted = std::cell::Cell::new(false);
+    let try_pin = |model_id: &str, source: &'static str| {
+        pin_attempted.set(true);
         match resolve_model_override_to_config(model_id, ctx) {
             Some((config, canonical_id)) => {
                 log_subagent_model_resolution(
@@ -796,28 +849,34 @@ async fn resolve_subagent_sampling_config(
                 Some((config, canonical_id))
             }
             None => {
-                tracing::warn!(agent = agent_name, model_id, "{unknown_msg}");
+                tracing::warn!(
+                    agent = agent_name, model_id, "{}", MODEL_OVERRIDE_FALLBACK_NOTICE
+                );
                 None
             }
         }
     };
     if let Some(model_id) = ctx.subagent_model_overrides.get(agent_name)
-        && let Some(resolved) = try_pin(
-            model_id,
-            "config_override",
-            "Subagent model override references unknown model, falling through to inherit",
-        )
+        && let Some((config, canonical_id)) = try_pin(model_id, "config_override")
     {
-        return resolved;
+        // A pin resolved: this is not a downgrade, so no notice.
+        return ResolvedSubagentModel {
+            config,
+            model_id: canonical_id,
+            fallback_notice: None,
+            inherited_parent: false,
+        };
     }
     if let ModelOverride::Override(model_id) = agent_model
-        && let Some(resolved) = try_pin(
-            model_id,
-            "agent_definition",
-            "Agent definition model references unknown model, falling through to inherit",
-        )
+        && let Some((config, canonical_id)) = try_pin(model_id, "agent_definition")
     {
-        return resolved;
+        // A pin resolved: this is not a downgrade, so no notice.
+        return ResolvedSubagentModel {
+            config,
+            model_id: canonical_id,
+            fallback_notice: None,
+            inherited_parent: false,
+        };
     }
     log_subagent_model_resolution(
         agent_name,
@@ -826,7 +885,14 @@ async fn resolve_subagent_sampling_config(
         &parent_mid,
         &parent_config,
     );
-    (parent_config, parent_mid)
+    ResolvedSubagentModel {
+        config: parent_config,
+        model_id: parent_mid,
+        fallback_notice: pin_attempted
+            .get()
+            .then_some(MODEL_OVERRIDE_FALLBACK_NOTICE),
+        inherited_parent: true,
+    }
 }
 /// Resolve a subagent's effective sampling config + model id, honoring the
 /// model-resolution precedence (Key Decision #16).
@@ -846,15 +912,34 @@ async fn resolve_effective_model_config(
     subagent_type: &str,
     definition_model: &cf_agent::config::ModelOverride,
     ctx: &SubagentSpawnContext,
-) -> (cf_sampler::SamplerConfig, acp::ModelId) {
+) -> ResolvedSubagentModel {
     if let Some(model_id) = runtime_override_model {
-        if let Some(resolved) = resolve_model_override_to_config(model_id, ctx) {
-            return resolved;
+        match resolve_model_override_to_config(model_id, ctx) {
+            Some((config, canonical_id)) => {
+                return ResolvedSubagentModel {
+                    config,
+                    model_id: canonical_id,
+                    fallback_notice: None,
+                    inherited_parent: false,
+                };
+            }
+            None => {
+                tracing::warn!(model_id, "{}", MODEL_OVERRIDE_FALLBACK_NOTICE);
+                // Fall through to the pin path. Whether that counts as a
+                // downgrade is decided by the pin path itself: only if it ended
+                // up on the parent's model (no pin resolved either) did this
+                // failed override actually cost the subagent its model. If a
+                // pin/agent-definition resolved a concrete model, the subagent
+                // is NOT on the inherited model and the notice would be false.
+                let mut resolved =
+                    resolve_subagent_sampling_config(subagent_type, definition_model, ctx)
+                        .await;
+                if resolved.inherited_parent {
+                    resolved.fallback_notice = Some(MODEL_OVERRIDE_FALLBACK_NOTICE);
+                }
+                return resolved;
+            }
         }
-        tracing::warn!(
-            model_id,
-            "Runtime model override references unknown model, falling through"
-        );
     }
     resolve_subagent_sampling_config(subagent_type, definition_model, ctx).await
 }
@@ -1707,6 +1792,22 @@ fn resolve_subagent_toolset(
     ctx: &SubagentSpawnContext,
     definition: &mut cf_agent::config::AgentDefinition,
 ) {
+    if ctx.symbols.is_some() {
+        // Match the parent AgentBuilder contract: advertise the read-only
+        // symbol family only when the gated backend is actually available.
+        // AgentBuilder repeats this idempotently at finalize time.
+        let symbol_tools: [cf_tools::registry::types::ToolConfig; 4] = [
+            (&cf_tools::implementations::qidi_build::SymbolOutlineTool).into(),
+            (&cf_tools::implementations::qidi_build::SymbolFindTool).into(),
+            (&cf_tools::implementations::qidi_build::SymbolReferencesTool).into(),
+            (&cf_tools::implementations::qidi_build::SymbolImplementationsTool).into(),
+        ];
+        for tool in symbol_tools {
+            if !definition.tool_config.tools.iter().any(|existing| existing.id == tool.id) {
+                definition.tool_config.tools.push(tool);
+            }
+        }
+    }
     let flavor_agent = match harness_agent_type {
         Some(h) => Some(h),
         None => ctx

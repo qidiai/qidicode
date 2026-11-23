@@ -5,10 +5,10 @@
     unreachable_code,
     dead_code
 )]
-#[cfg(all(feature = "jemalloc", unix))]
+#[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
-#[cfg(all(feature = "jemalloc", feature = "release-dist", unix))]
+#[cfg(all(feature = "jemalloc", feature = "release-dist", unix, not(target_os = "android")))]
 mod jemalloc_malloc_conf {
     /// jemalloc looks up `extern const char *malloc_conf` — a thin pointer,
     /// not a Rust `&[u8]` fat pointer.
@@ -99,7 +99,7 @@ fn print_serve_startup_info(bind_addr: SocketAddr, secret: &str) {
     );
     eprintln!();
 }
-/// Entrypoint tag for `grok -p`; keys the quiet stderr default in `init_tracing_simple`.
+/// Entrypoint tag for `qidi -p`; keys the quiet stderr default in `init_tracing_simple`.
 const HEADLESS_ENTRYPOINT: &str = "headless";
 /// Initialize simple tracing for non-TUI agent modes.
 fn init_tracing_simple(app_entrypoint: &'static str) {
@@ -146,15 +146,19 @@ fn init_tracing_simple(app_entrypoint: &'static str) {
             },
         ),
     );
+    // F2b: probe ripgrep once at startup. Its absence makes the built-in
+    // grep return no matches, which reads as "nothing found" unless we say
+    // otherwise up front.
+    cf_shell::tools::warn_if_ripgrep_unavailable();
 }
-/// `grok setup`: rendering + exit codes only; fetch logic lives in `cf_shell::managed_config`.
+/// `qidi setup`: rendering + exit codes only; fetch logic lives in `cf_shell::managed_config`.
 /// `json` prints the served configuration instead of installing it.
 async fn run_setup_command(json: bool) {
     use cf_shell::managed_config::{self, SetupOutcome};
     if !managed_config::has_principal() {
         eprintln!("No deployment key or team sign-in found.");
         eprintln!();
-        eprintln!("To install managed configuration, sign in with a team using `grok login`,");
+        eprintln!("To install managed configuration, sign in with a team using `qidi login`,");
         eprintln!("or set a deployment key:");
         eprintln!();
         if cfg!(unix) {
@@ -162,7 +166,7 @@ async fn run_setup_command(json: bool) {
         } else {
             eprintln!("  $env:QIDI_DEPLOYMENT_KEY=\"<your-key>\"");
         }
-        eprintln!("  grok setup");
+        eprintln!("  qidi setup");
         eprintln!();
         eprintln!("Or add the key to ~/.qidi/config.toml:");
         eprintln!();
@@ -182,7 +186,7 @@ async fn run_setup_command(json: bool) {
                 println!("{out}");
                 if !report.configured {
                     eprintln!(
-                        "Your team doesn't have a managed configuration yet. A team admin can set one up at console.x.ai."
+                        "Your team doesn't have a managed configuration yet. A team admin can set one up at console.qidiai.ltd."
                     );
                 }
             }
@@ -197,7 +201,7 @@ async fn run_setup_command(json: bool) {
         SetupOutcome::Installed => eprintln!("Applied managed configuration."),
         SetupOutcome::NothingConfigured => {
             eprintln!(
-                "Your team doesn't have a managed configuration yet. A team admin can set one up at console.x.ai."
+                "Your team doesn't have a managed configuration yet. A team admin can set one up at console.qidiai.ltd."
             );
         }
         SetupOutcome::Failed(e) => {
@@ -236,10 +240,10 @@ fn ensure_control_caps(reg: &LeaderRegistration) -> Result<&LeaderCapabilities> 
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Leader does not advertise capabilities (legacy version)"))
 }
-/// Env override for the `grok workspace` gate: any truthy value enables the
+/// Env override for the `qidi workspace` gate: any truthy value enables the
 /// command locally, a falsy one disables it — bypassing the remote settings flag.
 const WORKSPACE_COMMAND_ENV: &str = "QIDI_WORKSPACE_COMMAND";
-/// Resolution of the `grok workspace` gate. `Unknown` is kept separate from
+/// Resolution of the `qidi workspace` gate. `Unknown` is kept separate from
 /// `Disabled` so we don't tell the user the flag is off when the settings were
 /// simply never read (both fail closed, but `Unknown` earns an honest message).
 #[derive(Debug, PartialEq, Eq)]
@@ -297,14 +301,14 @@ async fn run_workspace_mgmt(args: WorkspaceMgmtArgs) -> Result<()> {
         WorkspaceGate::Enabled => {}
         WorkspaceGate::Disabled => {
             anyhow::bail!(
-                "`grok workspace` is not enabled for this account \
+                "`qidi workspace` is not enabled for this account \
              (gated by a server-side feature flag that is currently off)."
             )
         }
         WorkspaceGate::Unknown => {
             anyhow::bail!(
-                "Could not load your settings for `grok workspace`. Check your \
-             network connection (run `grok login` if you are signed out), then \
+                "Could not load your settings for `qidi workspace`. Check your \
+             network connection (run `qidi login` if you are signed out), then \
              try again."
             )
         }
@@ -360,7 +364,7 @@ async fn connect_workspace_control(
     .map_err(|e| {
         anyhow::anyhow!(
             "no running leader for this environment ({e}). \
-             Start a grok session, or run `grok workspace start`."
+             Start a qidi session, or run `qidi workspace start`."
         )
     })
 }
@@ -400,14 +404,14 @@ async fn workspace_start(
     );
     if !use_leader {
         anyhow::bail!(
-            "`grok workspace` requires leader mode (the workspace is shared via the leader).\n\
+            "`qidi workspace` requires leader mode (the workspace is shared via the leader).\n\
              Enable it with `[cli] use_leader = true` in ~/.qidi/config.toml, or pass --leader."
         );
     }
     ensure_authenticated(
         &agent_config.grok_com_config,
         false,
-        Some("No cached credentials found. Run `grok login` first."),
+        Some("No cached credentials found. Run `qidi login` first."),
     )
     .await?;
     let env_urls = LeaderEnvUrls::from(&agent_config.grok_com_config);
@@ -825,7 +829,7 @@ fn shutdown_and_flush_telemetry(exit_code: i32) -> ! {
 }
 /// Emitted by both leader guards (server mode and leader-connect) so the two sites
 /// can't drift.
-const PLUGIN_DIR_LEADER_WARNING: &str = "grok: --plugin-dir is ignored in leader mode; run with --no-leader to \
+const PLUGIN_DIR_LEADER_WARNING: &str = "qidi: --plugin-dir is ignored in leader mode; run with --no-leader to \
      load per-process plugins";
 /// Run the `agent` subcommand, dispatching to the appropriate mode.
 async fn run_agent_command(
@@ -911,7 +915,7 @@ async fn run_agent_command(
         None,
     );
     if let Some(warning) = launch_yolo.blocked_warning {
-        eprintln!("grok: {warning}");
+        eprintln!("qidi: {warning}");
     }
     agent_config.default_yolo_mode = launch_yolo.yolo;
     // B5: seed the launch-scoped YOLO tool allowlist (`--yolo-tools`) so every
@@ -923,7 +927,7 @@ async fn run_agent_command(
     if let Some(msg) =
         cf_shell::util::config::yolo_launch_refusal(launch_yolo.yolo, agent_args.ack_no_sandbox)
     {
-        eprintln!("grok: {msg}");
+        eprintln!("qidi: {msg}");
         std::process::exit(1);
     }
     agent_config.default_auto_mode = cf_shell::util::config::effective_auto_for_launch(
@@ -1304,12 +1308,12 @@ fn raise_fd_limit() {
 fn raise_fd_limit() {}
 /// Single audit point for the `Command::Dashboard` soft-subcommand.
 /// Sets `QIDI_OPEN_DASHBOARD_AT_STARTUP=1` if the user asked for
-/// `grok dashboard`, and clears `args.command` so the regular
+/// `qidi dashboard`, and clears `args.command` so the regular
 /// subcommand match doesn't try to handle it.
 ///
 /// The dashboard is independent of leader mode — it renders local
 /// sessions and, when a leader happens to be present, additionally shows
-/// the leader roster — so `grok dashboard` does NOT force leader mode and
+/// the leader roster — so `qidi dashboard` does NOT force leader mode and
 /// is compatible with `--no-leader`.
 ///
 /// The only gate is the feature flag: a disabled dashboard
@@ -1351,7 +1355,7 @@ fn run_and_shutdown<F: std::future::Future>(
 /// transient — so a long-session resume doesn't leave hundreds of MB of dead
 /// pages counted against the process for its lifetime (macOS keeps
 /// `MADV_FREE`d pages in RSS until systemwide pressure).
-#[cfg(all(feature = "jemalloc", unix))]
+#[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
 fn purge_jemalloc_retained_pages() {
     static NAME: &[u8] = b"arena.4096.purge\0";
     let ret = unsafe {
@@ -1378,7 +1382,7 @@ fn purge_jemalloc_retained_pages() {
 /// Returns `None` if any mallctl fails (trace records the absence). Rides
 /// the `tikv-jemalloc-ctl` raw helpers (introduced by the heap-profile
 /// hooks below) instead of hand-rolled mallctl.
-#[cfg(all(feature = "jemalloc", unix))]
+#[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
 fn jemalloc_allocator_stats() -> Option<cf_pager::memory_trace::AllocatorStats> {
     /// SAFETY: callers pass fixed NUL-terminated `stats.*` size_t ctl names.
     unsafe fn gauge(name: &[u8]) -> Option<u64> {
@@ -1405,7 +1409,7 @@ fn jemalloc_allocator_stats() -> Option<cf_pager::memory_trace::AllocatorStats> 
 /// included) — the artifact the GCS memory-trace upload ships for offline
 /// analysis. Raw `tikv_jemalloc_sys` because jemalloc-ctl has no
 /// callback-form stats_print.
-#[cfg(all(feature = "jemalloc", unix))]
+#[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
 fn jemalloc_stats_dump() -> String {
     unsafe extern "C" fn append(opaque: *mut std::ffi::c_void, msg: *const std::ffi::c_char) {
         unsafe {
@@ -1423,7 +1427,7 @@ fn jemalloc_stats_dump() -> String {
     }
     out
 }
-#[cfg(all(feature = "jemalloc", unix))]
+#[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
 fn jemalloc_heap_stats() -> Option<cf_shell::heap_profile::JemallocStats> {
     unsafe {
         tikv_jemalloc_ctl::raw::write(b"epoch\0", 1u64).ok()?;
@@ -1435,19 +1439,19 @@ fn jemalloc_heap_stats() -> Option<cf_shell::heap_profile::JemallocStats> {
         })
     }
 }
-#[cfg(all(feature = "jemalloc", unix))]
+#[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
 fn jemalloc_set_prof_active(active: bool) -> bool {
     unsafe { tikv_jemalloc_ctl::raw::write(b"prof.active\0", active).is_ok() }
 }
-#[cfg(all(test, feature = "jemalloc", unix))]
+#[cfg(all(test, feature = "jemalloc", unix, not(target_os = "android")))]
 fn jemalloc_read_prof_active() -> Option<bool> {
     unsafe { tikv_jemalloc_ctl::raw::read::<bool>(b"prof.active\0").ok() }
 }
-#[cfg(all(feature = "jemalloc", unix))]
+#[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
 fn jemalloc_prof_available() -> bool {
     unsafe { tikv_jemalloc_ctl::raw::read::<bool>(b"opt.prof\0").unwrap_or(false) }
 }
-#[cfg(all(feature = "jemalloc", unix))]
+#[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
 fn jemalloc_dump_to_path(path: &std::path::Path) -> Result<(), String> {
     use std::os::unix::ffi::OsStrExt;
     if !jemalloc_prof_available() {
@@ -1456,7 +1460,7 @@ fn jemalloc_dump_to_path(path: &std::path::Path) -> Result<(), String> {
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     unsafe { tikv_jemalloc_ctl::raw::write(b"prof.dump\0", c.as_ptr()) }.map_err(|e| e.to_string())
 }
-#[cfg(all(feature = "jemalloc", unix))]
+#[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
 fn install_heap_profile_hooks() {
     cf_shell::heap_profile::install(cf_shell::heap_profile::HeapProfileHooks {
         stats: jemalloc_heap_stats,
@@ -1535,14 +1539,14 @@ fn main() {
 
 fn real_main() -> i32 {
     cf_pager_minimal::install();
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     cf_pager::memory_release::install_release_hook(purge_jemalloc_retained_pages);
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     {
         cf_pager::memory_trace::install_allocator_stats_provider(jemalloc_allocator_stats);
         cf_pager::memory_trace::install_allocator_dump_provider(jemalloc_stats_dump);
     }
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     install_heap_profile_hooks();
     if let Some(code) = cf_pager::app::mermaid_worker::maybe_run_render_subprocess() {
         std::process::exit(code);
@@ -1880,7 +1884,7 @@ async fn async_main() -> Result<()> {
             None,
         );
         if let Some(warning) = launch_yolo.blocked_warning {
-            eprintln!("grok: {warning}");
+            eprintln!("qidi: {warning}");
         }
         // B5: same launch-scoped YOLO allowlist + startup guard as the agent
         // subcommand path. Headless is unattended, so an unrestricted --yolo
@@ -1889,7 +1893,7 @@ async fn async_main() -> Result<()> {
         if let Some(msg) =
             cf_shell::util::config::yolo_launch_refusal(launch_yolo.yolo, args.ack_no_sandbox)
         {
-            eprintln!("grok: {msg}");
+            eprintln!("qidi: {msg}");
             std::process::exit(1);
         }
         let json_schema = args
@@ -1922,6 +1926,7 @@ async fn async_main() -> Result<()> {
                 model: args.model,
                 rules: args.rules,
                 system_prompt_override: args.system_prompt_override.clone(),
+                session_kind: args.session_kind.clone(),
                 continue_last_session: args.continue_last_session,
                 fork_session: args.fork_session,
                 worktree: args.worktree,
@@ -1975,9 +1980,9 @@ async fn async_main() -> Result<()> {
         Ok(true) => {
             let adopted = bg_update_wait.lock().await.take();
             if finish_update_on_exit(adopted, &update_config).await {
-                eprintln!("Update installed. Run `grok` to start.");
+                eprintln!("Update installed. Run `qidi` to start.");
             } else {
-                eprintln!("Update did not complete. Run `grok update` to retry.");
+                eprintln!("Update did not complete. Run `qidi update` to retry.");
             }
             Ok(())
         }
@@ -1988,11 +1993,11 @@ async fn async_main() -> Result<()> {
 /// Complete the update after a quit-for-update (Ctrl+U) exit. Returns `true`
 /// when an update path completed without a reported failure.
 ///
-/// Prefers awaiting the parked waiter for the background `grok update` child
+/// Prefers awaiting the parked waiter for the background `qidi update` child
 /// spawned at startup — the download is usually already done or in flight.
 /// Only when there is no waiter (spawn failed, or no download was needed
 /// because the target was already on disk) or the child failed does this
-/// fall back to a fresh blocking `grok update`, which itself resolves to
+/// fall back to a fresh blocking `qidi update`, which itself resolves to
 /// "Already up to date" without downloading when the disk is current.
 async fn finish_update_on_exit(
     adopted: Option<tokio::task::JoinHandle<std::io::Result<std::process::ExitStatus>>>,
@@ -2138,7 +2143,7 @@ async fn run_update_command(
     }
     Ok(())
 }
-/// After a successful `grok update`, ask any running leader on this machine that
+/// After a successful `qidi update`, ask any running leader on this machine that
 /// is older than `installed_version` to relaunch onto the new binary (bounded
 /// grace; running sessions close and reconnect via `session/load`).
 ///
@@ -2211,9 +2216,9 @@ async fn signal_leaders_to_relaunch(installed_version: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     struct TempHeapDump(std::path::PathBuf);
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     impl TempHeapDump {
         fn new(label: &str) -> Self {
             let path = std::env::temp_dir().join(format!(
@@ -2234,13 +2239,13 @@ mod tests {
             assert!(meta.len() > 0, "empty dump file");
         }
     }
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     impl Drop for TempHeapDump {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
         }
     }
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     fn require_opt_prof() -> bool {
         if jemalloc_prof_available() {
             return true;
@@ -2252,16 +2257,16 @@ mod tests {
         );
         false
     }
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     fn assert_prof_active(expected: bool) {
         assert_eq!(jemalloc_read_prof_active(), Some(expected));
     }
     /// Restores process-global `prof.active` on drop (panic-safe for serial tests).
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     struct ProfActiveGuard {
         previous: bool,
     }
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     impl ProfActiveGuard {
         fn set(active: bool) -> Self {
             let previous = jemalloc_read_prof_active().unwrap_or(false);
@@ -2272,13 +2277,13 @@ mod tests {
             Self { previous }
         }
     }
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     impl Drop for ProfActiveGuard {
         fn drop(&mut self) {
             let _ = jemalloc_set_prof_active(self.previous);
         }
     }
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     fn assert_stats_sane(stats: cf_shell::heap_profile::JemallocStats) {
         assert!(stats.allocated > 0, "allocated={}", stats.allocated);
         assert!(stats.resident > 0, "resident={}", stats.resident);
@@ -2289,13 +2294,13 @@ mod tests {
             stats.allocated
         );
     }
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     #[test]
     #[serial_test::serial(jemalloc_heap_profile)]
     fn jemalloc_stats_readable_after_epoch() {
         assert_stats_sane(jemalloc_heap_stats().expect("stats readable"));
     }
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     #[test]
     #[serial_test::serial(jemalloc_heap_profile)]
     fn jemalloc_prof_active_round_trip_and_dump() {
@@ -2312,7 +2317,7 @@ mod tests {
         jemalloc_dump_to_path(dump.path()).expect("prof.dump");
         dump.assert_nonempty_dump();
     }
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     #[test]
     #[serial_test::serial(jemalloc_heap_profile)]
     fn jemalloc_dump_rejects_interior_nul_path() {
@@ -2329,7 +2334,7 @@ mod tests {
             "unexpected error: {err}"
         );
     }
-    #[cfg(all(feature = "jemalloc", unix))]
+    #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
     #[test]
     #[serial_test::serial(jemalloc_heap_profile)]
     fn install_heap_profile_hooks_wires_shell_apis() {
@@ -2380,7 +2385,7 @@ mod tests {
         );
     }
     use clap::Parser as _;
-    /// `grok dashboard` flags the startup hook without forcing leader mode —
+    /// `qidi dashboard` flags the startup hook without forcing leader mode —
     /// the dashboard is independent of leader mode, so the launch keeps
     /// whatever leader setting the user (or config) chose.
     #[serial_test::serial(QIDI_AGENT_DASHBOARD)]
@@ -2401,7 +2406,7 @@ mod tests {
         );
         unsafe { std::env::remove_var("QIDI_OPEN_DASHBOARD_AT_STARTUP") };
     }
-    /// `grok dashboard --no-leader` is allowed — the dashboard does not
+    /// `qidi dashboard --no-leader` is allowed — the dashboard does not
     /// require a leader, so the combination launches into the dashboard in
     /// non-leader mode.
     #[serial_test::serial(QIDI_AGENT_DASHBOARD)]

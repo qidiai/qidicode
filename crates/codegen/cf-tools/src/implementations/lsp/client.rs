@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_lsp::LanguageServer;
 use async_lsp::lsp_types::{
@@ -16,7 +17,7 @@ use async_lsp::lsp_types::{
 };
 
 use super::config::{LspServerConfig, LspTransport};
-use super::{DiagnosticsMap, DiagnosticsNotify, LspError, LspMainLoop, file_uri};
+use super::{DiagnosticsMap, DiagnosticsNotify, FileDiagnostics, LspError, LspMainLoop, file_uri};
 
 #[cfg(test)]
 use super::config::REQUEST_TIMEOUT;
@@ -56,18 +57,32 @@ type LspMainLoopAndServer = (LspMainLoop, async_lsp::ServerSocket);
 fn create_client_main_loop(
     diagnostics: DiagnosticsMap,
     diagnostics_notify: DiagnosticsNotify,
+    publish_seq: Arc<AtomicU64>,
 ) -> LspMainLoopAndServer {
     async_lsp::MainLoop::new_client(|_server_socket| {
         let diag = diagnostics;
         let notify = diagnostics_notify;
+        let seq_counter = publish_seq;
         let mut router = async_lsp::router::Router::new(());
 
         router.notification::<lsp_types::notification::PublishDiagnostics>(
             move |_state, params| {
                 let uri_str = params.uri.to_string();
+                // Per-URI seq is derived from a client-wide counter: the value
+                // only has to increase for a given URI, and comparing it
+                // against the seq captured when the edit was marked tells the
+                // manager whether this publish answers that edit.
+                let seq = seq_counter.fetch_add(1, Ordering::Relaxed) + 1;
                 match diag.write() {
                     Ok(mut map) => {
-                        map.insert(uri_str, params.diagnostics);
+                        map.insert(
+                            uri_str,
+                            FileDiagnostics {
+                                version: params.version,
+                                seq,
+                                items: params.diagnostics,
+                            },
+                        );
                     }
                     Err(e) => {
                         tracing::warn!(error = %e, "diagnostics lock poisoned, dropping update")
@@ -183,8 +198,11 @@ impl LspClient {
         diagnostics_notify: DiagnosticsNotify,
     ) -> Result<Self, LspError> {
         let diagnostics: DiagnosticsMap = Arc::new(std::sync::RwLock::new(HashMap::new()));
-        let (main_loop, mut server) =
-            create_client_main_loop(diagnostics.clone(), diagnostics_notify);
+        let (main_loop, mut server) = create_client_main_loop(
+            diagnostics.clone(),
+            diagnostics_notify,
+            Arc::new(AtomicU64::new(0)),
+        );
 
         let (main_loop_handle, stderr_task, mut child_process) =
             spawn_transport(&server_name, &config, main_loop).await?;
@@ -425,12 +443,24 @@ impl LspClient {
         &self.server_name
     }
 
-    pub fn notify_file_change(&mut self, path: &Path, content: &str, language_id: &str) {
+    /// Send `didOpen`/`didChange`/`didSave` for `path`.
+    ///
+    /// Returns the document version carried by the notification that was
+    /// actually sent (`None` when the path is not a file URI, i.e. nothing
+    /// was sent). Callers use it as the version any answering
+    /// `publishDiagnostics` must reach before the file's diagnostics count as
+    /// fresh.
+    pub fn notify_file_change(
+        &mut self,
+        path: &Path,
+        content: &str,
+        language_id: &str,
+    ) -> Option<i32> {
         let uri = match file_uri(path) {
             Ok(u) => u,
             Err(_) => {
                 tracing::warn!(server = %self.server_name,"skipping didOpen/didChange: invalid path");
-                return;
+                return None;
             }
         };
         let uri_str = uri.to_string();
@@ -483,6 +513,8 @@ impl LspClient {
         }) {
             tracing::debug!(server = %self.server_name, error = %e, "failed to send didSave");
         }
+
+        Some(version)
     }
 
     #[cfg(test)]
@@ -495,7 +527,7 @@ impl LspClient {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .get(&uri.to_string())
-            .cloned()
+            .map(|entry| entry.items.clone())
             .unwrap_or_default()
     }
 

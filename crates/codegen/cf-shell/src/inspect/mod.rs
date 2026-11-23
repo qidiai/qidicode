@@ -509,8 +509,8 @@ async fn list_instructions(cwd: &Path) -> Vec<InstructionFile> {
                 size_bytes: size,
                 // P0-1 口径统一：指令文件（含中文密集的 AGENTS.md）的
                 // approx_tokens 与 /context、system_prompt 同走字符感知
-                // 估算，bytes/4 对中文内容会高估 ~13-50%；纯 ASCII 文件
-                // 两式恒等，显示值不变。display-only，无决策影响。
+                // 估算：ASCII 为 3.4 字符/token，CJK 为 4/5 token/字；
+                // 两者均不再与旧 bytes/4 口径恒等。display-only，无决策影响。
                 approx_tokens: estimate_tokens_aware(&c.content) as usize,
                 path: c.file_path,
                 scope,
@@ -962,7 +962,7 @@ fn list_lsp_servers(
     // Folder-trust gate (display-only): inspect never spawns servers, but mark the
     // repo-local (project-scoped) entries a session would skip in an untrusted
     // clone so the listing matches the live gate. `remote = None` mirrors
-    // `grok mcp doctor` (no loaded RemoteSettings in a standalone command).
+    // `qidi mcp doctor` (no loaded RemoteSettings in a standalone command).
     crate::agent::folder_trust::resolve_and_record(cwd, None, false);
     let project_allowed = crate::agent::folder_trust::project_scope_allowed(cwd);
 
@@ -1428,7 +1428,7 @@ fn print_human(r: &InspectReport) {
     if r.mcp_servers.is_empty() {
         println!();
         println!("  MCP Servers (0)");
-        println!("  {TREE} (none) \u{2014} see `grok mcp add --help`");
+        println!("  {TREE} (none) \u{2014} see `qidi mcp add --help`");
     } else {
         print_columns(
             "MCP Servers",
@@ -1969,14 +1969,18 @@ mod tests {
 
     /// `list_instructions` must size instruction files with the
     /// character-aware estimator (P0-1 口径统一): Chinese-heavy
-    /// AGENTS.md gets the CJK 3/5 ratio instead of the raw bytes/4
-    /// over-estimate; pure-ASCII content is identical under both
-    /// formulas, so existing display values for ASCII files are
-    /// unchanged. Display-only surface — no decision reads it.
+    /// AGENTS.md gets the CJK 4/5 ratio (0.8 token per 字) instead of
+    /// bytes/4, which reports only 3 bytes x 1/4 = 0.75 token per 字 for
+    /// the 3-byte UTF-8 encoding and therefore under-counts it. ASCII is
+    /// **not** identical under the two formulas either: the aware
+    /// estimator runs at ~3.4 chars/token while bytes/4 stays at 4.0, so
+    /// ASCII display values move up with the new rate (see
+    /// `estimate_tokens_aware`'s "diverges" note). Display-only surface —
+    /// no decision reads it.
     #[tokio::test]
     async fn list_instructions_approx_tokens_is_cjk_aware() {
-        // 200 CJK chars -> 600 UTF-8 bytes; aware = ceil(200*3/5)
-        // = 120 tokens, bytes/4 would report 150.
+        // 200 CJK chars -> 600 UTF-8 bytes; aware = ceil(200*4/5)
+        // = 160 tokens, bytes/4 still reports 600/4 = 150.
         let zh = "你好世界".repeat(50);
         let cwd = tempfile::tempdir().unwrap();
         std::fs::write(cwd.path().join("AGENTS.md"), &zh).unwrap();
@@ -1998,8 +2002,9 @@ mod tests {
             "approx_tokens must use the CJK-aware estimator, not bytes/4"
         );
         assert!(
-            entry.approx_tokens < cf_token_estimation::estimate_tokens(&zh) as usize,
-            "aware estimate must under-cut the bytes/4 over-estimate for CJK"
+            entry.approx_tokens > cf_token_estimation::estimate_tokens(&zh) as usize,
+            "at the calibrated CJK rate (4/5 token per 字) the aware estimate is \
+             above the bytes/4 figure, which under-counts CJK"
         );
     }
 }

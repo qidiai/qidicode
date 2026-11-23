@@ -27,6 +27,8 @@ pub use adapter::AcpFsAdapter;
 
 mod codebase_index;
 pub use codebase_index::CodebaseIndexManager;
+// Phase 1 symbol tools: the canonical index cache path (spec §二.4).
+pub(crate) use codebase_index::get_index_cache_path;
 
 mod fs;
 pub use fs::{AsyncFileSystem, AsyncFsWrapper, FsError, bytes_to_string};

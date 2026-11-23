@@ -8,7 +8,7 @@ use async_lsp::lsp_types::Url;
 use super::client::LspClient;
 use super::config::LspServerConfig;
 use super::manager::LspManager;
-use super::{DiagnosticsNotify, file_uri};
+use super::{DiagnosticsNotify, file_uri, uri_to_display_path};
 
 /// Waits for the current lifecycle to exit.
 async fn wait_for_crashed_lifecycle(
@@ -35,12 +35,12 @@ fn replay_tracked_documents(
     tracked_docs
         .iter()
         .filter_map(|(uri_str, lang_id)| {
-            let path = uri_str
-                .strip_prefix("file://")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(uri_str));
+            // A manual strip_prefix("file://") leaves "/C:/..." on Windows,
+            // so every replay read failed and the document was silently
+            // dropped; the helper also percent-decodes the path.
+            let path = PathBuf::from(uri_to_display_path(uri_str));
             let content = std::fs::read_to_string(&path).ok()?;
-            restarted_client.notify_file_change(&path, &content, lang_id);
+            let _ = restarted_client.notify_file_change(&path, &content, lang_id);
             file_uri(&path).ok()
         })
         .collect()
@@ -112,7 +112,9 @@ async fn install_restarted_client(
     }
     let lifecycle_id = restarted_client.lifecycle_id;
     for uri in replayed_uris {
-        mgr.mark_uri_pending_diagnostics(server_name, lifecycle_id, uri);
+        // The fresh client replays from didOpen: its document versions and
+        // publish seq both restart at 0, so require only the first answer.
+        mgr.mark_uri_pending_diagnostics(server_name, lifecycle_id, uri, 0, 0);
     }
     mgr.clients
         .insert(server_name.to_string(), restarted_client);

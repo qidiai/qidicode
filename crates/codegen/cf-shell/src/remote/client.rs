@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 const QIDI_CODE_BACKEND_URL: &str = "https://code.grok.com";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
-const QIDI_CODE_WEB_URL: &str = "https://grok.com";
+const QIDI_CODE_WEB_URL: &str = "https://qidiai.ltd";
 /// Build a share URL from a permission ID
 pub fn share_url(permission_id: &str) -> String {
     let web_url =
@@ -1819,7 +1819,7 @@ mod tests {
         assert_eq!(ep.url, "https://models.acme.com/v1/models");
         assert_eq!(ep.auth, EndpointAuth::ApiKey);
     }
-    /// REGRESSION: `grok setup` must send the deployment key to
+    /// REGRESSION: `qidi setup` must send the deployment key to
     /// the proxy, never the inference endpoint.
     #[test]
     #[serial_test::serial]

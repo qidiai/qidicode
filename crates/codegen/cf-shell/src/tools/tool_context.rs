@@ -66,6 +66,12 @@ pub struct ToolContext {
     /// Shared LSP runtime — cloned cheaply (Arc) from parent to child.
     /// Same pattern as `fs` and `terminal`.
     pub lsp: Option<Arc<dyn cf_tools::implementations::lsp::LspBackend>>,
+    /// Code-graph symbol backend (Phase 1). `Some` only when the enable gate
+    /// and the file-count gate passed (spec
+    /// docs/fix-plans/2026-11-22-codebase-graph-phase1-spec.md §二.3/§二.5);
+    /// the backend is lazy — it spawns no process and builds no index until the
+    /// first `symbol_*` query.
+    pub symbols: Option<Arc<dyn cf_tools::implementations::symbols::SymbolBackend>>,
     /// LSP server names snapshot from session creation (not updated mid-session).
     pub lsp_server_names: Vec<String>,
     /// Shared turn-active flag — set `true` at turn start, `false` at turn end.
@@ -140,6 +146,7 @@ impl ToolContext {
             subagent_depth: 0,
             subagent_event_tx: None,
             lsp: None,
+            symbols: None,
             lsp_server_names: Vec::new(),
             is_turn_active: None,
             monitor_event_buffer: None,
@@ -176,6 +183,7 @@ impl ToolContext {
             subagent_depth: 0,
             subagent_event_tx: None,
             lsp: None,
+            symbols: None,
             lsp_server_names: Vec::new(),
             is_turn_active: None,
             monitor_event_buffer: None,
@@ -232,6 +240,7 @@ mod tests {
                 subagent_depth: 0,
                 subagent_event_tx: None,
                 lsp: None,
+                symbols: None,
                 lsp_server_names: Vec::new(),
                 is_turn_active: None,
                 monitor_event_buffer: None,

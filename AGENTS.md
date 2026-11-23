@@ -1,99 +1,82 @@
 # AGENTS.md — qidicode 工作区约定（每次会话与子代理必读）
 
-> 本文件是本仓库的**工作约定与实测快照**（活文档，维护协议见 §0）。任何会话、任何子代理在创建文件前必须先读此文件。
-> 经 Step5 + K3 双审计修订（2026-09-25，r2）。本仓库为生产工具——本文件有错会系统性误导所有会话：发现不符，**先修本文件再继续**。
+> 本文件是本仓库的**工作约定与实测快照**（活文档，维护协议见 §0）。任何会话、任何子代理在创建文件前必须先读此文件。本仓库为生产工具——本文件有错会系统性误导所有会话：发现不符，**先修本文件再继续**。
 
 ---
 
 ## 0. 本文件是活文档（维护协议）
 
-本文件记录的是**编写时点的实测快照**，不是永恒法律。环境会变，本文件必须跟着变。
+本文件记录**编写时点的实测快照**，不是永恒法律。
 
-**裁决顺序：实测事实 > 本文件 > 会话习惯。**
-任何会话（含子代理）发现本文件与实际不符 → **应当立即修订本文件并 commit**，这优先于继续遵守过时条目。遵守一条已知过时的规则不是"守规矩"，是传错。
+**裁决顺序：实测事实 > 本文件 > 会话习惯。** 发现不符 → 立即修订并 commit（信息注明 `AGENTS.md 维护: <触发原因>`）；涉及 §10 推送策略等生产纪律的语义变化，先经用户确认。
 
-**必须触发修订的时机**：
-- 硬件/环境变化：内存扩容（§11 的 cf-shell OOM 配方可能不再需要）、磁盘增减、安装了 `rg`、git 钩子增删（§10 密钥扫描条款随之更新）、工具链升级
-- 实测推翻文件：命令行为、耗时数值、测试基线数字与文件描述矛盾 → 以实测为准并回写
-- 模型 slug / 技能 / MCP 服务增删（§7/§8/§9）
-- 远程仓库或推送策略变化（§10）
-- 文件落位目录结构调整（§2/§3）
-- 返工/审计闭环 → durable 教训合入 `docs/audit-rubrics/RUBRICS.md`（流程见 audit-rubrics 技能）
+**必须触发修订**：硬件/环境变化（内存、磁盘、rg、git 钩子、工具链）；实测推翻文件（命令行为、耗时、测试基线数字）；模型 slug/技能/MCP 增删（§7/§8/§9）；远程或推送策略变化（§10）；文件落位调整（§2/§3）；返工/审计闭环 → 教训合入 `docs/audit-rubrics/RUBRICS.md`。
 
-**修订方式**：改完即 commit，信息注明 `AGENTS.md 维护: <触发原因>`；涉及 §10 推送策略等生产纪律的**语义变化**，先经用户确认再落盘。
-
-**最易过时的节**（阅读时带时效意识）：§10 环境硬约束、§11 耗时数值与测试基线、§7/§8/§9 的模型与技能清单。其余章节（文件落位、提交纪律）相对稳定。
+**最易过时**：§11 环境硬约束、§12 耗时与测试基线、§7/§8/§9 模型与技能清单。**本文件力求精简：过期信息直接删改，不打补丁堆积**（2026-11-22 用户裁定）。
 
 ---
 
 ## 1. 文件放置总则（硬规则）
 
-**🚫 禁止在仓库根新建任何散文件或散目录。**
+**🚫 禁止在仓库根新建任何散文件或散目录。** 根目录白名单：`README.md`、`AGENTS.md`、`Cargo.toml`、`Cargo.lock`、`.gitignore`、`build_release.ps1` 及既有目录（`crates/`、`docs/`、`third_party/`、`tools/`、`bin/`、`prod/`）。白名单之外的一切根级条目均为历史遗留（§6）——只出不进，不要读它们的结构做参照。不确定放哪 → **先问用户，不要猜根目录**。
 
-根目录白名单：`README.md`、`AGENTS.md`、`Cargo.toml`、`Cargo.lock`、`.gitignore`、`build_release.ps1` 及既有目录（`crates/`、`docs/`、`third_party/`、`tools/`、`bin/`、`prod/` 等）。
-**白名单之外的一切根级条目均为历史遗留**（见 §6）——不要读它们的结构做参照，不要往里写。
-不确定放哪 → **先问用户，不要猜根目录**。
-
-> **2026-10-17 纪律修订（用户确认）**：`qidiwork-docs/` 已从白名单和本仓库**永久移除**（历史已重写清除）——本仓库是对外公开的代码库，**只放代码与 §2 定义的工程技术文档**；办公/研究/个人文档一律不进本仓库，落位见 §3。
+> `qidiwork-docs/` 已从白名单和本仓库**永久移除**——本仓库是对外公开代码库，只放代码与 §2 的技术文档；办公/研究/个人文档一律不进（落位见 §3）。`.gitignore` 屏蔽只管未跟踪文件，已在索引里的必须 `git rm --cached`；自检口令：`git ls-files qidiwork-docs/ MEMORY_SCOPE.md` **应为 0 行**。
 
 ---
 
-## 2. 编程项目（代码 / 测试 / 构建产物 / 技术文档）
+## 2. 编程项目（代码 / 测试 / 技术文档）
 
 | 内容 | 位置 | 说明 |
 |---|---|---|
-| 源码 / 单元测试 | `crates/<crate>/src/`、`.../tests/` | 严格遵循现有 workspace 结构，不新造顶层目录 |
-| 代码文档 / 技术设计 / 代码评审报告 | `docs/<主题>/` | 例如 `docs/memory-optimization/方案.md` |
-| 构建产物 | `target/` | 由 cargo 管理，**禁止手工往里塞任何自造文件** |
-| 临时脚本 / 日志 / 沙箱 / 一次性验证 | `target/tmp/<主题>/` 或系统 `%TEMP%` | `cargo clean` 会回收 |
+| 源码 / 单元测试 | `crates/<crate>/src/`、`.../tests/` | 遵循现有 workspace 结构，不新造顶层目录 |
+| 代码文档 / 技术设计 / 代码评审 | `docs/<主题>/` | 如 `docs/memory-optimization/方案.md` |
+| 构建产物 | `target/` | cargo 管理，**禁止手工塞自造文件** |
+| 临时脚本 / 日志 / 沙箱 | `target/tmp/<主题>/` 或 `%TEMP%` | `cargo clean` 会回收 |
 
-**归属判定（2026-10-17 修订）**：`docs/` 仅收**与代码演进直接相关**的技术设计、代码评审、构建/工具链文档。**研究资料、标书、纪要、个人文档、业务交付物一律不得进 `docs/`，更不得进本仓库**——落位见 §3。`docs/` 与已迁出的 `qidiwork-docs/` 曾有 4 个同名文件，以私有库版本为快照。
+`docs/` 仅收**与代码演进直接相关**的技术设计、评审、构建/工具链文档；研究资料、标书、纪要、个人文档、业务交付物一律不进（§3）。
+
+**竞品本地 checkout（2026-11-22 克隆）**：ADM 在 `G:\adm`（Tauri 桌面应用；架构入口 `super-agent.md` + `doc/000-008`；其 LSP 由常驻 Go server admAgent 托管、诊断走"同步封顶等待"）；DeepSeek Super-Agent 论文（*Exploring Super-agent Design*）配套原型在 `G:\dsh-super-agent`（TypeScript；Router/Worker 分离+订阅直通批处理+全双工+存算分离；自述 research prototype 非官方产品）。吸收方案见 `docs/absorption/`。
 
 ---
 
-## 3. 办公项目（方案 / 标书 / 审计 / 资料 / 纪要 等非代码交付物）
+## 3. 办公项目（方案 / 标书 / 审计 / 纪要 等非代码交付物）
 
-**统一根：私有库 `github.com/qidiai/qidiwork-docs`（Private），本地工作副本 `G:\qidiwork-docs-local\qidiwork-docs\`（2026-10-17 勘误：原写 `G:\qidicode-docs-local\` 实测不存在，真实副本为带 `qidiwork-docs` 子目录的本路径）。**
-一个项目/主题一个子目录，同项目所有文件（含中间稿）都进同一子目录。
+**统一根：私有库 `github.com/qidiai/qidiwork-docs`（Private），本地工作副本 `G:\qidiwork-docs-working-tree\`。** 一个项目/主题一个子目录，同项目所有文件（含中间稿）进同一子目录。
 
-| 类型 | 位置 | 命名规范 |
+| 类型 | 位置 | 命名 |
 |---|---|---|
-| 方案 / 标书 / 投标文件 | `方案标书/<项目名>/` | `YYYY-MM-DD-名称.docx/.pdf` |
+| 方案 / 标书 | `方案标书/<项目名>/` | `YYYY-MM-DD-名称.docx/.pdf` |
 | 审计 / 评审 / 验证报告 | `审计评审/` | `YYYY-MM-DD-主题-类别.md` |
-| 资料 / 参考文献 / 素材 | `资料/<主题>/` | 自描述名 |
+| 资料 / 素材 | `资料/<主题>/` | 自描述名 |
 | 会话结论 / 交接纪要 | `会话纪要/` | `YYYY-MM-DD-主题.md` |
 
-**铁律（2026-10-17 用户确认，源于公开仓库误暴露事故）**：
-- **办公/研究/个人文档绝不进入本公开仓库**（曾因误判远程可见性，157 个文档文件在 GitHub/Gitee 双公开仓库暴露 3 周，已重写历史清除）
-- 文档的 git 工作流在私有库进行：`cd G:\qidiwork-docs-local` 后常规 add/commit/push（remote 为私有库 origin）
-- 文档**不参与**本仓库的双推纪律（§10）——两边是完全不同的仓库
-- 本地副本未 clone 到位时，先在 `G:\qidiwork-docs-local` 执行 `git clone https://github.com/qidiai/qidiwork-docs.git`
-- `.gitignore` 已永久屏蔽 `qidiwork-docs/` 与 `MEMORY_SCOPE.md`，误建该目录也不会被提交
+**铁律（源于公开仓库误暴露事故）**：办公/研究/个人文档**绝不进本公开仓库**（曾因误判远程可见性，157 个文档文件在双公开仓库暴露 3 周）；文档 git 工作流在私有库进行（`cd G:\qidiwork-docs-working-tree` 后常规 add/commit/push）；**文档不参与本仓库双推**（§10）——两边是完全不同的仓库；本地副本未 clone 到位时先 `git clone https://github.com/qidiai/qidiwork-docs.git`。
 
 ---
 
 ## 4. 临时文件
 
-一次性脚本、探针、日志 → `target/tmp/<主题>/` 或系统 `%TEMP%`。需要保留的验证证据按 §2/§3 归位后，临时原件可删。**绝不进仓库根、绝不进文档私有库（`G:\qidiwork-docs-local\`）的提交面。**
+一次性脚本、探针、日志 → `target/tmp/<主题>/` 或 `%TEMP%`。需要保留的验证证据按 §2/§3 归位后，临时原件可删。**绝不进仓库根、绝不进文档私有库的提交面。**
 
 ---
 
 ## 5. 记忆与交接
 
 - 跨会话要记住的结论/偏好 → `/remember` 或 `/flush`（记忆存于 `C:\Users\ASUS\.qidi\memory\`，与仓库无关，所有项目共享）
-- **文档及时更新（2026-10-04 主理人原则）：结论即时落文档（夜报/纪要/NAS 档案），不依赖会话记忆——记忆会错，文档不会。** 大型任务当日内完成《会话纪要》；审计/裁定/交付当日落 NAS 档案并登记索引
-- 大型任务的方案与最终结论 → 除 memory 外，同时落文档私有库 `G:\qidiwork-docs-local\会话纪要\`（git 提交推私有库，见 §3）
-- 换会话/新开会话前若有未沉淀结论 → 先 `/flush`
-- **自动兜底**：compact 出错前会自动落盘（`pre_compact_on_error-*.md`），`/flush` 是主动版
-- **关键安心条款**：`cargo clean` / `git clean` / 仓库清理**物理隔离**于 `C:\Users\ASUS\.qidi\`（记忆、会话、技能、配置都在 C 盘，不受任何仓库清理影响）
-- 测试绿门基线见记忆：`reference-qidicode-green-gates`（当前：cf-memory 315 / cf-shell 5533 / cf-pager 7018 / workspace check 0 errors）——先对照基线再判断"是不是我跑挂了"
+- **文档及时更新：结论即时落文档（夜报/纪要/档案），不依赖会话记忆——记忆会错，文档不会。** 大型任务当日内完成《会话纪要》；审计/交付当日落私有库档案
+- 大型任务的方案与最终结论 → 除 memory 外，同时落私有库 `G:\qidiwork-docs-working-tree\会话纪要\`
+- 换会话前有未沉淀结论 → 先 `/flush`；compact 出错会自动落盘（`pre_compact_on_error-*.md`），`/flush` 是主动版
+- **安心条款**：`cargo clean` / `git clean` / 仓库清理**物理隔离**于 `C:\Users\ASUS\.qidi\`（记忆、会话、技能、配置都在 C 盘，不受任何仓库清理影响）
+- 测试绿门基线（**2026-11-22 复测**）：cf-shell **5661 passed / 0 failed / 7 ignored**（11-09，C 盘热 target + `CARGO_PROFILE_TEST_DEBUG=0`、跳 17 项既有环境失败、178.78s）；`terminal::` 双 shell 49/0/0；cf-chat-state **387/0/0**（11-06）；cf-token-estimation **30/0/0**（含字节口径回归锁）；`cargo check --workspace` **0 errors**（余 1 项先于本次存在的 cf-shell unused import warning）；**cf-tools 2697 passed / 12 failed / 7 ignored**——12 项失败全在 `computer::local::terminal::tests`（8）与 `qidi_build::bash::tests::bash_streaming_progress*`（4）两个 real-process 流式计数家族，属**环境性既有失败**（`c582477a` 已作 terminal flake 标注；隔离重跑确定性复现；**干净 HEAD 对照实证：同一批 12 项在无改动的 HEAD 上同样失败（11-22，worktree+C 盘热 target），回归嫌疑排除**）。cf-tools 2674/0/7 与 cf-pager 7061 为 10-19 旧快照，作废。先对照基线再判断"是不是我跑挂了"；跑法与跳过清单见 §12
+- **LSP 缺陷修复（D1 500ms 税等四项，11-22 实施完成）见 `docs/fix-plans/2026-11-21-lsp-defects-fix.md`（v3.2）；LSP AI 自治演进路线见 `docs/fix-plans/2026-11-22-lsp-ai-control-roadmap.md`**
 
 ---
 
 ## 6. 历史遗留与 target 风险
 
-- 根目录除 §1 白名单外均为历史遗留：`tmp_relay/`、`9.22方案/`、`review_tmp/`、`audit-*`、`_show_pages.py`、`gen_*.py`、`patch*.py`、`tender_full.txt`、`temp_*.png`、`build_log*.txt`、`MEMORY_SCOPE.md` 等——**只出不进**
-- ⚠️ `target/debug/` 下混有大量历史用户文件（`_archive/`、`staging/`、`sagent/`、`quant_deploy_*.zip`、`少儿英语小程序/` 等）——**都在 `cargo clean` 的销毁半径内**。重要文件绝不寄居 target；clean 前先确认
+- 根目录白名单外均为历史遗留：`tmp_relay/`、`review_tmp/`、`audit-*`、`gen_*.py`、`patch*.py`、`tender_full.txt`、`temp_*.png`、`build_log*.txt`、`_skill_mirror/`、`AGENTS.md.bak-*`、`0` 等——**只出不进**（清单为示例、非全量）
+- `target/debug/` 已整个不存在（11-14 实测）；**当前真正的用户文件聚集地是 `target/tmp/`**（实测 359 个条目：一次性脚本、审计草稿、沙箱、备份，**全部在 `cargo clean` 销毁半径内**；未逐一核对归属，勿认为可随意清理）
+- **纪律**：① 重要文件绝不寄居 `target/`（含 `target/tmp/`）；② 删除任何目录前必须先列出内容确认无用户文件；③ "清 X"类命令一律写成 `cargo clean -p <crate>`；④ 清理前先确认无 cargo 在跑
 
 ---
 
@@ -101,103 +84,189 @@
 
 | 操作 | 命令 |
 |---|---|
-| 切换模型 | `/model <模型名> [effort]`（下拉中也可选强度） |
-| 当前会话推理强度 | `/effort <low\|medium\|high\|xhigh> [--save]`（`--save` 写入 `[models].default_reasoning_effort`） |
-| 启动全局覆盖 | `qidi --reasoning-effort <level>`（等价别名 `--effort`） |
+| 切换模型 | `/model <模型名> [effort]` |
+| 会话推理强度 | `/effort <low\|medium\|high\|xhigh> [--save]`（`--save` 写入 `[models].default_reasoning_effort`） |
+| 启动全局覆盖 | `qidi --reasoning-effort <level>`（别名 `--effort`） |
 | 查看当前 | `/session-info`、`/context` |
 
 - `max` 是 `xhigh` 的 **CLI 别名**；但技能/代理 frontmatter 的 `Effort` 枚举中 `Max` 是**独立值**——两层语义不同，写技能时勿混
-- 仅对支持推理的模型生效（模型目录 meta `supportsReasoningEffort` 门控）；`/effort` 默认会话级，`--save` 才持久化
-- 推理强度默认：`ReasoningEffort` 枚举 `#[default] Medium`（`cf-sampling-types/src/types.rs`）；`SamplingConfig.reasoning_effort` 字段默认 `None`（未显式设置时不带 effort 参数）
-- （勘误 2026-10-04）`Some(0.35)` 是 `memory_search` 的 `min_score` 默认（`cf-config/src/types.rs:2189/2343`、`cf-memory/src/search.rs:926`），与推理强度无关——本节原误植该数字，勿再混入
+- 仅对支持推理的模型生效（模型目录 meta `supportsReasoningEffort` 门控）；默认 `ReasoningEffort::Medium`，`SamplingConfig.reasoning_effort` 默认 `None`
+- `Some(0.35)` 是 `memory_search` 的 `min_score` 默认，与推理强度无关
+
+### 7.1 agent 选择（2026-11-08 实测）
+
+**agent 在会话 initialize 那一刻定型，运行中无法切换**（无 `/agent` 斜杠命令）。
+
+**TUI 用法**：`qidi --agent <名字或绝对路径>`（顶层参数）｜`$env:QIDI_AGENT` 等价｜`[agent] name` 最稳。**三个坑**：① `--agent-profile` 只属于 `qidi agent` 子命令，顶层写直接报错；② `--agent` 对 TUI 有效，不是只管 `-p`；③ `--agent <不存在名字>` 解析期不报错，**验证生效唯一可靠口径 = `~/.qidi/sessions/<ws>/<id>/summary.json` 的 `agent_name` 等于目标名**（会话能跑/PONG 正常什么都证明不了）。
+
+**解析链（命中即止）**：模型 `agent_type` 强制档（未设 QIDI_AGENT 且未设 [agent] name 时）→ `_meta.agentName` → `_meta.agentProfile` → `--agent-profile`（仅子命令）→ `[agent] definition` → `[agent] name` → `QIDI_AGENT` → 兜底 `qidi_build_plan()`。
+
+**名称查找走 discovery**：内置 → 项目 `.qidi/agents/`、`.claude/agents/`（cwd→git root）→ `<QIDI_HOME>/agents/` → literal `~/.qidi/agents/`（QIDI_HOME 指向别处时的 legacy 回退）→ `~/.claude/agents/` → bundled。只设 `QIDI_AGENT` 时第 1 级 strict-harness 模型仍能顶掉你；设 `[agent] name` 才免疫。
+
+### 7.2 模型条目的两个坑
+
+**① `-ms-222` 后缀不代表 ModelScope 直连。** 如 `deepseek-v4-1-flash-1017-ms-222` 名字带 ms、`group = "modelscope"`，但 `base_url` 实际是 `https://luyou.qidiai.ltd:8443/v1`。**2026-11-22 复核：config 中 0 条 `base_url` 直连 `modelscope.cn`——所有"魔搭"条目均经 luyou 中转，本机不存在魔搭直连条目。** 并行是否被挤爆取决于条目实际打到的上游及其配额，**没有核实 base_url 之前，串行最稳**。
+
+**② 项目级 `.qidi/config.toml` 的 `[model.*]` 不进模型目录。** 模型目录唯一来源是 `ConfigLayers::load()` 四层（`system_managed`/`managed`/`user`/`*_requirements`），没有项目层。后果：agent 定义写 `model: <项目级 id>` → `resolve_model_id` 返回 `Err("unknown model id")` 且只有 `tracing::debug!` → 子代理 warn 后**静默回落父模型**，该模型 per-model 设置全部失效零报错。**要 per-model 设置必须写全局 `~/.qidi/config.toml`（user 层）。**（对照：`[permission]` 段确实从项目层加载——同一个 `.qidi/config.toml` 不同段加载路径不同，不能因文件在项目级就假设所有段生效。）
+
+### 7.3 agent 定义解析失败会静默回落
+
+`~/.qidi/agents/<name>.md` 的 frontmatter 任何解析错误（字段值非法、YAML 语法错、键名拼错）→ 会话照常启动并正常应答，但 `agent_name` 落兜底 `qidi-build-plan`，**没有任何报错**。判据同 §7.1：只认 `summary.json`。
+
+---
 
 ## 8. Skills（技能）
 
-- 触发：`/<技能名>` 或自然语言触发词（`SkillInfo.when_to_use`）；技能库 `C:\Users\ASUS\.qidi\skills\`
-- 技能 frontmatter 可带 `effort:`（枚举含独立 `Max`，见 §7 分层）与 `model:` 覆盖
-- 创建/修改技能用内置 `/create-skill`
-- **子代理技能面实测（2026-10-16，DeepSeek 子代理 72 次调用深挖；根因经 GLM+step5 双席独立裁决修正）**：**子代理不能调用技能——差两层**。**（勘误 2026-10-17 深夜：①可见层快照已被 F2R 返工推翻——代码实证 `inject_subagent_baseline_listing`（spawn.rs:98）在子代理真实初始化点 spawn.rs:1011 与 session_setup.rs:104 调用，配套测试 subagent_skill_listing_spawn_tests.rs；F2R=commit 432cb8ee"技能清单注入缝搬至子代理真实初始化点(B-1)"、F2S=996f69a4"危险技能门禁默认禁止"。故子代理现有的是 **Essential 投影的基线技能清单**（非 0、非全量）；指挥官任务书仍需自带技能要点，因激活层未通。以下为 10-16 深挖时的原始快照，真因部分仍有效：）**①可见层（10-16 时点）：子代理技能清单注入 = **0**。真因（双席裁决，早版"账本继承"叙事已证伪）：**子代理 spawn 不经 initialize/rebuild 注入缝**（handle_request.rs 只发 CopyFile/Prompt，conversation 由 install_system_prompt+replace_conversation 直接装配），且 **finalize 预填 announced_names（startup 全量）**使 seed 的 pending 门（`has_skills && announced_names.is_empty()`）不放行 → 工具调用 drain 无货；②激活层：子代理工具面（`default_qidi_build_toolset()`）只有安装型 `deploy_skill`，技能调用工具 `OpenCodeSkillTool`（id=`"skill"`）只存在于 `opencode_toolset()` 未接入——**设计应支持、实现未接通（F1 已接线，commit 362eb07c，审计通过）**；③内容层兜底 ✅：`read_file` 出 workspace 边界被拒，但 `run_terminal_command`+`Get-Content -Encoding UTF8` 可读任意 SKILL.md。子代理需技能时由指挥官把 SKILL.md 要点写进任务书，或待 F2 返工（缝搬子代理真实初始化点）落地
-- **bid-content-diff（标书内容比对，标书技能族配套）**：每一版修改前备份（`bid_backup.py`）、修改后比对（`bid_diff.py`：哪些修改了+有没有修改坏别的内容=数字口径漂移/表格行数/图片引用/禁用词/编号连续/关键数据消失/评审因素标注回归检查）、改坏一键回滚（`bid_restore.py`，回滚前自动安全备份）。**加载规则：仅随标书技能族（bid-write/construction-tender-proposal/hefei-bid-review/bid-drawing）加载；极简模式、非标书任务一律不加载**。铁律：不备份不改内容，每轮修改=备份→修改→比对→(SAFE/REVIEW/BROKEN处置)闭环。2026-10-17 创建并全链路沙箱验证（注入4类损坏全部精准检出）
-- 常用：办公全家桶（office-tools / bid-* / seal-extractor / pdf-to-word-ocr）、编程流程（check-work / auto-bug-fixer / python-refactoring）、编排（dev-orchestra / find-skills）、安全（pre-commit-secret-check / secret-scan / check-secrets）、本地AI生图（qwen-image-lowvram：1660 Ti 低显存 Qwen-Image-2.1 + 标书效果图流水线，含 ComfyUI 部署/踩坑/PIL 叠字/元数据清零全套）
+- 触发：`/<技能名>` 或自然语言（`when_to_use`）；技能库 `C:\Users\ASUS\.qidi\skills\`（有效约 400 个）；创建/修改用内置 `/create-skill`
+- frontmatter 可带 `effort:`（枚举含独立 `Max`）与 `model:` 覆盖
+- **子代理技能面**：子代理能用技能（skill 调用工具 + Essential 投影清单）；危险技能门禁默认拒 `qwen-image-lowvram`/`pdf-to-word-ocr`/`seal-extractor`/`bid-*`/`wecom-*` 前缀（堵子代理经 wecom-unified 直发微信、绕过 wecom-bridge daemon 审计的外泄面），先于投影作用于 listing 与运行时集
+- **派工 capability_mode（2026-11-22 实测修正）**：`capability_mode="read-write"` **不含终端**（只含文件读写类工具，无 shell/exec）——任务书写"用 grep/python/跑某某命令"对 read-write 席是**无效指令**，必须 `capability_mode="all"`，禁写文件另在任务书声明
+- **bid-content-diff**：标书技能族配套（备份→比对→回滚闭环）；仅随标书技能族加载，非标书任务不加载
+- 主会话默认 agent 已拿到 skill 栈（2026-10-20 修复）；**新增预设时不要再手抄工具清单**（从 default 派生后 push delta）
+
+---
 
 ## 9. 子代理编排（乐团模式，实测有效）
 
-| 角色 | 模型 / 类型 | 用途 |
-|---|---|---|
-**⚠️ step-5（阶跃）订阅时限（2026-10-17 用户告知，勘误 v2：非 apigoto）**：step-5 订阅 **2026-10-20 过期**——step-5 系模型（step-5-preview-222/step-5-preview/opencode-go step-5-preview-free）届时失效或降级。222 池（DeepSeek/K3/GLM 系）不受影响。step-5 位替代：luyou sonnet-5-5（今日实测可用）/zen 免费位其他模型/kimi 系。| 编码手 | 主力 `spawn_subagent(model="deepseek-flash-222", capability_mode="all")`（2026-10-16 用户指令：编码手切 deepseek-flash——DeepSeek 官方 V4.1 Flash 的**正式调用名**，10-17 起 1017 版专为 WorkBuddy/CodeBuddy/Harness 编码框架优化；sensenova 托管免费层 RPM 限流**偶发 429，重试即可**；DeepSeek 系 slug 的 spawn 序列化畸形率≈0，天然避开 10-15 发现的 model 参数 bug）。前史：ling-3.1-flash 10-02~10-15（永久下线，多模态看图偶可特批）→ DeepSeek-V4.1-Flash-222 10-15~10-16（`deepseek-v4-pro-222` 保留为复杂/高风险升级位） | 按规格书写码+自测；**并行前提：任务文件零交集**（同 crate 不同文件可并行，同 crate 高内聚改动合并给一人） |
-**?? luyou ????????2026-10-17 ?????????????**??????????**?????????????????**??? intern key ??ocr-4 ?????? 429?quota exceeded ? key??? codely ?? free ??**??? GLM ??codely-core?**?K3 ????free ?????? pro ? GLM ????? K3 ????? **pro/????'39640','58863'?????????K3 ?????**?? K3 ??? = pro/??????????? 10-20 ????????????? 429??? ?????**K3/kimi ? 429 = pro ?????????/????GLM ? 429 = free ????????? pro??DeepSeek ? = ?????deepseek-v4-pro ???**?
+> **⚠️ 2026-11-04 用户裁定（席位选择总原则）：质量优先于成本。** 免费只在"质量可接受"时才优先——不能因为免费把项目搞坏。判据不是"这个模型不要钱"，而是"这个模型能否胜任当前任务"；能力不足导致的返工所耗的 token 与时间远高于省下的费用。agnes 系已因此退出兜底链/审计席。
 
-| 审计 | `GLM-5.3-222` / `step-5-preview` / `KIMI-K3-222`（`resume_from` 续会话保留上下文） | 双模型交叉审计；结论分歧时以代码证据裁决 |
-| 只读探查 | `subagent_type="explore"` / `plan` | 只读侦察 |
-| 隔离 | `isolation="worktree"` | 需要隔离时用（有冷构建代价） |
+**席位指定**：正常情况下指挥官直接指定模型派工，不依赖固定表。实证备选（2026-11-22 更新）：`deepseek-v4-1-flash-1017-ms-222` 完成 129 次工具调用的编码长任务（23 分钟成跑）；`spark-x2.6`（星火，**1M 上下文**，长文写作可用；**config 条目 `context_window` 仍误为 262144，待改 1048576**）；`step-5-preview-222` 续套餐后可作审计席。**`r4-deepseek-v4-1-flash-222` 已废**（relay 404 无此模型 + 用户确认无额度，6 个 r4 条目已从 config 删除，备份 `config.toml.bak-20261122-r4removal`）。
 
-铁律：指挥官不写码（写规格/审计/质检/提交）；编码手与子代理**禁止 commit**；每项修复必须有对应测试；审计规格须按 **audit-rubrics 技能**执行（先自由审查、后对照清单，适用条目注入 ≤5，报告落文档私有库 `G:\qidiwork-docs-local\审计评审\`，见 §3），返工闭环后教训合入 `docs/audit-rubrics/RUBRICS.md`。
+**回执三要素（缺一即拒收，Router 可打回重做）**：
+1. **可复现命令 + 原始输出**（反例：「测试全部通过」）；
+2. **改动摘要**（文件 + 行数 + 关键片段）；
+3. **主动声明未验证项**（只报成功项即拒收）——**第 3 项最有价值：Worker 主动暴露的缺口比任何审计都准**。
 
-**spawn 路由实测注意（2026-10-11 深挖）**：
-- spawn 子代理的模型调用**与本机 config.toml / auth.json 解耦**（走平台内置目录+独立凭据，细节未全还原）：同模型手动直连 200 而 spawn 可能 401/503（实测：kimi-k2.6 手动 200 / spawn 503 `no usable credential for provider 'intern'`；kimi-k2.7-code 手动 200 / spawn 401 `Invalid token` from api.openai-next.com）——**派活前先 spawn 小任务验连通，勿以手动直连结果为准**
-- **spawn_subagent 的 `model` 参数序列化 bug（2026-10-15 实测 10+ 连败）**：`model` 值的引号被序列化层稳定吞掉（`"model": KIMI-K3-222` 裸 token → Invalid JSON，改参数顺序/转义/换 slug 全无效；**不带 model 继承父模型可正常 spawn**）。**根治通道：qidi CLI headless——`qidi.exe --prompt-file <任务书> -m "<模型>" --permission-mode ... --cwd ... --output-format plain`**（同走云端中转，实测 KIMI-K3-222 审计 170s 成跑；编码手派工用 `--permission-mode bypassPermissions`+相应工具面）。**B5 门坑**：`bypassPermissions`（=yolo）无 OS 沙箱时 CLI 拒启——解法按安全等级选：`--yolo-tools <逗号白名单>`（收窄自动批准面，推荐）或 `--ack-no-sandbox`（全放行，慎用）或 `--sandbox <profile>`；另注意 PowerShell `>` 重定向默认写 UTF-16，报告落盘后须转 UTF8 再读。~~指针式短 prompt 可降低序列化风险~~（**勘误 2026-10-16 三测：短报文不豁免、值加尾随空格强制引号也不豁免——与报文大小无关；slug 选择性实存（同会话 DeepSeek-V4.1-Flash-222 spawn 正常成跑）。再勘误（用户口径）：故障为**间歇性非确定性**——另会话 GLM-5.3-FLASH-222 第三次重试成功；机制=参数 JSON 由会话模型逐 token 采样生成（无 schema 约束解码），丢引号是概率事件，畸形率按（会话模型×slug）分布（KIMI-K3-222 极高、DeepSeek ≈0）；产品的错误回带闭环（原始参数+列号塞回上下文）使重试自带 in-context 修正机会——**重试本身是有效应急绕法**，根治=宽容解析层（2026-10-16 落地，见当日 commit）**）
-- **2026-10-17 标书编写实测补记**：①DeepSeek-V4.1-Flash-222 走 luyou 池当日 401（upstream returned 401 / no account could serve it）6 连败，不带 model 参数（继承父模型）可正常 spawn；②**父模型 step-5-preview 对大输出必截断**（max_tokens_truncation）——凡要求子代理重写整章/整文件的任务 100% 失败，必须改小步模式（逐节 search_replace、单次输出≤600字），并防跑偏（有个例转去 web 浏览需 kill）；③**并行写章的跨章口径冲突是最大质量风险**（两章各自自洽但互相矛盾：工种人数/工期窗口/曲线峰值），指挥官合并后必须做全案数据对账；④50 页硬限制的容积手段：表格 9.5 磅+12 磅行距、去 cantSplit、标题单倍行距、封面目录合一（本次 76→53 页）
+**Router 三层验证**：① 自证（回执三要素，零成本，全部任务）；② 抽验（重跑 2–3 条关键命令，~1–2K token，**不读实现**）；③ 独立验证（另派只读席重验，中高风险用）。**风险分级**：低（文档/注释/格式化）只第 1 层；中（配置/非核心逻辑）1+2；**高（生产服务/数据迁移/路由/鉴权）三层全上 + 影子环境 + Router 亲读关键 diff**。第 2 层只重跑命令不读实现——主会话上下文只装结论与证据摘要；高风险亲读 diff 是有意的例外。
 
-  - **DeepSeek 401 备用通道（2026-10-17 下午实测）**：luyou 池 401 时 deepseek-v4-1-flash-260910 同样 401；可用位为 deepseek-flash?**2026-10-17 ????????????????? API ?**??deepseek-flash ?????????????DeepSeek ???? docs/ops/deepseek-flash-evolution.md?（200 通过）与 deepseek-flash（200 通过）；config 中 model 字段应写 deepseek/deepseek-v4.1-flash。
-- luyou/codely 池为**每日共享额度制**（用户口径）：429 = 当日配额被共享用户挤占/用尽，波动型限流（同分钟内小请求与大请求成败可并存），等窗口或次日；KIMI-K3-222 命运取决于此
-- luyou→kimi-k3 流的 `finish_reason:""` 空串坑已修（commit `b333b253`：`empty_finish_reason_as_none` 双路径归一化+5 回归测试）——**旧 qidi.exe 进程 spawn K3 必炸**（unknown variant ''），换新版 exe 后消除
-- K 系 spawn 实测可用位：`kimi-k2.7-code-highspeed-222`（apigoto 直连带独立 key）；`KIMI-K3-222` 需新版 exe+额度窗口双就绪；**K3 审计可靠位 = qidi CLI headless 通道**（2026-10-15 实测）
-- **headless 路由与"429=x.ai"假象实测（2026-10-16 深挖+两次勘误，RUST_LOG=debug 探针铁证）**：
-  - **chat 路由遵守 config.toml `[model.*]`**——探针实测 `-m kimi-k3-sn-222` 实打实 POST `https://token.sensenova.cn/v1/chat/completions`（config.rs:3234 debug 行 base_url/has_api_key 可证）；早版"登录态平台旁路"结论**错误已勘误**（config.rs:4116 兜底仅对目录条目缺 base_url 时生效）
-  - **"x.ai 配额"假象根源=自家 429 文案模板**：任何上游 429 经 `RATE_LIMITED_ERROR_CODE(-32003)` 契约抑制真实详情后显示硬编码 `RATE_LIMITED_USER_MESSAGE_API_KEY`（cf-shell/src/sampling/error.rs:27，grok 遗产，自称 "team's API rate limit...docs.x.ai"）——**sensenova 的 tpm/rpm 限流、luyou 池日配额尽都被渲染成"x.ai 配额耗尽"**；历史会话一切"x.ai 配额"定性须按此重解读（文案中性化+默认端点修复 2026-10-16 当日落地）
-  - **真实配额事件（均非 x.ai）**：luyou/CodeLy 池 kimi 线日配额尽（K3#1 有输出后死、K3#2 一响应即死=波动型）；sensenova 直连线受账号自身 tpm/rpm 滑动窗限流，且大 prompt 触发 400 invalid_request（K3-sn 审计任务书被拒——该线暂不宜跑长审计）
-  - **rebrand 漏网默认端点**：`CLI_CHAT_PROXY_BASE_URL_DEFAULT="https://cli-chat-proxy.grok.com/v1"`（config.rs:46）与 `XAI_API_BASE_URL_DEFAULT="https://api.x.ai/v1"`（config.rs:48）——无覆盖时启动期 aux（models fetch 等）真打 grok.com（缓存 origin mismatch 行铁证），非致命但方向错误；已改 `https://api.qidiai.ltd/v1`
-  - 其他 rebrand 漏网（L1.5 候选待用户拍板）：**`cf-env/src/lib.rs:16` `PRODUCTION_ENDPOINTS.cli_chat_proxy_base_url` 仍=cli-chat-proxy.grok.com——与 2026-10-16 新默认值（api.qidiai.ltd）致 `is_cli_chat_proxy_url` 谓词不自洽，涉 `is_first_party_xai_url`/`disable_api_key_auth` 判定（L-2 编码手发现；09-23 实测 api.qidiai.ltd 不被识别为 proxy 时 aux 请求照常工作，语义权衡后动）**、`cf-workspace/src/handle.rs:3741` 硬编码 fallback、`ASSET_SERVER_URL_DEFAULT="https://assets.grok.com"`（config.rs:50）、billing UPSELL_URL（grok.com/supergrok，billing.rs:41/44，FREE_USAGE 文案混用 QIDI/Grok 品牌 billing.rs:123）、`MANAGED_SECTION_CONNECTORS_URL`（grok.com/connectors）、`QIDI_COM_METHOD_ID="grok.com"`（auth_method.rs:882，**改涉存量会话鉴权迁移，高危**）、app.rs "requires a grok.com session" 文案、B5 拒启消息前缀自称 "grok:"、cf-pager-bin console.x.ai 文案
+**派工纪律（写进每份派工单）**：
+1. 输出纪律：命令输出超 40 行只 `tail -20`；全量测试每轮最多贴一次 `tail -5`；**大文件只许 `sed -n 'a,bp'` 行范围，禁止整读千行级文件**；
+2. 切片：单次派工 ≤20 次工具调用，超了拆两次——长会话是 429 死亡与额度双损的来源；
+3. 编码手只跑靶向测试；**全量套件由指挥官收尾跑**；
+4. 编码手每 ~15 次工具调用落一次进度笔记（落 `target/tmp/`），429 死后下一会话从笔记续，不重读盘；
+5. 审计席提示词给精确行域与证据包，不让漫游读全仓；
+6. 重试前先评估池窗口（死会话不退款，**连败 3 次即停手上报，不盲烧**）；
+7. **同模型派工必须串行，严禁并行挖吞吐**（前科：并行 3 个同模型席瞬间击穿 tpm/rps 全灭）；不同上游可并行；
+8. qwen 通道有工具调用序列化截断前科（长任务 104 次调用级两次中断），**失败一次不得原样重试**；
+9. **席位自我报告的模型身份不可信——唯一可靠口径是会话目录 `summary.json` 的 `current_model_id`**；
+10. **重派前必须确认旧会话真死**：查 `~/.qidi/sessions/<ws>/` 按 mtime 找新目录 + 读 `summary.json`；"task not found"不等于会话已退出（前科：据此误判导致两个编码手并发编辑同一文件）；
+11. **当日通道状态会翻脸，勿外推**（同一天上午可用下午系统性坏都实测过）；跨天必须重测；
+12. luyou/codely 池为**每日共享额度制**：429 = 当日配额被共享用户挤占/用尽，等窗口或次日；apigoto 额度按天恢复呈波动态，"不可用"判定只在当天有效；
+13. **任何上游 429 都会被自家文案模板渲染成"x.ai 配额耗尽"**——历史会话一切"x.ai 配额"定性须按此重解读；
+14. **Kimi 系已全线不可用（勿派）**；amd 池并发上限 32、V4.1 与 V4 是独立条目不得互相顶替；
+15. **headless CLI 派工通道已停用**（2026-11-05 用户裁定）——派工一律走 `spawn_subagent`；子代理渠道故障（429/序列化）只重试或等窗口，不得改道 headless；
+16. **ai-bridge dispatch 是外部工具委派，不属于子代理机制**（无 depth 链/无生命周期/无工具面投影，勿当嵌套 spawn 通道）；派工 task 写成单行指针（多行必假成功）；派后核实战果（git status 实证），task_status 的 done 不可信；
+17. spawn 子代理的模型调用与本机 config 解耦——**派活前先 spawn 小任务验连通，勿以手动直连结果为准**。
+
+**铁律**：指挥官不写码（写规格/审计/质检/提交）；编码手与子代理**禁止 commit**；每项修复必须有对应测试；**所有代码改动提交前必须用 `code-review` 技能做严格质量审查**（重点查"只修表面/不修根源/结构变烂"）；审计规格按 **audit-rubrics 技能**执行（先自由审查、后对照清单，适用条目注入 ≤5，报告落私有库 `G:\qidiwork-docs-working-tree\审计评审\`），返工闭环后教训合入 `docs/audit-rubrics/RUBRICS.md`。
+
+
+
+**回执与派工规范（2026-11-22 起；权威源在 `docs/orchestra/回执规范.md`，此处只钉不可协商项）**：
+- 回执必报六态之一（`progress`/`waiting`/`ready`/`blocked`/`failed`/`dropped`），判定只读结构化字段、不从正文措辞推断；`ready` 必挂四选一可验证物（命令+原始输出/产物 mtime+字节数/PR 或检查链接/diff 统计），缺即降 `blocked`；
+- 每份派工单必带合法出口："没做完报 `progress` + 剩余项清单，不许假装完成"；**指挥官只在回执支持时才宣称修复**；
+- Router 四禁令：不写实现计划、不把短请求演绎成工作计划、**派工/路由阶段不读实现细节**（审计与质检席按三层验证工作、高风险亲读 diff 是有意例外）、不把 worker 的问题翻译成自己的技术决策、不跟随上下文引用自己调查阻塞；
+- 重派必带 recovery note："先查目录/git 历史/已有产物，再重复任何外部动作"；429 瞬断优先 `resume_from` 续同会话（仅限确认旧会话仍存活时，否则 fresh——与派工纪律第 10 条共存）。
+
+---
 
 ## 10. Git 提交与推送（生产纪律）
 
 | 项 | 约定 |
 |---|---|
-| 远程 | `origin`（github）、`gitee`、`upstream`（**SMB 共享基线** `\\192.168.1.222\程序开发\grok-build-upstream`，2026-10-05 起；原本地路径 `C:\Users\ASUS\grok-build` 已不存在）。⚠️ **2026-10-17 API 实测：origin 与 gitee 均为 PUBLIC（用户确认软件对外公开即为此状态）**——文档私有库是另一个仓库 `github.com/qidiai/qidiwork-docs`（Private），勿混 |
-| GitHub 网络分流 | **origin 推送走首尔 SSH 隧道**（2026-10-14 起）：git 已配域名级代理 `http.https://github.com.proxy = socks5://127.0.0.1:1080`——**仅 github.com 走首尔出口，gitee 等其他全部原网络直连**。隧道=`C:\qidi-proxy\seoul_socks5.py`（SSH 动态转发→首尔 VPS，源自 `\\192.168.1.222\程序开发\clash` 归档），**计划任务 `QidiSeoulProxy` 常驻**（登录自启+无执行时限；勿用 shell Start-Process 拉起——Job Object 会杀）。SOCKS5 1080 / PAC 1081 |
+| 远程 | `origin`（github）、`gitee`、`upstream`（SMB 共享基线 `\\192.168.1.222\程序开发\grok-build-upstream`）。⚠️ origin 与 gitee 均为 **PUBLIC**（软件对外公开即此状态）；文档私有库是另一个仓库，勿混 |
+| GitHub 网络分流 | origin 推送走首尔 SSH 隧道（git 已配域名级代理 socks5://127.0.0.1:1080，仅 github.com 走；gitee 等原网络直连）。隧道计划任务 `QidiSeoulProxy` 常驻；**掉线修复：`Start-ScheduledTask -TaskName "QidiSeoulProxy"`**（port 1080 不通即掉线）。另注意：**并行会话会在同一分支落 commit——推送前 `git log` 核对，勿 revert 他人提交** |
 | 默认推送 | **双推 `origin` + `gitee`（仅限代码）**；worktree 分支用 `git push <remote> feat/xxx:main` 直推 main。**文档永不进本仓库双推面**（§3） |
-| 可见性闸门（2026-10-17 事故后新增） | 每次会话首次推送前、以及任何远程配置变更后，跑一次 `curl.exe -s https://api.github.com/repos/qidiai/qidicode` 与 gitee 对应 API，确认可见性与预期一致（公开是预期状态；**若返回 private 或仓库消失，停止推送并报告**）。文档类内容一律推私有库，推完 `gh repo view qidiai/qidiwork-docs --json visibility` 验证 PRIVATE |
+| 可见性闸门 | 每次会话首次推送前、以及任何远程配置变更后，跑 `curl.exe -s https://api.github.com/repos/qidiai/qidicode` 与 gitee 对应 API 确认可见性与预期一致（**若返回 private 或仓库消失，停止推送并报告**） |
 | 提交权 | 编码手/子代理禁止 commit；指挥官质检通过后统一提交 |
 | 提交信息 | `<类型>: <摘要>` + 正文列要点（orchestra 战报格式，见 git log） |
-| 密钥扫描 | ✅ **pre-commit 钩子已生效**（2026-09-30 实测：`git config core.hooksPath` 指向 `pre-commit-secret-check` 技能的 `scripts/hooks` 目录，提交时自动扫描，实测输出 `[Pre-commit] No secrets detected`）。⚠️ 注意 hooksPath 生效后 `.git/hooks/` 整体失效（含原 post-commit Qoder tracker）。敏感提交前仍建议手动复跑 `secret-scan` 技能兜底 |
+| 密钥扫描 | pre-commit 钩子已生效（`core.hooksPath` 指向 `pre-commit-secret-check` 技能的 hooks 目录，提交时自动扫描）。中文路径漏扫已修（`-z` 取原始字节 + fail-closed）。注意 hooksPath 生效后 `.git/hooks/` 整体失效（含原 post-commit tracker）；目录内另有 4 个 Git LFS 钩子勿误删。敏感提交前仍建议手动复跑 `secret-scan` 兜底 |
+
+---
 
 ## 11. 环境硬约束（本机实测，新会话必读）
 
-1. **本机无 `rg`**；内置 grep 工具在本环境**常返回空（不可靠，多轮审计实测）**→ 用 `git grep` 或 `read_file`
-2. **PowerShell 不支持 `&&`**（用 `;`）；控制台 GBK 中文乱码 → `Get-Content -Encoding UTF8`
-3. **禁止递归扫描**：`target/`、`mem-log/`、`tmp_relay/`、`9.22方案/scripts`、`C:\Users\ASUS\.qidi\sessions\`（1.9 万文件）——都会卡死
+1. **`rg` 已装**（`%USERPROFILE%\.cargo\bin`，启动期 PATH 内免重启），内置 grep 实测可用；`git grep` 只搜已跟踪文件——查"某处没调用"慎用，未跟踪文件是它的盲区
+2. **工具层 shell 是 Git Bash**（`QIDI_SHELL=bash`）——工具调用里跑 bash 语法（`&&`/管道/循环可用）；仅当显式 `QIDI_SHELL=powershell` 才用 PS 规则（PS 不支持 `&&`；控制台中文乱码用 `Get-Content -Encoding UTF8`）
+3. **禁止递归扫描**：`target/`、`mem-log/`、`tmp_relay/`、`C:\Users\ASUS\.qidi\sessions\`（2026-11-14 实测 84,970 个文件）——都会卡死。会话压缩阈值默认 **85%**（env `QIDI_AUTO_COMPACT_THRESHOLD_PERCENT` > 用户 config > 服务端下发 > 默认）；1M 窗口模型要到 ~85 万 token 才触发。会话归档用 junction 模式（7 天未活动 `Move-Item` 到 `E:\qidi-sessions-archive\<项目>\` + `mklink /J` 回填）
 4. `Format-Table` 输出有缓冲错位——重要判断以具体值/行号为准，勿凭表格位置
 5. `read_file` 只能读 workspace 内文件（C 盘日志用终端 `-Encoding UTF8` 读）
 6. 机器上有 25+ 常驻 python/node 进程（用户其它会话的活）——**绝不擅自杀进程**
-7. `G:\quant-platform\` 是 G 盘根的**独立项目**（另一会话在用）：勿动其文件、勿杀其进程；本仓库 target 下**没有**它的构建产物
-8. 后台任务输出常延迟/丢失——**以日志文件为准**：运维日志落点 `G:\qidi-clean.log`、`G:\qidi-release-build*.log`；exe 备份落点 `G:\qidi-exe-backup\`
-9. **GPU 服务已不自启**（2026-09-30 起）：HunyuanOCR(`llama-server`@8899，~3.3GB 显存) 与 ComfyUI(@8188) 的开机 vbs、30 分钟保活计划任务（`qidicode-hyocr-keepalive` / `qidicode-comfyui-keepalive`）已全部禁用。**跑 OCR 类技能（pdf-to-word-ocr / seal-extractor / bid 文件解析）或出图前先确认端口在线**，离线则手动拉起（幂等可重复跑）：OCR → `powershell -File C:\hyocr\start_hyocr_cuda.ps1`；出图 → `powershell -File F:\AI\ComfyUI\start_comfyui.ps1`。OCR 用完跑 `C:\hyocr\stop_hyocr.ps1` 释放显存（脚本已修编码 bug，可用）
-10. **远控唯一入口 = 自建 RustDesk**（2026-10-14 起）：ToDesk 5.0.2 与 AweSun(向日葵)16.6 已彻底卸载（服务/注册表卸载项/驱动 `OrayUSBVHCI.sys`+`OrayVGC.sys`/`Program Files\Oray` 与 x86 `SunLogin` 空壳目录全清，注册表项备份在 `target\tmp\uninstall-remotes\`）。RustDesk 1.5.0（`C:\Program Files\RustDesk`，服务 Automatic 常驻），自建服务器腾讯云首尔 `43.155.167.164`（中继 `:21117`，带 Key），台式机 ID `467704860`，接入说明见 `\\192.168.1.222\共享文件资料\RustDesk接入说明.txt`。旧 AweSun 时代 Run 项备份仍留 `%TEMP%\HKLM_Run_backup_20260930.reg`
-11. **Intel 核显驱动** 2026-09-30 从 2019-11 版（26.20.100.7584）更新至 **31.0.101.2141**（微软更新目录 WHQL 包，修复 0x10E VidMm 蓝屏 `dxgmms2!VIDMM_CPU_HOST_APERTURE::MapRange`）。驱动库留有 31.0.101.2127 后备包。再遇蓝屏先查 `C:\Windows\Minidump\`；本机已装 WinDbg（`Get-AppxPackage Microsoft.WinDbg` 定位 cdb.exe），符号路径 `srv*C:\symbols*https://msdl.microsoft.com/download/symbols`
-12. 【临时条目-完成后请删除】2026-09-30 深夜：Defender 隔离区 16.73GB 仍未清除——实测安全模式下 MsMpEng/WdFilter 依旧常驻，且进程级行为防护会拦截一切停服/强删命令（连 Stop-Service 都在终端层报拒绝访问）。safeboot 标志已清（重启回正常系统）。**终局方案已就位：`C:\purge_winre.cmd`**（纯ASCII、自定位盘符）——需 WinRE 环境执行：Shift+重启 → 疑难解答 → 高级选项 → 命令提示符 → 输入 `C:\purge_winre.cmd` → exit 回正常系统。⚠️ **防篡改保护仍处于关闭状态**，回正常系统后需在 Windows 安全中心手动重新打开。若读到本条时隔离区已清且防篡改已开，说明流程已完成——**请顺手删除本条并 commit**
+7. `G:\quant-platform\` 是 G 盘根的独立项目（另一会话在用）：勿动其文件、勿杀其进程
+8. 后台任务输出常延迟/丢失——**以日志文件为准**（`G:\qidi-clean.log`、`G:\qidi-release-build*.log`；exe 备份 `G:\qidi-exe-backup\`）
+9. **GPU 服务已不自启**：跑 OCR 类技能或出图前先确认端口在线（OCR → `powershell -File C:\hyocr\start_hyocr_cuda.ps1`；出图 → `F:\AI\ComfyUI\start_comfyui.ps1`），用完跑 stop 脚本释放显存
+10. **远控唯一入口 = 自建 RustDesk**（ToDesk/AweSun 已彻底卸载）。自建中继 `111.231.166.204`（21115–21119 与 8443 对外开放，21114 被防火墙挡掉无害）；**台式机 ID 非常量，连接前以台式机 `rustdesk --get-id` 实况为准**；排障 `ssh ubuntu@111.231.166.204` 看 `journalctl -u rustdesk-hbbs`
+11. Intel 核显驱动 31.0.101.2141（2026-09-30 更新，修 0x10E 蓝屏）；再遇蓝屏先查 `C:\Windows\Minidump\`（已装 WinDbg）
+12. **ant-ling（Ling 系）按 IP 限流 2 QPS，多配 key 无效；不要再给 429 加"换 key 重试"**（中转已配 401/402/403 才重试，429 直报）。**派编码手别选 Ling 系**（47K token 首轮 prompt 必被 TPM 拒，3 连败实测）
+13. **台式机（192.168.1.222）显示**：GTX 660 + 1366x768 经 DVI-I→VGA 模拟线，EDID 读不到；在位解法 `/etc/X11/xorg.conf.d/10-nvidia-dvi-fix.conf` 手写 Modeline `1360x768_60.00` + 两处 `monitors.xml` 钉住（**1366 字宽会被拒，1360 才是工厂时序**）；根治=换 DVI-D 数字线
+14. **upstream（SMB 基线）**：`git fetch` 会报 shallow roots 错误，读上游改用直读 `git --git-dir='\\...\grok-build-upstream\.git' log/diff`；上游是低频情报参考源、**非合并目标**（分叉已深，仅安全类修复值得定期扫一眼）
+15. **⚠️ headless 浏览器会话会泄漏**：内置 `browser_*` 给每个用过的 qidi 进程留孤儿 headless Edge（~0.5-1.2GB/会话；前科：33 小时攒 89 进程/9.2GB 把 16GB 吃到卡死）。**用完浏览器工具的任务，会话结束前必清理**（只匹配 `qidi-browser-` 精确杀，勿按 `msedge.exe` 乱杀用户窗口）：
+    ```powershell
+    Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -match 'qidi-browser-' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    Get-ChildItem "$env:TEMP\qidi-browser-*" -Directory -EA SilentlyContinue | Remove-Item -Recurse -Force
+    ```
+16. **sccache 会污染 target 缓存**（服务挂掉后经它包装的 rustc 产出坏元数据，报 `E0460` 或 sccache 错）——**解药 `$env:RUSTC_WRAPPER=''` 禁用后增量重编**；多轮审计/长任务中 sccache 反复崩是本机常态，长编译起手就禁
+17. **⚠️ 经 `run_terminal_command` 启动的常驻/GUI 进程会被连带回收**（每条终端命令都在 Job Object 里，**调用返回即终止全部子孙进程，无宽限期**；实证三次）。**`nohup`/`&`/`Start-Process` 全部无效**——唯一可靠解法是 WMI 在 Job 外创建进程：
+    ```powershell
+    $cls = [WMIClass]'root\cimv2:Win32_Process'
+    $res = $cls.Create('<完整命令行>', '<工作目录>')   # ReturnValue=0 即成
+    ```
+    注意必须走 `[WMIClass]` 而非 CIM cmdlet（PS 5.1 传 `ProcessStartupInformation` 会报 CimType 错）；WMI 进程继承不到当前 shell 环境变量，路径写绝对路径；起 GUI 后跨调用探活才算真 Detached
+
+---
 
 ## 12. 构建与测试
 
 | 操作 | 命令 | 耗时/备注 |
 |---|---|---|
-| 出产品 exe | `cargo build --release -p cf-pager-bin --bin qidi -j 4` | 冷 30-90 分钟；有缓存快；**运行中的 qidi.exe 无法覆盖 → 先改名旧 exe（Windows 允许改名不允许覆盖）** |
+| 出产品 exe | `cargo build --release -p cf-pager-bin --bin qidi -j 4` | 冷 30-90 分钟；**运行中的 qidi.exe 无法覆盖 → 先改名旧 exe**。当前在位 `0.1.220-alpha.4 (25299d4f)`。长构建用 WMI 在 Job 外起（§11.17；`nohup`/`&` 无效） |
 | cf-memory 测试 | `cargo test -p cf-memory --lib` | ~2-10 分钟 |
-| **cf-shell 测试** | `$env:CARGO_TARGET_DIR='C:\qidi-cfshell-test'; $env:CARGO_PROFILE_DEV_DEBUG='0'; cargo test -p cf-shell --lib -j 4` | **热缓存全量 ~2.5 分钟**；`DEBUG=0`+串行是内存 OOM 的解药（本机 16GB，cf-shell 测试二进制直跑必 OOM） |
-| cf-chat-state 测试 | `cargo test -p cf-chat-state --lib`（G 盘直跑）；历史注记：2026-10-04 曾报 G 盘链接确定性挂起（link.exe ~369MB 零 I/O 冻结，两次复现），**2026-10-09 复测未复现**——冷编 21m22s + link.exe 活跃推进（工作集 5.4GB，非冻结特征）+ 链接正常完成 + 测试 0.53s；若再现挂起，改用 C 盘热 target 方案（同 cf-shell 行） | G 盘冷编（禁 sccache）~21 分钟；基线 345 passed / 0 failed（2026-10-09，较 2026-10-04 基线 343 +2 = B1-6 新增 cache_read_ratio 两测试，数目自洽） |
-| **cf-pager 测试** | ⚠️ G 盘冷链**严重偏离旧记载**（2026-10-04 实测 >90 分钟未完成，pdb 1.6GB 链接为瓶颈）→ **一律用 C 盘热 target 方案**（同 cf-shell 行） | C 盘热缓存 ~40 分钟；基线 **7033 passed + 6 ignored / 0 failed**（2026-10-16 实测，7039 总数）——**必须加 `$env:QIDI_FORCE_LEGACY_CONSOLE='0'`**：旧记载"53 预先存在字形失败"已作废（根因=legacy OEM 代码页遗留，非环境字体） |
+| **cf-shell 测试** | `CARGO_TARGET_DIR='C:\qidi-cfshell-test' CARGO_PROFILE_TEST_DEBUG=0 cargo test -p cf-shell --lib -j 4 -- --skip <清单>`（Git Bash 写法） | 热缓存 ~2.5–3 分钟。`DEBUG=0` 是 OOM 解药（G 盘 target 直跑必 OOM）。**17 项既有环境失败按名跳过、勿当回归上报**：`cli_models::tests::resolve_*` 全组、`auth_method::...enterprise_byok...`、`agent::config::...has_own_credentials...`、`acp_session::...persist_ack_waits...`（栈溢出会中断整个 harness）、`drain_finished_thread_returns_immediately` 等。两个易踩点：① `--skip` 必须用 `--` 分隔；② shell 是 Git Bash，`$env:` 写法不生效 |
+| cf-chat-state 测试 | `cargo test -p cf-chat-state --lib`（G 盘直跑） | 冷编 ~21 分钟；若链接挂起（link.exe 零 I/O 冻结）改 C 盘热 target |
+| **cf-pager 测试** | 同 cf-shell 的 C 盘热 target 方案，加 `QIDI_FORCE_LEGACY_CONSOLE=0` | G 盘冷链 >90 分钟（pdb 链接瓶颈）；既有 flaky `needs_animation_gates_prompt_history_tick_delivery` 隔离重跑即过 |
 | 快速全局校验 | `cargo check --workspace` | 0 errors 为过 |
-| **macOS 构建** | `.github/workflows/ci.yml` 的 macos-build job（直推 main 自动触发，`git push origin feat/xxx:main`） | aarch64-apple-darwin 产物挂 artifact `qidi-macos-arm64`（~59MB）可下载；libc 依赖门教训（b507ae61）：依赖 cfg 不得比代码使用面窄（`cfg(unix)` ⊃ macos） |
-| **ai-bridge 多工具桥** | Hub `http://127.0.0.1:9800`（`/api/dispatch` 等，鉴权 token=用户级环境变量 `AI_BRIDGE_TOKEN`） | claude-code 与 opencode 适配器已改 **stdin 传参**（2026-10-14——arg 模式多行长文本丢失实锤）；opencode 已注册免费模型 `opencode-go/deepseek-v4-flash`；开关状态在 switches.json（`/api/toggle`）；Hub 挂了用 WMI 拉起（`Win32_Process.Create`，脱离 Job Object） |
-| 清理 | `cargo clean` | 先备份 `target/release/qidi.exe` 到 `G:\qidi-exe-backup\`；**注意 §6 target/debug 历史文件雷** |
+| macOS 构建 | `.github/workflows/ci.yml` 的 macos-build job（直推 main 触发） | aarch64 产物挂 artifact；依赖 cfg 不得比代码使用面窄 |
+| ai-bridge | Hub `http://127.0.0.1:9800`（token=环境变量 `AI_BRIDGE_TOKEN`） | claude-code/opencode 适配器 stdin 传参；**dispatch 空返回≠成功**，长任务静默失败（`input:N,output:0` 即假成功），只认盘上产物 + git status；hub 挂用 WMI 拉起 |
+| playwright | MCP 25 工具 + 内置 5 `browser_*` | **双上下文陷阱：MCP 面与内置面操作两个隔离的浏览器上下文，严禁混用**；用完按 §11.15 清理 |
 
-⚠️ **磁盘清理硬性规则（2026-10-10 事故后强制，对所有编码手通用）**：target/debug 下混有大量历史用户文件（`_archive/`、`staging/`、`sagent/`、`少儿英语小程序/`、`quant_deploy_*.zip` 等——2026-10-10 被 DeepSeek 按"清 debug"指令**整目录删除后丢失**，无备份，仅部分有外部副本）。**规则**：
-1. **"清 X"类命令一律写为 `cargo clean -p <crate>`**（只删包内产物）——绝不写模糊的"清 debug 目录"
-2. **删除任何目录前必须先 `Get-ChildItem` 列出内容确认无用户文件**——发现 §6 列名文件立即排除并上报指挥官
-3. **编码手任务书模板**：磁盘清理指令必须附带排除清单（"清除 cargo 托管产物，保留 _archive/staging/sagent 等用户文件"）
-4. **违反后果**：不可恢复丢失（Remove-Item -Force 不走回收站；HDD 未覆盖前 winfr 可部分捞回但不可依赖）
+**磁盘清理硬性规则（2026-10-10 事故后强制）**：① "清 X"一律写 `cargo clean -p <crate>`；② 删任何目录前先列内容确认无用户文件（发现 §6 列名文件立即排除并上报）；③ 编码手任务书的磁盘清理指令必须附带排除清单；④ 违反后果=不可恢复丢失（不走回收站）。
 
-注意：cf-shell 的 **test profile** 在 G 盘 target 直跑会 OOM——一律走上面的 C 盘热 target 方案（**每次跑前手动设** `$env:CARGO_PROFILE_TEST_DEBUG='0'`——未持久化到用户环境变量，规范命令行见上表 cf-shell 行）。
-⚠️ **C 盘热 target 会无界增长**（2026-10-06 实测：`C:\qidi-cfshell-test` 累积 **44GB** 构建产物把 C: 盘填满到 0 bytes，cf-shell 测试编译报 `rustc-LLVM ERROR: IO failure on output stream: no space on device`）→ 每次跑前 `Get-PSDrive C` 看余量，低于 ~20GB 先清该目录（纯构建产物，可整目录删；cf-shell 冷重建 ~2 分钟）。带 `CARGO_PROFILE_TEST_DEBUG='0'` 时增量产物很小，44GB 是历史 debug 全量残留。
+**C 盘热 target 纪律**：`C:\qidi-cfshell-test` 会无界增长（历史最高 72.1GB，`incremental/` 占 65% 是精准清理首选；**2026-11-22 实测 30GB**）→ 每次跑前看 C 盘余量，**低于 ~20GB 先清**（纯构建产物可整目录删，但删 `incremental/` 即可精准回收且不动 deps 热缓存）。
 
-13. **upstream（SMB 基线）使用注意**（2026-10-05 实测）：① `git fetch upstream` 会报 "shallow roots are not allowed to be updated"（浅历史纠缠），**读上游更新改用直读**：`git --git-dir='\\192.168.1.222\程序开发\grok-build-upstream\.git' log/diff ...`（SMB 上可执行，慢但可用）；② 上游是 monorepo 镜像（提交均称 "Synced from monorepo"，每周 1-3 次）；③ 上游 crate 命名为 `xai-grok-*`，我们 7-25 已 rebrand 为 `cf-*`——**路径全不同，直接 merge 不可行**，同步只能按主题 cherry-pick + 手工改名适配；④ fork（2026-07-19）以来从未同步过上游；⑤ **定位声明（2026-10-05 用户确认）：上游为低频情报参考源、非合并目标**——分叉已深且双向加速演进，仅安全类修复（RUSTSEC/依赖漏洞）值得定期扫一眼，功能类改进一律以我们自己的设计与实现为准
-14. **sccache 会污染 target 缓存**（2026-10-07 实测）：sccache.exe 服务挂掉后，经它包装的 rustc 会产出**坏元数据产物**——后续编译报 `E0460 found possibly newer version of crate` 或直接 "process didn't exit successfully: sccache.exe..."（同一 target 内 release lib 与 test 二进制可同时中招，cf-shell 是高发点）。**解药：`$env:RUSTC_WRAPPER=''` 禁用后增量重编**（16 分钟级可过）；若增量仍 E0460 则 `cargo clean -p <crate>` 强制重编该 crate。多轮审计/长任务中 sccache 反复崩是本机常态（2026-10-06 起三次实测），长编译/测试任务建议起手就禁用
+**P1 缺陷台账**（2026-10-19 发现）：五项全部已修（grep 静默返空→错误可见化；冒号族广告即败→registry 归一；headless `--worktree` 静默失效→显式报错；`capability_mode` 不禁 write→`allows_write()` 根治；headless 浏览器泄漏→进程树清理）。
+
+### 12.1 Windows 进程树观测三事实（写进程类测试必读）
+
+1. `/proc/<pid>/cmdline` 的匹配只能看到第一段——特征串要挂在最终 exec 进程自己的 argv 上；
+2. Windows 上不能从 Rust 直接 `read_dir("/proc")`（`cygpath -w` 不做映射）——必须经 Git Bash 跑；
+3. kill 后进程表消失是 0 ms——不需要长轮询（≤2s 足够）；幸存判定只认"杀前已存在的 pid"（杀后短窗口有扫描 shell 自命中）。
+
+---
+
+## 13. 工具链与 shell（2026-11-03，立项 v3）
+
+### 13.1 工具状态
+
+| 状态 | 工具 |
+|---|---|
+| ✅ 真可用 | `git` `gh` `python` `node` `cargo` `rustc` `tar` `tree` `ssh` `scp` `docker` `kubectl` |
+| ✅ 已装 | `rg`（`.cargo\bin`）、`.shims` 20 个第三方 shim（jq/xxd/sha256sum/base64/sed/awk/diff/file/unzip/patch/perl/openssl/cygpath 等）+ 6 个 qidi 启动包装器 |
+| ⚠️ 别名陷阱 | `curl` 必须写 `curl.exe`；`wget` 不存在（只有 PS 别名）；`bash` 裸名落入 WSL 启动器会卡住 |
+| ❌ 仍缺 | `fd` `sqlite3` `7z` `uv` `bat` `delta` `pnpm`（11-22 实测缺；克隆 ADM 需先 `npm i -g pnpm`）——非阻塞项 |
+
+### 13.2 shell 选择
+
+`QIDI_SHELL` 可切换工具层 shell：`bash`/`gitbash`（已设，不加载 profile）/`pwsh`/`powershell`（写 `powershell.exe` 带 `.exe` 会落 unknown 分支）/`cmd`。Git Bash 分支已预设 `MSYS_NO_PATHCONV=1` 与 `MSYS2_ARG_CONV_EXCL=*`，Windows 路径不被转换。用 bash 的原因：PS 5.1 不支持 `&&`、别名阴影严重、双引号内 `$()` 会展开。
+
+### 13.3 已知坑（踩过才写）
+
+| 坑 | 正确做法 |
+|---|---|
+| `setx PATH` | User PATH 已 1327 字符，setx 有 1024/2048 截断风险且**静默损坏**——用 `[Environment]::SetEnvironmentVariable(...,'User')`，改前备份、改后回读 |
+| 整目录入 PATH | 会把 `link.exe` 带进来，cargo 链接直接失败且难定位——只用精选 `.shims`，排除 `link/find/sort/tar/gzip/ssh` |
+| 子进程环境变量 | 改环境变量后运行中的进程看不到（继承启动期环境块）——需重启；免重启只能用已在启动期 PATH 内的目录 |
+| 主会话读图 | 主会话模型不支持视觉——派视觉席**抄录**（只转录像素里的文字与缺陷，不让视觉模型下"合格与否"结论）；**第一优先级 `agnes-2.5-flash` 会虚构内容**（实测对同一批图报出生成脚本里不存在的字符串），首选 `codely-vl` 等真视觉模型并要求"看不清就写看不清"；以生成脚本源码 + matplotlib 缺字告警数作硬证据 |
+
+### 13.4 回滚
+
+`rg`：删 `%USERPROFILE%\.cargo\bin\rg.exe`；`.shims`：删目录 + 从 User PATH 移除（需重启）；`QIDI_SHELL`：`[Environment]::SetEnvironmentVariable('QIDI_SHELL',$null,'User')`（需重启）。PATH 备份在 `%USERPROFILE%\path-backup-*.txt`。

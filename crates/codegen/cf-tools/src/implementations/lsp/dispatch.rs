@@ -19,7 +19,8 @@ use super::{LspToolInput, LspToolResult};
 
 use super::config::REQUEST_TIMEOUT;
 use super::format::{
-    flatten_document_symbols, format_locations_labeled, format_symbols, markup_string_to_text,
+    WORKSPACE_SYMBOL_LIMIT, flatten_document_symbols, format_locations_labeled, format_symbols,
+    format_symbols_capped, markup_string_to_text,
 };
 use super::manager::LspManager;
 use super::{LspError, file_uri, text_document_position};
@@ -269,7 +270,7 @@ impl super::LspBackend for LspBackendAdapter {
             for client in mgr.clients.values() {
                 let map = client.diagnostics.read().unwrap_or_else(|e| e.into_inner());
                 if let Some(diags) = map.get(&uri_str) {
-                    for d in diags {
+                    for d in &diags.items {
                         let severity = match d.severity {
                             Some(async_lsp::lsp_types::DiagnosticSeverity::ERROR) => {
                                 super::DiagnosticSeverityLevel::Error
@@ -491,12 +492,19 @@ async fn dispatch_document_symbols(
     })
 }
 
-async fn dispatch_workspace_symbols(
+pub(super) async fn dispatch_workspace_symbols(
     input: &LspToolInput,
     sockets: Vec<async_lsp::ServerSocket>,
 ) -> LspToolResult {
-    let Some(ref query) = input.query else {
-        return err_result("Required: query (string).".into());
+    // `None` and whitespace-only queries are equally useless to the server:
+    // reject both instead of forwarding a blank search.
+    let query = match input.query.as_deref().map(str::trim) {
+        Some(q) if !q.is_empty() => q,
+        _ => {
+            return err_result(
+                "Required: query (string) — a non-empty symbol name or fragment.".into(),
+            );
+        }
     };
     let mut all_symbols = Vec::new();
     let mut last_err: Option<String> = None;
@@ -524,7 +532,13 @@ async fn dispatch_workspace_symbols(
             None => ok_result(format_symbols(&[])),
         }
     } else {
-        ok_result(format_symbols(&all_symbols))
+        // Capped: a broad query can match thousands of symbols across the
+        // workspace. Document symbols stay uncapped (single-file, naturally
+        // bounded).
+        ok_result(format_symbols_capped(
+            &all_symbols,
+            WORKSPACE_SYMBOL_LIMIT,
+        ))
     }
 }
 

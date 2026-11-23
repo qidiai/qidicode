@@ -4,6 +4,12 @@
 
 QIDI Code 是一个基于 Rust 构建的终端 AI 编码工具，支持多模型 Provider（OpenAI、Anthropic、xAI Grok 等），提供代码生成、重构、审查、调试、自动化工作流等能力。
 
+## 🐋 品牌角色：小启
+
+小启是 QIDICode 的原创卡通角色：一个爱笑、好奇、充满行动力的橙衣代码少年。黑色短发、橙色球衣、紫色领口和比耶手势，让技术品牌更亲切、更有活力。
+
+[查看角色总览](crates/codegen/cf-pager/assets/mascot/qidi-mascot-board.png) · [阅读设计规范](docs/branding/qidicode-mascot.md)
+
 ## ✨ 核心特性
 
 - **多 Provider 支持**：OpenAI（GPT-4o/o1）、Anthropic（Claude 3.5 Sonnet）、xAI（Grok），可插拔切换
@@ -64,7 +70,8 @@ QIDI Code 的配置目录默认为 `~/.qidi/`，支持以下环境变量：
 | `QIDI_TEST_VERSION` | 测试用版本覆盖 | - |
 | `QIDI_VERSION` | 编译时版本覆盖 | Cargo 包版本 |
 
-> **向后兼容**：`GROK_HOME`、`XAI_API_KEY`、`GROK_API_KEY` 环境变量仍被支持，用于从旧版 grok CLI 迁移。
+> **关于旧版变量**：旧版 grok CLI 的 `GROK_HOME` 与 `GROK_API_KEY` **不再被识别**（全仓已无读取点），迁移时请改设上表的 `QIDI_*` 变量。
+> 但 **`XAI_API_KEY` 仍然有效**：它是全局 API Key 的**回退来源**，在模型条目 `[model.<id>].api_key`、`[model.<id>].env_key` 之后生效（见「自定义模型端点」一节）。
 
 配置文件结构：
 ```
@@ -87,10 +94,6 @@ export OPENAI_API_KEY="sk-..."
 
 # Anthropic
 export ANTHROPIC_API_KEY="sk-ant-..."
-
-# xAI Grok（向后兼容）
-export XAI_API_KEY="xai-..."
-export GROK_API_KEY="xai-..."  # 旧版别名
 ```
 
 ### 自定义模型端点（base_url 覆盖）

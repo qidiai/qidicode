@@ -33,6 +33,7 @@ pub(crate) fn ctx_with_toggle(toggle: HashMap<String, bool>) -> SubagentSpawnCon
     let (tx, _rx) = mpsc::unbounded_channel();
     SubagentSpawnContext {
         lsp: None,
+        symbols: None,
         parent_max_turns: None,
         gateway: test_gateway(),
         client_hooks: Default::default(),

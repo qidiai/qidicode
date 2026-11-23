@@ -1,6 +1,6 @@
 //! Manages multiple LSP servers, routes by file extension, collects diagnostics.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -8,7 +8,7 @@ use async_lsp::lsp_types::{DiagnosticSeverity, Url};
 
 use super::client::LspClient;
 use super::config::LspServerConfig;
-use super::{DiagnosticsNotify, file_uri};
+use super::{DiagnosticsNotify, FileDiagnostics, file_uri, uri_to_display_path};
 
 #[cfg(test)]
 use super::format::{format_locations_labeled, format_symbols};
@@ -19,10 +19,20 @@ pub struct DiagnosticsSummary {
     pub diagnostic_count: usize,
 }
 
+/// A file whose diagnostics have not yet answered the last edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingUri {
+    /// Document version sent with the edit; a versioned publish must reach it.
+    pub doc_version: i32,
+    /// Per-URI publish seq captured before the edit; a versionless publish
+    /// must exceed it.
+    pub expected_seq: u64,
+}
+
 #[derive(Default)]
 pub struct PendingDiagnosticsState {
     lifecycle_id: u64,
-    uris: BTreeSet<String>,
+    uris: BTreeMap<String, PendingUri>,
 }
 
 /// Result of `collect_pending_diagnostics` — pure data, no state mutation.
@@ -32,6 +42,42 @@ struct CollectedDiagnostics {
     file_count: usize,
     diagnostic_count: usize,
     servers_without_diagnostics: Vec<String>,
+    /// Servers whose pending URIs were all answered by a publish that applies
+    /// to the edit — clearable even when those answers carry no errors.
+    settled_servers: Vec<String>,
+}
+
+/// Whether a published entry answers the edit recorded in `pending`.
+///
+/// Versioned servers are authoritative: a publish older than the document
+/// version we sent must not settle the marker, otherwise a late answer from
+/// before the edit would clear it. Versionless servers fall back to the
+/// per-URI publish sequence.
+///
+/// Known narrow race (recorded in the fix spec, D1 §2.3): with a versionless
+/// server, a publish for the *previous* document state that lands after the
+/// marker captured `expected_seq` is indistinguishable from the answer to the
+/// new edit. Servers that report a version (rust-analyzer et al.) are
+/// unaffected; skip-publish servers are covered by the planned TTL backlog.
+fn diagnostics_answer_pending(entry: &FileDiagnostics, pending: &PendingUri) -> bool {
+    match entry.version {
+        Some(version) => version >= pending.doc_version,
+        None => entry.seq > pending.expected_seq,
+    }
+}
+
+/// Publish seq currently stored for `path` (0 when the server never published).
+fn current_diag_seq(client: &LspClient, path: &Path) -> u64 {
+    let Ok(uri) = file_uri(path) else {
+        return 0;
+    };
+    client
+        .diagnostics
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&uri.to_string())
+        .map(|entry| entry.seq)
+        .unwrap_or(0)
 }
 
 pub struct LspManager {
@@ -90,7 +136,14 @@ impl LspManager {
         lifecycle_id
     }
 
-    pub fn mark_uri_pending_diagnostics(&mut self, server_name: &str, lifecycle_id: u64, uri: Url) {
+    pub fn mark_uri_pending_diagnostics(
+        &mut self,
+        server_name: &str,
+        lifecycle_id: u64,
+        uri: Url,
+        doc_version: i32,
+        expected_seq: u64,
+    ) {
         let pending = self
             .pending_diagnostics_by_server
             .entry(server_name.to_string())
@@ -99,7 +152,13 @@ impl LspManager {
             pending.lifecycle_id = lifecycle_id;
             pending.uris.clear();
         }
-        pending.uris.insert(uri.to_string());
+        pending.uris.insert(
+            uri.to_string(),
+            PendingUri {
+                doc_version,
+                expected_seq,
+            },
+        );
     }
 
     pub fn mark_path_pending_diagnostics(
@@ -107,9 +166,17 @@ impl LspManager {
         server_name: &str,
         lifecycle_id: u64,
         path: &Path,
+        doc_version: i32,
+        expected_seq: u64,
     ) {
         if let Ok(uri) = file_uri(path) {
-            self.mark_uri_pending_diagnostics(server_name, lifecycle_id, uri);
+            self.mark_uri_pending_diagnostics(
+                server_name,
+                lifecycle_id,
+                uri,
+                doc_version,
+                expected_seq,
+            );
         }
     }
 
@@ -182,7 +249,8 @@ impl LspManager {
             .collect()
     }
 
-    /// Only called after `search_replace`; other mutations (bash, git) are not tracked.
+    /// Called after any tracked file edit (`search_replace`, `edit`, `write`,
+/// `apply_patch`); bash/git mutations are not tracked.
     pub fn notify_file_changed(&mut self, path: &Path, content: &str) {
         let (server_name, lang_id) = match super::config::resolve_server(&self.servers, path) {
             Some(pair) => pair,
@@ -193,8 +261,19 @@ impl LspManager {
             None => return,
         };
         let lifecycle_id = client.lifecycle_id;
-        client.notify_file_change(path, content, &lang_id);
-        self.mark_path_pending_diagnostics(&server_name, lifecycle_id, path);
+        // Capture the baseline *before* sending: a publish that races in
+        // afterwards must still look newer than the marker.
+        let expected_seq = current_diag_seq(client, path);
+        let Some(doc_version) = client.notify_file_change(path, content, &lang_id) else {
+            return;
+        };
+        self.mark_path_pending_diagnostics(
+            &server_name,
+            lifecycle_id,
+            path,
+            doc_version,
+            expected_seq,
+        );
     }
 
     pub fn has_pending_diagnostics(&self) -> bool {
@@ -221,12 +300,27 @@ impl LspManager {
             .map(|uri| {
                 self.pending_diagnostics_by_server
                     .values()
-                    .any(|pending| pending.uris.contains(uri.as_str()))
+                    .any(|pending| pending.uris.contains_key(uri.as_str()))
             })
             .unwrap_or(false)
     }
 
+    /// Drop markers whose client is gone or belongs to an older lifecycle.
+    ///
+    /// A crashed/restarted server never answers the pre-restart markers, so
+    /// leaving them in place would keep the drain timeout tax alive forever
+    /// (the collect pass skips them, but `has_pending_diagnostics` stays true).
+    fn prune_stale_pending(&mut self) {
+        let clients = &self.clients;
+        self.pending_diagnostics_by_server
+            .retain(|server_name, pending| match clients.get(server_name) {
+                Some(client) => client.lifecycle_id == pending.lifecycle_id,
+                None => false,
+            });
+    }
+
     fn build_pending_diagnostics_summary(&mut self) -> Option<DiagnosticsSummary> {
+        self.prune_stale_pending();
         if !self.has_pending_diagnostics() {
             return None;
         }
@@ -234,12 +328,27 @@ impl LspManager {
         let collected = self.collect_pending_diagnostics();
 
         if collected.lines.is_empty() {
-            tracing::debug!(
-                pending_servers = collected.servers_without_diagnostics.len(),
-                pending_file_count = self.pending_file_count(),
-                servers = ?collected.servers_without_diagnostics,
-                "no LSP diagnostics available for pending files"
-            );
+            // Marker served its purpose: the server answered for every pending
+            // URI and reported nothing worth surfacing. Drop those markers so
+            // later tool calls stop paying the drain timeout. URIs that were
+            // never answered keep their marker (timeout semantics unchanged).
+            for server_name in &collected.settled_servers {
+                self.pending_diagnostics_by_server.remove(server_name);
+            }
+            if self.has_pending_diagnostics() {
+                tracing::debug!(
+                    pending_servers = collected.servers_without_diagnostics.len(),
+                    pending_file_count = self.pending_file_count(),
+                    settled_servers = ?collected.settled_servers,
+                    servers = ?collected.servers_without_diagnostics,
+                    "no LSP diagnostics available for pending files"
+                );
+            } else {
+                tracing::debug!(
+                    settled_servers = ?collected.settled_servers,
+                    "pending diagnostics settled clean, markers cleared"
+                );
+            }
             None
         } else {
             self.pending_diagnostics_by_server.clear();
@@ -268,16 +377,27 @@ impl LspManager {
 
             let map = client.diagnostics.read().unwrap_or_else(|e| e.into_inner());
             let mut server_had_diagnostics = false;
+            let mut all_settled = true;
 
-            for uri in &pending.uris {
-                let Some(diags) = map.get(uri.as_str()) else {
+            for (uri, pending_uri) in &pending.uris {
+                let Some(entry) = map.get(uri.as_str()) else {
+                    // The server has not published anything for this file yet.
+                    all_settled = false;
                     continue;
                 };
+                if !diagnostics_answer_pending(entry, pending_uri) {
+                    // The stored publish predates the edit it would settle, so
+                    // its messages describe an older document state. Keep the
+                    // marker (the timeout path still guards it) but do not
+                    // render possibly-fixed errors.
+                    all_settled = false;
+                    continue;
+                }
                 server_had_diagnostics = true;
-                let display_path = uri.strip_prefix("file://").unwrap_or(uri); // Unix-only
+                let display_path = uri_to_display_path(uri);
                 let mut has_header = false;
 
-                for d in diags {
+                for d in &entry.items {
                     let label = match d.severity {
                         Some(DiagnosticSeverity::ERROR) => "error",
                         Some(DiagnosticSeverity::WARNING) => "warn",
@@ -297,6 +417,10 @@ impl LspManager {
                         .lines
                         .push(format!("  {label}[L{}]: {msg}", d.range.start.line + 1));
                 }
+            }
+
+            if all_settled {
+                result.settled_servers.push(server_name.clone());
             }
 
             if !server_had_diagnostics {
@@ -325,7 +449,7 @@ impl LspManager {
             && let Ok(content) = tokio::fs::read_to_string(path).await
             && let Some(client) = self.clients.get_mut(&server_name)
         {
-            client.notify_file_change(path, &content, &lang_id);
+            let _ = client.notify_file_change(path, &content, &lang_id);
             tokio::task::yield_now().await;
         }
         self.clients.get(&server_name).map(|c| c.socket.clone())
@@ -455,6 +579,14 @@ pub async fn drain_lsp_diagnostics(
 
     if let Some(summary) = lsp.build_pending_diagnostics_summary() {
         return Some(summary);
+    }
+
+    // The build may have settled and cleared every marker while reporting
+    // nothing (a clean file). Nothing is pending any more, so waiting for a
+    // publish that will never come would only add the timeout to the tool
+    // call. Re-check instead of sleeping out the full timeout.
+    if !lsp.has_pending_diagnostics() {
+        return None;
     }
 
     // Register waiter before dropping lock so notify_one() isn't lost.

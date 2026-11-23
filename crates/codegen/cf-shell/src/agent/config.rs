@@ -49,7 +49,11 @@ pub const CLI_CHAT_PROXY_BASE_URL_DEFAULT: &str = "https://api.qidiai.ltd/v1";
 /// Rebrand completion (2026-10-16): ApiKey-mode inference base + `/models` source now point at the qidiai platform; env/config overrides still win.
 pub const XAI_API_BASE_URL_DEFAULT: &str = "https://api.qidiai.ltd/v1";
 /// Default base URL for the asset server (profile images, etc.).
-pub const ASSET_SERVER_URL_DEFAULT: &str = "https://assets.grok.com";
+///
+/// Rebrand completion (2026-10-19): qidiai sibling host of the platform API.
+/// `QIDI_ASSET_SERVER_URL` still overrides it; the exact asset host is pending
+/// operator confirmation (no pre-existing qidi asset endpoint in the tree).
+pub const ASSET_SERVER_URL_DEFAULT: &str = "https://assets.qidiai.ltd";
 /// One or more environment variable names that may hold a model API key.
 ///
 /// Serde `untagged`: accepts a string or an array in TOML/JSON.
@@ -340,7 +344,7 @@ impl EndpointsConfig {
     pub fn resolve_trace_upload_url(&self) -> String {
         blank_as_unset(&self.trace_upload_url).unwrap_or_else(|| self.proxy_url())
     }
-    /// Managed deployment-config URL (`grok setup`): explicit `managed_config_url`,
+    /// Managed deployment-config URL (`qidi setup`): explicit `managed_config_url`,
     /// else `proxy_url` + `/deployment/config`. Never `cf_api_base_url`, so the
     /// deployment key reaches the proxy, not the inference host.
     pub fn resolve_managed_config_url(&self) -> String {
@@ -1107,7 +1111,7 @@ pub struct RemoteConfig {
 /// `[hub]` section from config.toml.
 ///
 /// Optional default Computer Hub URL for **workspace provider** exposure
-/// (`grok workspace` / leader `with_default_hub_url`). Does **not** enable
+/// (`qidi workspace` / leader `with_default_hub_url`). Does **not** enable
 /// agent-side harness/client connections or alter local session behavior.
 ///
 /// ```toml
@@ -1118,7 +1122,7 @@ pub struct RemoteConfig {
 #[serde(default)]
 pub struct HubConfig {
     /// Hub WebSocket URL (`ws://` or `wss://`) used as the leader default for
-    /// `grok workspace start` when the CLI does not pass `--hub-url`.
+    /// `qidi workspace start` when the CLI does not pass `--hub-url`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
 }
@@ -2272,6 +2276,21 @@ impl Config {
             .feature_flag(ff)
             .resolve()
     }
+    /// `symbol_*` code-graph tool gate (spec
+    /// `docs/fix-plans/2026-11-22-codebase-graph-phase1-spec.md` §二.3):
+    /// env `QIDI_SYMBOL_TOOLS` > `[features] symbol_tools` > default **false**.
+    ///
+    /// Policy itself lives in cf-tools (`symbols::gate::resolve_symbol_tools`) so
+    /// there is exactly one implementation and a cheap unit test; this resolver
+    /// only feeds it the env value and the config layer.
+    pub(crate) fn resolve_symbol_tools(&self) -> bool {
+        let env = std::env::var("QIDI_SYMBOL_TOOLS").ok();
+        cf_tools::implementations::symbols::resolve_symbol_tools(
+            env.as_deref(),
+            self.features.symbol_tools,
+        )
+    }
+
     pub(crate) fn resolve_web_fetch(&self) -> Resolved<bool> {
         let ff = self
             .remote_settings
@@ -3049,7 +3068,7 @@ pub(crate) fn external_otel_master_switch_from(
 /// Layering follows `resolve_telemetry_mode`: **requirement > env > config >
 /// remote > default**, where the `[telemetry]` `otel_*` keys from the
 /// effective config (which already includes managed-config layers distributed
-/// by `grok setup`) sit under the env vars, requirements pins are applied on
+/// by `qidi setup`) sit under the env vars, requirements pins are applied on
 /// top, and the remote layer is restrictive-only + asynchronous
 /// ([`apply_external_otel_remote_policy`]).
 pub fn resolve_external_otel_config(
@@ -4355,6 +4374,11 @@ pub struct Features {
     pub managed_config: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lsp_tools: Option<bool>,
+    /// `symbol_*` code-graph tools (Phase 1). `None` = defer to env / default
+    /// (**false** — spec docs/fix-plans/2026-11-22-codebase-graph-phase1-spec.md
+    /// §二.3 "显式开启才建": no tools, no index build, zero processes by default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_tools: Option<bool>,
     /// MCP tool search/discovery. `None` = defer to remote settings / env / default (true).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_search: Option<bool>,

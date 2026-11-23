@@ -93,6 +93,7 @@ pub struct AgentBuilder {
     backend_search: bool,
     web_fetch_config: cf_tools::implementations::qidi_build::web_fetch::WebFetchConfig,
     lsp: Option<std::sync::Arc<dyn cf_tools::implementations::lsp::LspBackend>>,
+    symbols: Option<std::sync::Arc<dyn cf_tools::implementations::symbols::SymbolBackend>>,
     image_gen_config: cf_tools::implementations::qidi_build::image_gen::ImageGenConfig,
     video_gen_config: cf_tools::implementations::qidi_build::video_gen::VideoGenConfig,
     app_builder_deployer_config:
@@ -223,6 +224,7 @@ impl AgentBuilder {
             backend_search: false,
             web_fetch_config: Default::default(),
             lsp: None,
+            symbols: None,
             image_gen_config: Default::default(),
             video_gen_config: Default::default(),
             app_builder_deployer_config: Default::default(),
@@ -454,6 +456,19 @@ impl AgentBuilder {
         handle: std::sync::Arc<dyn cf_tools::implementations::lsp::LspBackend>,
     ) -> Self {
         self.lsp = Some(handle);
+        self
+    }
+    /// Inject the code-graph symbol backend (`symbol_*` tools).
+    ///
+    /// The shell only calls this when the enable gate and the file-count gate
+    /// both pass (spec docs/fix-plans/2026-11-22-codebase-graph-phase1-spec.md
+    /// §二.3/§二.5). The backend is lazy: no process and no index exist until the
+    /// first `symbol_*` query.
+    pub fn with_symbols(
+        mut self,
+        handle: std::sync::Arc<dyn cf_tools::implementations::symbols::SymbolBackend>,
+    ) -> Self {
+        self.symbols = Some(handle);
         self
     }
     /// Set the image generation configuration.
@@ -731,6 +746,25 @@ impl AgentBuilder {
                 tool_config
                     .tools
                     .push((&cf_tools::implementations::qidi_build::LspTool).into());
+            }
+            if self.symbols.is_some() {
+                // Gate already passed upstream (QIDI_SYMBOL_TOOLS / config
+                // feature + file-count gate, spec §二.3/§二.5): the shell only
+                // injects a backend when the tools are enabled and the repo is
+                // under the size limit, so advertising them here is exactly
+                // "registered because enabled". Subagent toolset resolution may
+                // already have added them; keep registration idempotent.
+                let symbol_tools: [cf_tools::registry::types::ToolConfig; 4] = [
+                    (&cf_tools::implementations::qidi_build::SymbolOutlineTool).into(),
+                    (&cf_tools::implementations::qidi_build::SymbolFindTool).into(),
+                    (&cf_tools::implementations::qidi_build::SymbolReferencesTool).into(),
+                    (&cf_tools::implementations::qidi_build::SymbolImplementationsTool).into(),
+                ];
+                for tool in symbol_tools {
+                    if !tool_config.tools.iter().any(|existing| existing.id == tool.id) {
+                        tool_config.tools.push(tool);
+                    }
+                }
             }
             if self.image_gen_config.image_gen_enabled() {
                 tool_config
@@ -1044,6 +1078,7 @@ impl AgentBuilder {
                 web_search_config: self.web_search_config,
                 web_fetch_config: self.web_fetch_config,
                 lsp: self.lsp,
+                symbols: self.symbols,
                 image_gen_config: self.image_gen_config,
                 video_gen_config: self.video_gen_config,
                 app_builder_deployer_config: self.app_builder_deployer_config,
@@ -1780,6 +1815,52 @@ mod tests {
         .await
         .unwrap()
     }
+    /// F4 regression: the default write-tool fallback must honour
+    /// `write_file_enabled`. A read-only/execute subagent has its write tool
+    /// filtered out of `tool_config` by capability mode; before this fix the
+    /// builder saw "no write tool" and re-injected `OpenCodeWriteTool`.
+    #[tokio::test]
+    async fn write_tool_not_reinjected_when_write_disabled() {
+        use cf_tools::computer::local::LocalTerminalBackend;
+        use cf_tools::notification::ToolNotificationHandle;
+
+        let build_names = |write_enabled: bool| async move {
+            let def = crate::config::AgentDefinition::default_qidi_build();
+            let agent = AgentBuilder::new(
+                std::env::temp_dir(),
+                Arc::new(LocalTerminalBackend::new()),
+                ToolNotificationHandle::noop(),
+            )
+            .from_definition(def)
+            .with_write_file_enabled(write_enabled)
+            .build()
+            .await
+            .unwrap();
+            agent
+                .tool_definitions()
+                .await
+                .iter()
+                .map(|d| d.function.name.clone())
+                .collect::<Vec<_>>()
+        };
+
+        let enabled = build_names(true).await;
+        assert!(
+            enabled.iter().any(|n| n == "write"),
+            "default agent with write_file_enabled=true must expose the write tool: {enabled:?}"
+        );
+
+        let disabled = build_names(false).await;
+        assert!(
+            !disabled.iter().any(|n| n == "write"),
+            "write tool must not be re-injected when write_file_enabled=false: {disabled:?}"
+        );
+        assert!(
+            disabled.iter().any(|n| n == "read_file"),
+            "disabling writes must not remove unrelated read tools: {disabled:?}"
+        );
+    }
+
     /// Build a default agent under a session allowlist + the agent's own
     /// allowlist, returning the effective (short) tool names.
     async fn session_clamp_tool_names(
@@ -2191,7 +2272,7 @@ mod tests {
         .from_definition(definition)
         .with_web_search_config(WebSearchConfig::Enabled {
             api_key: "test-key".into(),
-            base_url: "https://api.x.ai/v1".into(),
+            base_url: "https://api.example.test/v1".into(),
             model: "test-web-search-model".into(),
             extra_headers: Default::default(),
             alpha_test_key: None,
@@ -2317,7 +2398,7 @@ mod tests {
         let web_search_config = if web_search_enabled {
             WebSearchConfig::Enabled {
                 api_key: "test-key".into(),
-                base_url: "https://api.x.ai/v1".into(),
+                base_url: "https://api.example.test/v1".into(),
                 model: "test-web-search-model".into(),
                 extra_headers: Default::default(),
                 alpha_test_key: None,
