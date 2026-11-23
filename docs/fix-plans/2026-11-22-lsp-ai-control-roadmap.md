@@ -141,3 +141,17 @@ ust-analyzer.exe`，0.3.3121，GitHub release 经首尔代理下载）并写好 
 ---
 
 **审计记录**：v1 经 codely-core 审计（`01a200b6`，25 次只读调用）判 RETURN FOR REVISION——方向成立（Phase 链正确、unset 语义经 `Resolved.source` 实证可实现、内存设施 0 命中证实需新建），5 项阻塞（优先级链写反、reminder 交互死结、子代理装配未证实、通知族指错位置、init 前置未写明）已全部落入 v1.1。适用 rubric：R-006、R-008、R-009、R-021、R-035。
+
+---
+
+## 十一、2026-11-23 根因闭环：LSP 在用户未开启时仍启动
+
+**现象**：用户未设 `QIDI_LSP_TOOLS`、config 无 `[features]` 段、进程环境也无该变量，但每个 qidi 会话仍拉起 rust-analyzer（本仓峰值 7.9GB，机器冻结两次）。
+
+**根因（代码实证）**：`cf-workspace/src/handle.rs:529-558` 只要 lsp.json 有 server 就 `LspManager::new` + `ensure_started_background()`，**完全绕过 agent 工具层的 `resolve_lsp_tools` 资格门**。指挥官 11-22 为灰度准备写入 `~/.qidian/lsp.json` 后，该路径把 LSP 变成了“见配置即启动”的全局默认。
+
+**修复（`515997d0`）**：删除 `cf-workspace/handle.rs` 与 `cf-shell/agent_ops.rs` 两处构造期 eager 启动，改为首次 dispatch 才启动（adapter 本身已有按需 ensure_ready）。回归测试 `workspace_lsp_backend_starts_only_on_first_dispatch` 用 marker 文件证明“构造期不 spawn、首查才 spawn”。
+
+**运维止血**：`lsp.json` 已改名为 `lsp.json.disabled-20261123`（可逆，未删除）；新会话不再起 rust-analyzer。既有会话需重启才释放旧进程。
+
+**教训**：配置文件的“存在”不能等同于“功能启用”；跨层功能（workspace vs agent tool）必须共用同一个资格判定，或至少延迟到真实消费点。此次两处 eager 启动都是该原则的违反。
