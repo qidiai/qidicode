@@ -296,7 +296,15 @@
 - **实证**（2026-11-10 rebrand 护栏 T-0111~T-0115 四轮）：① T-0111 席位用 python 非 raw 字符串写 PATTERN，`\b` 族全被折成 0x08，护栏假绿（hits 虚报 135）；席位靠 `rg -nP '\x08'` 自检发现，修复后 hits 跳到真实 174——**门禁从上线第一分钟起就是瞎的**；② T-0113 指挥官任务书给的排除类种子 `--grok-ws-url alias` 不在模式面内，绿=假证据，席位改用 `supergrok_heavy`（真命中+真排除）+ H 组文件内种 `grok dashboard` 双种子；③ 指挥官自己复核时 `check.sh | tail` 使变异②实际 EXIT=1 显示成 0，重跑重定向才取到真码；④ PATTERN 四次变动（T-0113/0114 扩族、T-0115 指挥官补 login 族）每次都重跑三式
 - **配套**：R-037 说"变异能红"是必要层——本条补上它的前提：**变异系统和门禁系统本身也要被证红**。门禁类交付的回执必须含：字节级自检输出、三连的**真实退出码**（重定向取）、种子命中性的单独证明
 
+### R-040 【门控】async 路径不得直调同步阻塞 API；回归测试必须覆盖 Ready 后的真实查询
+- **触发**：审计或修复 Tokio/async 路径里的 `blocking_recv`、同步 channel 等待、同步文件扫描；或编写“异步接口不阻塞”的回归测试
+- **规则**：①`async fn` 里直接调用同步阻塞方法，仍是在 runtime 线程上阻塞；必须改为 `await` 异步 API，或把同步重逻辑整体移入 `tokio::task::spawn_blocking`，不能用 `block_in_place` 冒充 current-thread 兼容方案；②同一 bug 类要全枚举生产调用点，不能只修最先报错的一处；③“首次查询返回 `IndexBuilding`”测试可能是**假绿**——它在 `blocking_recv` 之前就返回，根本没走到故障点；必须用默认 current-thread 的 `#[tokio::test]`，等索引 Ready 后调用真实查询路径；④测试要断言具体业务结果，不能只断言“没 panic”
+- **执法**：`symbol_backend::tests::async_queries_do_not_block_the_tokio_runtime` 与 `workspace_ops::tests::code_index_status_does_not_block_tokio_runtime` 两个 current-thread 回归测试；修复前分别复现 `index_manager.rs:277/294` 的 `Cannot block the current thread from within a runtime`，修复后转绿
+- **实证**：2026-11-23 qidicode symbol 查询 panic——`GraphSymbolBackend` 四个 async 方法直调 `*_blocking`，`CodeIndexStatusReq::execute` 直调 `get_file_count/get_stats`；只修首处会遗漏同级路径。修复后 `cf-workspace --lib` 由指挥官于 2026-11-23 实测 1394 passed / 0 failed / 1 ignored
+
 ## 变更记录
+
+- 2026-11-23：新增 R-040（async 路径禁直调同步阻塞 API；Ready 后 current-thread 回归测试 + 同类调用点全枚举）——来源：symbol 查询 Tokio panic 修复，两个回归测试先红后绿，`cf-workspace --lib` 1394/0/1
 
 - 2026-11-10：新增 R-039（门禁自身会静默坏——假绿三型：转义折叠 `\b`→0x08 / 变异种子不命中模式面 / 退出码被管道吃掉；门禁上线三步=字节级自检+三连变异+退出码不经管道）——来源：rebrand CI 护栏 T-0111~T-0115 四轮（T-0111 席位 `\\b` 折叠致假绿、hits 虚 135 实 174；T-0113 种子不在模式面绿=假证据；指挥官复核 `| tail` 吃掉真退出码）；顺带修复本行标题被重复五次的历史损伤（早期会话编辑事故）
 

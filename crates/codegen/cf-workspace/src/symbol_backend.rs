@@ -58,10 +58,16 @@ fn native_separators(path: &Path) -> PathBuf {
 ///
 /// Manual `Debug`: the engine handle is not `Debug`, and the handle is an
 /// implementation detail anyway.
+///
+/// `Clone` (cheap): every field is a path or an `Arc`, so a clone shares the
+/// same actor and readiness flag. The async trait methods need it to hand an
+/// owned backend to `spawn_blocking`.
+#[derive(Clone)]
 pub struct GraphSymbolBackend {
     root: PathBuf,
     cache_path: PathBuf,
-    lazy: Mutex<LazyIndex>,
+    /// `Arc` so clones share one lazy actor (a clone must not double-spawn).
+    lazy: Arc<Mutex<LazyIndex>>,
     /// Flipped once the actor answered a probe (cache loaded or build done).
     ready: Arc<AtomicBool>,
 }
@@ -89,7 +95,7 @@ impl GraphSymbolBackend {
         Self {
             root,
             cache_path,
-            lazy: Mutex::new(LazyIndex::default()),
+            lazy: Arc::new(Mutex::new(LazyIndex::default())),
             ready: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -544,12 +550,29 @@ impl SymbolBackend for GraphSymbolBackend {
         }
     }
 
+    // The `*_blocking` bodies park on `oneshot::blocking_recv()` inside the
+    // actor handle (`index_manager.rs:277/294/302`), which panics with
+    // "Cannot block the current thread from within a runtime" when polled
+    // straight from a Tokio worker. Every async entry point therefore hands an
+    // owned clone to the blocking pool and only awaits the join — never call
+    // the blocking bodies from async context.
+    //
+    // Degrade semantics are unchanged: the first query still returns
+    // `IndexBuilding` from inside the blocking pool (§四.3).
     async fn outline(&self, file: &str, limit: usize) -> Result<Vec<SymbolDef>, SymbolQueryError> {
-        self.outline_blocking(file, limit)
+        let file = file.to_owned();
+        let backend = self.clone();
+        tokio::task::spawn_blocking(move || backend.outline_blocking(&file, limit))
+            .await
+            .map_err(|err| SymbolQueryError::Backend(format!("symbol query task failed: {err}")))?
     }
 
     async fn find(&self, name: &str, limit: usize) -> Result<Vec<SymbolHit>, SymbolQueryError> {
-        self.find_blocking(name, limit)
+        let name = name.to_owned();
+        let backend = self.clone();
+        tokio::task::spawn_blocking(move || backend.find_blocking(&name, limit))
+            .await
+            .map_err(|err| SymbolQueryError::Backend(format!("symbol query task failed: {err}")))?
     }
 
     async fn references(
@@ -558,7 +581,14 @@ impl SymbolBackend for GraphSymbolBackend {
         file: Option<&str>,
         limit: usize,
     ) -> Result<Vec<SymbolHit>, SymbolQueryError> {
-        self.references_blocking(name, file, limit)
+        let name = name.to_owned();
+        let file = file.map(str::to_owned);
+        let backend = self.clone();
+        tokio::task::spawn_blocking(move || {
+            backend.references_blocking(&name, file.as_deref(), limit)
+        })
+        .await
+        .map_err(|err| SymbolQueryError::Backend(format!("symbol query task failed: {err}")))?
     }
 
     async fn implementations(
@@ -566,7 +596,11 @@ impl SymbolBackend for GraphSymbolBackend {
         trait_name: &str,
         limit: usize,
     ) -> Result<Vec<SymbolHit>, SymbolQueryError> {
-        self.implementations_blocking(trait_name, limit)
+        let trait_name = trait_name.to_owned();
+        let backend = self.clone();
+        tokio::task::spawn_blocking(move || backend.implementations_blocking(&trait_name, limit))
+            .await
+            .map_err(|err| SymbolQueryError::Backend(format!("symbol query task failed: {err}")))?
     }
 }
 
@@ -816,6 +850,115 @@ mod tests {
             "got {err:?}"
         );
         assert!(backend.spawn_attempted(), "first query must spawn the actor");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Regression (user-reported panic): the async trait methods ran the
+    /// blocking bodies straight on the Tokio worker. `get_snapshot()` parks on
+    /// `oneshot::blocking_recv()` (`index_manager.rs:273-280`), which aborts
+    /// with "Cannot block the current thread from within a runtime".
+    /// `#[tokio::test]` builds a current-thread runtime, so any direct blocking
+    /// call made while polling the future fails this test.
+    #[tokio::test]
+    async fn async_queries_do_not_block_the_tokio_runtime() {
+        let root = temp_workspace("async-runtime");
+        // Trait + impl + a real call site: `references` must find gamma's call
+        // to beta, so the expectation cannot ride on "the definition counts as
+        // a reference".
+        std::fs::write(
+            root.join("src/lib.rs"),
+            "\
+pub trait Shape {\n\
+    fn area(&self) -> f64;\n\
+}\n\
+\n\
+pub struct Alpha {\n\
+    pub w: f64,\n\
+}\n\
+\n\
+impl Shape for Alpha {\n\
+    fn area(&self) -> f64 {\n\
+        self.w * self.w\n\
+    }\n\
+}\n\
+\n\
+pub fn beta() -> f64 {\n\
+    1.0\n\
+}\n\
+\n\
+pub fn gamma() -> f64 {\n\
+    beta()\n\
+}\n",
+        )
+        .expect("write fixture");
+
+        let backend =
+            GraphSymbolBackend::for_test(&root, root.join("cache").join("goto_index.bin"));
+
+        // First query still degrades (§四.3) — and must not block doing it.
+        let first = backend.outline("src/lib.rs", 50).await;
+        assert!(
+            matches!(first, Err(SymbolQueryError::IndexBuilding)),
+            "first query must degrade with IndexBuilding, got {first:?}"
+        );
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while backend.status() != SymbolIndexStatus::Ready {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("index build did not finish within 5s");
+
+        let source = std::fs::read_to_string(root.join("src/lib.rs")).expect("read fixture");
+        let line_of = |want: &str, matcher: fn(&str) -> bool| -> usize {
+            source
+                .lines()
+                .position(|line| matcher(line))
+                .unwrap_or_else(|| panic!("fixture line {want:?} missing"))
+                + 1
+        };
+        let beta_def = line_of("pub fn beta", |line| line.starts_with("pub fn beta"));
+        // The call site, not the definition: only the call line trims to `beta()`.
+        let gamma_call = line_of("beta() call", |line| line.trim() == "beta()");
+        let impl_line = line_of("impl Shape for Alpha", |line| {
+            line.starts_with("impl Shape for Alpha")
+        });
+
+        let defs = backend.outline("src/lib.rs", 50).await.expect("outline");
+        let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
+        for want in ["Alpha", "beta", "gamma"] {
+            assert!(names.contains(&want), "outline missing {want}: {names:?}");
+        }
+
+        let found = backend.find("beta", 10).await.expect("find");
+        assert!(
+            found.iter().any(|hit| hit.line == beta_def),
+            "find must locate beta at line {beta_def}: {found:?}"
+        );
+
+        // Index keys carry native separators on Windows — normalise before
+        // comparing the workspace-relative suffix.
+        let refs = backend
+            .references("beta", Some("src/lib.rs"), 10)
+            .await
+            .expect("references");
+        assert!(
+            refs.iter().any(|hit| hit.line == gamma_call
+                && hit.file.replace('\\', "/").ends_with("src/lib.rs")),
+            "references must include gamma's call at line {gamma_call}: {refs:?}"
+        );
+
+        let impls = backend
+            .implementations("Shape", 10)
+            .await
+            .expect("implementations");
+        assert!(
+            impls.iter().any(|hit| hit.line == impl_line
+                && hit.file.replace('\\', "/").ends_with("src/lib.rs")),
+            "implementations must include the impl at line {impl_line}: {impls:?}"
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

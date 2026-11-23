@@ -1031,6 +1031,31 @@ impl WorkspaceOp for CodeFindReferencesReq {
         Ok(symbol_locations_to_response(result))
     }
 }
+/// Read the live stats of an active code index.
+///
+/// Off the runtime on purpose: `get_file_count()` and `get_stats()` park on
+/// `oneshot::blocking_recv()` inside the actor handle
+/// (`index_manager.rs:291-302`), which panics with "Cannot block the current
+/// thread from within a runtime" when called straight from a Tokio worker.
+async fn read_active_code_index_status(
+    handle: Arc<cf_codebase_graph::IndexManagerHandle>,
+) -> WorkspaceResult<CodeIndexStatusResponse> {
+    tokio::task::spawn_blocking(move || {
+        let file_count = handle.get_file_count();
+        let stats = handle.get_stats().map(|s| CodeIndexStats {
+            files: s.files,
+            definitions: s.definitions,
+            references: s.references,
+        });
+        CodeIndexStatusResponse {
+            active: true,
+            file_count,
+            stats,
+        }
+    })
+    .await
+    .map_err(|err| WorkspaceError::HubError(format!("code index status task failed: {err}")))
+}
 #[async_trait]
 impl WorkspaceOp for CodeIndexStatusReq {
     async fn execute(
@@ -1041,19 +1066,7 @@ impl WorkspaceOp for CodeIndexStatusReq {
         let index_root = index_root_for(ws, self.root.as_deref())?;
         let handle = ws.get_codebase_index(&index_root);
         match handle {
-            Some(h) => {
-                let file_count = h.get_file_count();
-                let stats = h.get_stats().map(|s| CodeIndexStats {
-                    files: s.files,
-                    definitions: s.definitions,
-                    references: s.references,
-                });
-                Ok(CodeIndexStatusResponse {
-                    active: true,
-                    file_count,
-                    stats,
-                })
-            }
+            Some(h) => read_active_code_index_status(h).await,
             None => Ok(CodeIndexStatusResponse {
                 active: false,
                 file_count: None,
@@ -2182,5 +2195,34 @@ mod tests {
         assert_eq!(index_root_for(&handle, Some(window_a)).unwrap(), window_a);
         assert_eq!(index_root_for(&handle, Some(window_b)).unwrap(), window_b);
         assert_ne!(index_root_for(&handle, None).unwrap(), window_a);
+    }
+    /// Regression: the status query ran `get_file_count()`/`get_stats()`
+    /// straight from the async context. Both park on
+    /// `oneshot::blocking_recv()` inside the actor handle
+    /// (`index_manager.rs:291-302`) and panic with "Cannot block the current
+    /// thread from within a runtime" on a Tokio worker — here a current-thread
+    /// runtime, where any direct blocking call fails the test.
+    #[tokio::test]
+    async fn code_index_status_does_not_block_tokio_runtime() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("src")).expect("mkdir src");
+        std::fs::write(dir.path().join("src/lib.rs"), "pub fn alpha() {}\n").expect("write");
+        let handle = cf_codebase_graph::IndexManager::spawn(
+            cf_codebase_graph::IndexManagerConfig::new(dir.path().to_path_buf())
+                .with_cache_path(dir.path().join("goto_index.bin")),
+        );
+
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            read_active_code_index_status(handle),
+        )
+        .await
+        .expect("status query must not block the runtime")
+        .expect("status query must succeed");
+
+        assert!(response.active, "index handle present -> active=true");
+        let file_count = response.file_count.expect("file_count must be reported");
+        assert!(file_count >= 1, "file_count: {file_count}");
+        assert!(response.stats.is_some(), "stats must be populated");
     }
 }
