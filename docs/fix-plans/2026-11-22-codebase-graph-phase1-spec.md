@@ -92,3 +92,22 @@
 2. `symbol_implementations` 的 scope_graph 可行性（实现时先验 30 分钟，不行回退 rg 兜底或砍到 P2）；
 3. `file_deps` 做不做；
 4. 开启态 UX：`QIDI_SYMBOL_TOOLS=1` 的会话里，首次查询触发建图——要不要在工具描述里写明“首次约 60s，之后 14s”（要，写进 symbol_find/outline 描述）。
+
+---
+
+## 勘误（2026-11-23，用户裁定：记勘误不改历史）
+
+**Phase 1 三个编码席的实际运行模型与 commit 说明不符**：
+
+| 提交 | 说明所写 | 实际运行（平台记录） | 证据 |
+|---|---|---|---|
+| `178ea634`（切片 B1） | codely-flash 席 | **step-5-preview-222**（主会话模型，平台静默回落） | 归档会话 `01a20353-9f17-7181-94ec-192dc1a505ed` 的 `summary.json: current_model_id` |
+| `c050da1f`（切片 B2） | codely-flash 席 | **step-5-preview-222** | 归档会话 `01a203ec-8625-7883-9ced-c3feea0d9dae` 同上 |
+| `c39e1a2f`（修复席） | codely-flash 席 | **step-5-preview-222** | 归档会话 `01a2041e-9a5b-72b0-adae-e49dbae38846` 同上 |
+
+**工作质量不受影响**：三道门禁全绿（cf-tools symbols 50/50、cf-workspace symbol_backend 10/10、cf-codebase-graph lib 52/52 + --tests 编译 0 错误），且每项均由指挥官复跑验证；B2 席还主动交出了 B1 测试罩不住的 CWD 泄漏 bug（回执三要素第③项的价值实例）。
+
+**教训与纪律修正**：
+1. 平台对 spawn 的 model 参数**间歇性静默回落父模型**（本会话实证：`01a202ae` 双席回落被当场验杀、`01a202b2` 双席与 ADM 精读双席正常、本表三席回落未被及时发现）——AGENTS.md §9 已载该机制，本条补实证名单；
+2. **派席后身份验证改走 `G:\qidi-sessions-archive\CATALOG.md`**（读平台记录，2026-11-23 建）或直接 grep 该席 `summary.json` 的 `current_model_id`——**不再用"追会话目录"方式**（当日多次失败浪费 token）；
+3. Phase 0 实测席（`01a202db`，说明写 codely-flash）**未验身份**——其测量数据可复现（命令在回执中），但署名同样存疑，记录在案。
