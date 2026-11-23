@@ -206,10 +206,7 @@ impl SymbolQueryError {
     /// Degrade text handed to the model: always states the next action.
     pub fn hint(&self) -> String {
         match self {
-            SymbolQueryError::IndexBuilding => format!(
-                "symbol 索引构建中（首次约 60s，热缓存约 15s）。请先用 `grep -n '^pub.*fn\\|struct ' <file>` 或 read_file 行范围，稍后重试。{}",
-                SYMBOL_TOOLS_ENABLE_HINT
-            ),
+            SymbolQueryError::IndexBuilding => "symbol 索引构建中（首次约 60s，热缓存约 15s）。请先用 `grep -n '^pub.*fn\\|struct ' <file>` 或 read_file 行范围，稍后重试。".to_string(),
             SymbolQueryError::FileNotIndexed(file) => format!(
                 "文件 `{file}` 不在符号索引中：确认路径是 workspace 相对路径、且未被 .gitignore 忽略（索引遵循 gitignore），或该语言不在 5 种支持语言内（rust/go/js/ts/python）。可先用 list_dir/grep 确认文件存在。"
             ),

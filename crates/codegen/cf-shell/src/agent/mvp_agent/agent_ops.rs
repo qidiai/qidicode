@@ -3346,7 +3346,8 @@ impl MvpAgent {
                     ),
                 );
                 let adapter = std::sync::Arc::new(LspBackendAdapter::new(mgr));
-                adapter.ensure_started_background();
+                // LspBackendAdapter::dispatch/ensure_ready owns lazy startup.
+                // Do not spawn a language server just because a session was built.
                 tool_ctx.lsp = Some(adapter as std::sync::Arc<dyn LspBackend>);
             }
         }
@@ -3359,8 +3360,9 @@ impl MvpAgent {
         //   2. file-count gate: `git ls-files` indexable sources > 8000 -> skip
         // Only then is a backend assembled — and it is **lazy**: assembling it
         // spawns no process and builds no index (that starts on the first
-        // `symbol_*` query). This is deliberately different from the eager
-        // `adapter.ensure_started_background()` used for LSP above.
+        // `symbol_*` query). LSP uses the same lazy-start rule: its adapter is
+        // started by the first dispatch/ensure_ready, never while constructing
+        // the session.
         // Cache path is forced to grok_home inside
         // `GraphSymbolBackend::for_workspace` (get_index_cache_path) — never the
         // engine default `<repo root>/.goto_index.bin` (§二.4).

@@ -161,6 +161,9 @@ impl AutoCompactThresholdTiers {
 pub(crate) struct SubagentSpawnContext {
     /// Parent's LSP runtime — inherited via ToolContext, same as fs/terminal.
     pub lsp: Option<std::sync::Arc<dyn cf_tools::implementations::lsp::LspBackend>>,
+    /// Parent's lazy code-graph backend. `Some` only after the symbol-tool
+    /// enable and file-count gates pass in the parent session.
+    pub symbols: Option<std::sync::Arc<dyn cf_tools::implementations::symbols::SymbolBackend>>,
     #[expect(
         dead_code,
         reason = "unused in production; remove expect when wired or delete the item"
@@ -1789,6 +1792,22 @@ fn resolve_subagent_toolset(
     ctx: &SubagentSpawnContext,
     definition: &mut cf_agent::config::AgentDefinition,
 ) {
+    if ctx.symbols.is_some() {
+        // Match the parent AgentBuilder contract: advertise the read-only
+        // symbol family only when the gated backend is actually available.
+        // AgentBuilder repeats this idempotently at finalize time.
+        let symbol_tools: [cf_tools::registry::types::ToolConfig; 4] = [
+            (&cf_tools::implementations::qidi_build::SymbolOutlineTool).into(),
+            (&cf_tools::implementations::qidi_build::SymbolFindTool).into(),
+            (&cf_tools::implementations::qidi_build::SymbolReferencesTool).into(),
+            (&cf_tools::implementations::qidi_build::SymbolImplementationsTool).into(),
+        ];
+        for tool in symbol_tools {
+            if !definition.tool_config.tools.iter().any(|existing| existing.id == tool.id) {
+                definition.tool_config.tools.push(tool);
+            }
+        }
+    }
     let flavor_agent = match harness_agent_type {
         Some(h) => Some(h),
         None => ctx

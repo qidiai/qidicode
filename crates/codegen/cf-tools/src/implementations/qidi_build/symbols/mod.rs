@@ -680,6 +680,9 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("构建中"), "{msg}");
         assert!(msg.contains("grep"), "{msg}");
+        assert!(msg.contains("稍后重试"), "{msg}");
+        assert!(!msg.contains("未启用"), "building must not claim disabled: {msg}");
+        assert!(!msg.contains("QIDI_SYMBOL_TOOLS"), "building must not suggest re-enabling: {msg}");
     }
 
     #[tokio::test]

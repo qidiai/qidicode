@@ -384,6 +384,12 @@ impl MvpAgent {
                 .get(&parent_sid)
                 .and_then(|h| h.tool_context.lsp.clone())
         };
+        let parent_symbols = {
+            let sessions = self.sessions.borrow();
+            sessions
+                .get(&parent_sid)
+                .and_then(|h| h.tool_context.symbols.clone())
+        };
         let am = self.auth_manager.clone();
         let inference_idle_timeout_secs = {
             let per_model = config::find_model_by_id(&available_models, parent_model_id.0.as_ref())
@@ -437,6 +443,7 @@ impl MvpAgent {
         };
         Some(crate::agent::subagent::SubagentSpawnContext {
             lsp: parent_lsp,
+            symbols: parent_symbols,
             gateway: self.gateway.clone(),
             client_hooks: Default::default(),
             sampling_config: self.sampling_config.borrow().clone(),

@@ -142,6 +142,126 @@ fn subagent_inherits_parent_lsp_via_context() {
         "child should inherit parent LSP via context"
     );
 }
+#[tokio::test]
+async fn subagent_symbol_tools_are_registered_only_with_backend() {
+    use cf_agent::config::AgentDefinition;
+    use cf_tools::implementations::symbols::{
+        SymbolBackend, SymbolDef, SymbolHit, SymbolIndexStatus, SymbolQueryError,
+    };
+
+    #[derive(Debug)]
+    struct DummySymbols;
+
+    #[async_trait::async_trait]
+    impl SymbolBackend for DummySymbols {
+        fn status(&self) -> SymbolIndexStatus {
+            SymbolIndexStatus::NotStarted
+        }
+
+        async fn outline(
+            &self,
+            _file: &str,
+            _limit: usize,
+        ) -> Result<Vec<SymbolDef>, SymbolQueryError> {
+            Err(SymbolQueryError::Unsupported("outline".into()))
+        }
+
+        async fn find(
+            &self,
+            _name: &str,
+            _limit: usize,
+        ) -> Result<Vec<SymbolHit>, SymbolQueryError> {
+            Err(SymbolQueryError::Unsupported("find".into()))
+        }
+
+        async fn references(
+            &self,
+            _name: &str,
+            _file: Option<&str>,
+            _limit: usize,
+        ) -> Result<Vec<SymbolHit>, SymbolQueryError> {
+            Err(SymbolQueryError::Unsupported("references".into()))
+        }
+
+        async fn implementations(
+            &self,
+            _trait_name: &str,
+            _limit: usize,
+        ) -> Result<Vec<SymbolHit>, SymbolQueryError> {
+            Err(SymbolQueryError::Unsupported("implementations".into()))
+        }
+    }
+
+    let names = [
+        "symbol_outline",
+        "symbol_find",
+        "symbol_references",
+        "symbol_implementations",
+    ];
+    let mut ctx = ctx_with_toggle(HashMap::new());
+    ctx.symbols = Some(Arc::new(DummySymbols));
+    let mut definition = AgentDefinition::general_purpose();
+    resolve_subagent_toolset("general-purpose", None, &ctx, &mut definition);
+    for name in names {
+        assert_eq!(
+            definition
+                .tool_config
+                .tools
+                .iter()
+                .filter(|tool| tool.id == name || tool.id.ends_with(&format!(":{name}")))
+                .count(),
+            1,
+            "subagent toolset must contain {name} exactly once"
+        );
+    }
+
+    let agent = cf_agent::AgentBuilder::new(
+        std::env::temp_dir(),
+        Arc::new(cf_tools::computer::local::LocalTerminalBackend::new()),
+        cf_tools::notification::ToolNotificationHandle::noop(),
+    )
+    .from_definition(definition)
+    .with_symbols(ctx.symbols.clone().unwrap())
+    .build()
+    .await
+    .expect("subagent with symbols should build");
+    let definitions = agent.tool_definitions().await;
+    for name in names {
+        assert_eq!(
+            definitions
+                .iter()
+                .filter(|tool| tool.function.name == name)
+                .count(),
+            1,
+            "finalized subagent tools must contain {name} exactly once"
+        );
+        let metadata = agent
+            .tool_bridge()
+            .toolset()
+            .get_tool_metadata(name)
+            .expect("symbol tool metadata must be registered");
+        assert!(
+            cf_tools::types::tool_metadata::ToolMetadata::is_read_only(metadata.as_ref()),
+            "{name} must be read-only"
+        );
+    }
+
+    let mut ctx_without = ctx_with_toggle(HashMap::new());
+    ctx_without.symbols = None;
+    let mut definition_without = AgentDefinition::general_purpose();
+    resolve_subagent_toolset("general-purpose", None, &ctx_without, &mut definition_without);
+    assert!(
+        definition_without
+            .tool_config
+            .tools
+            .iter()
+            .all(|tool| !names.iter().any(|name| {
+                tool.id == *name || tool.id.ends_with(&format!(":{name}"))
+            })),
+        "without a backend the symbol family follows the existing conditional-registration contract"
+    );
+}
+
 #[test]
 fn subagent_inherits_managed_mcp_state_via_context() {
     let handle = crate::session::managed_mcp::ManagedMcpStateHandle::default();

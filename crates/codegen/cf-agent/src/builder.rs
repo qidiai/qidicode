@@ -752,19 +752,19 @@ impl AgentBuilder {
                 // feature + file-count gate, spec §二.3/§二.5): the shell only
                 // injects a backend when the tools are enabled and the repo is
                 // under the size limit, so advertising them here is exactly
-                // "registered because enabled".
-                tool_config
-                    .tools
-                    .push((&cf_tools::implementations::qidi_build::SymbolOutlineTool).into());
-                tool_config
-                    .tools
-                    .push((&cf_tools::implementations::qidi_build::SymbolFindTool).into());
-                tool_config
-                    .tools
-                    .push((&cf_tools::implementations::qidi_build::SymbolReferencesTool).into());
-                tool_config
-                    .tools
-                    .push((&cf_tools::implementations::qidi_build::SymbolImplementationsTool).into());
+                // "registered because enabled". Subagent toolset resolution may
+                // already have added them; keep registration idempotent.
+                let symbol_tools: [cf_tools::registry::types::ToolConfig; 4] = [
+                    (&cf_tools::implementations::qidi_build::SymbolOutlineTool).into(),
+                    (&cf_tools::implementations::qidi_build::SymbolFindTool).into(),
+                    (&cf_tools::implementations::qidi_build::SymbolReferencesTool).into(),
+                    (&cf_tools::implementations::qidi_build::SymbolImplementationsTool).into(),
+                ];
+                for tool in symbol_tools {
+                    if !tool_config.tools.iter().any(|existing| existing.id == tool.id) {
+                        tool_config.tools.push(tool);
+                    }
+                }
             }
             if self.image_gen_config.image_gen_enabled() {
                 tool_config
