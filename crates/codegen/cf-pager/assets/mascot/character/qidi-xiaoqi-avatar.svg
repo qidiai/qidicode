@@ -97,7 +97,6 @@
   <path d="M 174 664 Q 300 702 426 664" fill="none" stroke="#202433" stroke-width="12" stroke-linecap="round"/>
   <rect x="262" y="596" width="76" height="52" rx="16" fill="#111827" stroke="#C4B5FD" stroke-width="4"/>
   <text x="300" y="632" text-anchor="middle" font-family="Consolas, monospace" font-size="26" font-weight="800" fill="#67E8F9">&gt;_</text>
-  <text x="300" y="582" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="25" font-weight="900" letter-spacing="4" fill="#FFFFFF">QIDI</text>
   <path d="M 204 690 L 298 690 L 286 782 Q 244 804 204 782 Z" fill="#202433" stroke="#111827" stroke-width="9" stroke-linejoin="round"/>
   <path d="M 302 690 L 396 690 L 420 782 Q 362 804 322 782 Z" fill="#202433" stroke="#111827" stroke-width="9" stroke-linejoin="round"/>
   <path d="M 214 724 L 286 724 M 326 724 L 404 724" stroke="#8B5CF6" stroke-width="8" stroke-linecap="round"/>
@@ -105,15 +104,14 @@
   
 <g>
   
-  <ellipse cx="300" cy="270" rx="178" ry="168" fill="url(#hairGrad)" stroke="#202433" stroke-width="10" filter="url(#softShadow)"/>
+  <ellipse cx="300" cy="250" rx="164" ry="148" fill="url(#hairGrad)" stroke="#202433" stroke-width="10" filter="url(#softShadow)"/>
   <ellipse cx="126" cy="292" rx="34" ry="48" fill="url(#skinGrad)" stroke="#202433" stroke-width="8"/>
   <ellipse cx="474" cy="292" rx="34" ry="48" fill="url(#skinGrad)" stroke="#202433" stroke-width="8"/>
   <ellipse cx="300" cy="286" rx="154" ry="150" fill="url(#skinGrad)" stroke="#202433" stroke-width="8"/>
   <path d="M 146 220 C 132 118 198 58 300 58 C 402 58 468 118 454 220 C 430 204 414 176 408 142 C 388 176 360 194 326 198 C 312 168 292 150 268 142 C 258 178 232 202 196 212 C 180 222 164 228 146 220 Z" fill="url(#hairGrad)" stroke="#202433" stroke-width="9" stroke-linejoin="round"/>
-  <path d="M 158 202 C 142 248 150 300 174 338 L 148 356 C 120 310 118 252 132 208 Z" fill="url(#hairGrad)" stroke="#202433" stroke-width="8" stroke-linejoin="round"/>
-  <path d="M 442 202 C 458 248 450 300 426 338 L 452 356 C 480 310 482 252 468 208 Z" fill="url(#hairGrad)" stroke="#202433" stroke-width="8" stroke-linejoin="round"/>
-  <path d="M 244 86 C 258 52 286 38 312 52 C 324 28 354 30 366 54 C 392 50 412 68 414 92" fill="none" stroke="#303648" stroke-width="13" stroke-linecap="round" opacity="0.65"/>
-  <path d="M 170 154 Q 220 104 300 104 Q 380 104 430 154" fill="none" stroke="#4B5570" stroke-width="7" stroke-linecap="round" opacity="0.45"/>
+  <path d="M 158 202 C 142 240 148 286 168 316 L 146 334 C 120 292 118 244 132 208 Z" fill="url(#hairGrad)" stroke="#202433" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M 442 202 C 458 240 452 286 432 316 L 454 334 C 480 292 482 244 468 208 Z" fill="url(#hairGrad)" stroke="#202433" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M 204 154 Q 248 112 300 112 Q 352 112 396 154" fill="none" stroke="#303648" stroke-width="6" stroke-linecap="round" opacity="0.35"/>
   <path d="M 208 228 Q 232 212 258 226 M 342 226 Q 368 212 392 228" fill="none" stroke="#202433" stroke-width="9" stroke-linecap="round"/>
   
 <ellipse cx="238" cy="282" rx="35" ry="38" fill="#FFFFFF"/>
