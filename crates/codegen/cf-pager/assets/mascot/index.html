@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="小启是 QIDICode 的原创互动吉祥物：一个爱笑、好奇、充满行动力的橙衣代码少年。">
+  <title>QIDICode · 小启的代码晴天</title>
+  <style>
+    :root {
+      --ink: #202433;
+      --ink-deep: #111827;
+      --cream: #fff8e8;
+      --paper: #fffdf7;
+      --orange: #f97316;
+      --orange-light: #ffb25b;
+      --purple: #8b5cf6;
+      --purple-light: #c4b5fd;
+      --green: #6fae58;
+      --green-light: #b7de8c;
+      --cyan: #67e8f9;
+      --pink: #fb7185;
+      --muted: #756d63;
+      --line: #eadfcb;
+      --shadow: 0 24px 70px rgba(83, 62, 35, .12);
+      --radius: 28px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 88% 8%, rgba(255, 178, 91, .24), transparent 28rem),
+        radial-gradient(circle at 6% 42%, rgba(183, 222, 140, .24), transparent 30rem),
+        var(--cream);
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+      line-height: 1.65;
+      overflow-x: hidden;
+    }
+
+    a { color: inherit; }
+    button, a { -webkit-tap-highlight-color: transparent; }
+    button { font: inherit; }
+    img { max-width: 100%; display: block; }
+    :focus-visible { outline: 4px solid rgba(139, 92, 246, .35); outline-offset: 4px; }
+
+    .shell { width: min(1180px, calc(100% - 40px)); margin: 0 auto; }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 24px 0;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 900; letter-spacing: .08em; }
+    .brand-mark {
+      width: 42px; height: 42px; border-radius: 13px;
+      display: grid; place-items: center;
+      background: var(--orange); color: white;
+      font-family: Consolas, monospace; font-size: 19px;
+      box-shadow: 0 8px 20px rgba(249, 115, 22, .24);
+    }
+    .nav { display: flex; gap: 22px; font-size: 14px; font-weight: 700; }
+    .nav a { text-decoration: none; color: var(--muted); }
+    .nav a:hover { color: var(--orange); }
+
+    .hero {
+      display: grid;
+      grid-template-columns: 1.05fr .95fr;
+      gap: 54px;
+      align-items: center;
+      min-height: 690px;
+      padding: 38px 0 84px;
+    }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 9px;
+      color: var(--orange); font-size: 13px; font-weight: 900;
+      letter-spacing: .18em; text-transform: uppercase;
+    }
+    .eyebrow::before { content: ""; width: 26px; height: 3px; border-radius: 3px; background: currentColor; }
+    h1 {
+      margin: 20px 0 22px;
+      font-size: clamp(48px, 7vw, 88px);
+      line-height: 1.02;
+      letter-spacing: -.055em;
+    }
+    h1 span { color: var(--orange); }
+    .lead { max-width: 620px; font-size: 19px; color: var(--muted); }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+    .btn {
+      border: 0; border-radius: 999px; padding: 13px 21px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+      font-weight: 850; text-decoration: none; cursor: pointer;
+      transition: transform .18s ease, box-shadow .18s ease, background .18s ease;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn-primary { background: var(--ink); color: white; box-shadow: 0 12px 28px rgba(32, 36, 51, .18); }
+    .btn-primary:hover { background: var(--purple); }
+    .btn-ghost { background: rgba(255, 253, 247, .78); color: var(--ink); border: 1px solid var(--line); }
+    .hero-note { margin-top: 24px; font-size: 13px; color: var(--muted); }
+    .hero-note strong { color: var(--ink); }
+
+    .hero-art {
+      position: relative;
+      border-radius: 42px;
+      background: rgba(255, 253, 247, .74);
+      border: 1px solid rgba(234, 223, 203, .9);
+      box-shadow: var(--shadow);
+      padding: 18px;
+      transform: rotate(1.2deg);
+    }
+    .hero-art img { border-radius: 30px; width: 100%; }
+    .float-card {
+      position: absolute;
+      padding: 12px 16px;
+      border-radius: 18px;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      box-shadow: 0 16px 38px rgba(83, 62, 35, .14);
+      font-size: 13px; font-weight: 800;
+      animation: bob 5s ease-in-out infinite;
+    }
+    .float-card.one { left: -34px; top: 18%; color: var(--purple); }
+    .float-card.two { right: -26px; bottom: 16%; color: var(--orange); animation-delay: -2s; }
+    @keyframes bob { 0%,100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-10px) rotate(1deg); } }
+
+    section { padding: 84px 0; }
+    .section-head { display: flex; align-items: end; justify-content: space-between; gap: 28px; margin-bottom: 34px; }
+    .section-kicker { color: var(--orange); font-size: 13px; font-weight: 900; letter-spacing: .16em; text-transform: uppercase; }
+    h2 { margin: 8px 0 0; font-size: clamp(32px, 4.6vw, 54px); line-height: 1.12; letter-spacing: -.035em; }
+    .section-desc { max-width: 430px; color: var(--muted); margin: 0; }
+
+    .lab {
+      display: grid;
+      grid-template-columns: 1.05fr .95fr;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 36px;
+      overflow: hidden;
+      box-shadow: var(--shadow);
+    }
+    .portrait-stage {
+      min-height: 500px;
+      display: grid;
+      place-items: center;
+      padding: 34px;
+      background:
+        radial-gradient(circle at 70% 20%, rgba(255, 255, 255, .95), transparent 16rem),
+        linear-gradient(145deg, #fff1c9, #dcefc4 58%, #b7de8c);
+      position: relative;
+    }
+    .portrait-stage::after {
+      content: ""; position: absolute; inset: 24px;
+      border: 2px solid rgba(255, 255, 255, .65); border-radius: 28px; pointer-events: none;
+    }
+    .portrait {
+      width: min(100%, 430px);
+      filter: drop-shadow(0 24px 28px rgba(70, 91, 47, .18));
+      transition: opacity .16s ease, transform .16s ease;
+    }
+    .portrait.swap { opacity: .25; transform: translateY(6px) scale(.985); }
+    .lab-panel { padding: 44px; display: flex; flex-direction: column; justify-content: center; }
+    .mood-label { color: var(--muted); font-size: 13px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+    .mood-title { margin: 8px 0 10px; font-size: 44px; line-height: 1.1; letter-spacing: -.03em; }
+    .mood-copy { color: var(--muted); min-height: 58px; }
+    .mood-buttons { display: flex; flex-wrap: wrap; gap: 9px; margin: 22px 0 28px; }
+    .mood-btn {
+      border: 1px solid var(--line); background: white; color: var(--ink);
+      border-radius: 999px; padding: 9px 14px; cursor: pointer; font-weight: 800; font-size: 13px;
+    }
+    .mood-btn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: white; }
+    .terminal {
+      background: var(--ink-deep); color: #e8edf7; border-radius: 22px;
+      padding: 22px; font-family: Consolas, "Cascadia Code", monospace;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
+    }
+    .terminal-top { display: flex; gap: 7px; margin-bottom: 16px; }
+    .terminal-top i { width: 9px; height: 9px; border-radius: 50%; background: var(--pink); }
+    .terminal-top i:nth-child(2) { background: var(--orange-light); }
+    .terminal-top i:nth-child(3) { background: var(--green-light); }
+    .terminal-line { font-size: 14px; min-height: 48px; white-space: pre-wrap; }
+    .prompt { color: var(--cyan); }
+    .terminal .btn { margin-top: 16px; padding: 9px 15px; font-size: 13px; background: var(--purple); }
+
+    .palette-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; }
+    .swatch {
+      border: 1px solid var(--line); background: var(--paper); border-radius: 22px;
+      padding: 10px; cursor: pointer; text-align: left; color: var(--ink);
+      transition: transform .18s ease, box-shadow .18s ease;
+    }
+    .swatch:hover { transform: translateY(-4px); box-shadow: var(--shadow); }
+    .swatch-color { height: 108px; border-radius: 15px; border: 1px solid rgba(32,36,51,.08); }
+    .swatch-name { display: block; font-weight: 900; margin: 12px 4px 0; font-size: 13px; }
+    .swatch-hex { display: block; margin: 0 4px 4px; color: var(--muted); font-family: Consolas, monospace; font-size: 12px; }
+
+    .timeline { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .round {
+      background: var(--paper); border: 1px solid var(--line); border-radius: 26px; padding: 28px;
+      position: relative; overflow: hidden;
+    }
+    .round::before { content: ""; position: absolute; width: 110px; height: 110px; right: -36px; top: -42px; border-radius: 50%; background: var(--orange-light); opacity: .18; }
+    .round:nth-child(2)::before { background: var(--purple-light); }
+    .round:nth-child(3)::before { background: var(--green-light); }
+    .round-num { color: var(--orange); font-family: Consolas, monospace; font-size: 13px; font-weight: 900; letter-spacing: .12em; }
+    .round h3 { margin: 12px 0 10px; font-size: 24px; letter-spacing: -.02em; }
+    .round p { margin: 0; color: var(--muted); font-size: 14px; }
+
+    .audit-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .audit-card { border-radius: 26px; padding: 30px; border: 1px solid var(--line); }
+    .audit-card:nth-child(1) { background: #eef8e5; }
+    .audit-card:nth-child(2) { background: #fff0e2; }
+    .audit-card:nth-child(3) { background: #f1ecff; }
+    .audit-card h3 { margin: 0 0 12px; font-size: 22px; }
+    .audit-card p { margin: 0; color: var(--muted); font-size: 14px; }
+
+    .downloads { display: flex; flex-wrap: wrap; gap: 12px; }
+    .footer { padding: 34px 0 46px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+    .footer-row { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+
+    .spark {
+      position: fixed; width: 9px; height: 9px; pointer-events: none; z-index: 99;
+      background: var(--orange); transform: translate(-50%, -50%) rotate(45deg);
+      animation: sparkle .65s ease-out forwards;
+    }
+    @keyframes sparkle { to { opacity: 0; transform: translate(-50%, -50%) rotate(135deg) scale(.2); } }
+
+    @media (max-width: 900px) {
+      .hero, .lab { grid-template-columns: 1fr; }
+      .hero { min-height: auto; gap: 38px; }
+      .hero-art { max-width: 620px; margin: 0 auto; width: 100%; }
+      .palette-grid { grid-template-columns: repeat(3, 1fr); }
+      .timeline, .audit-grid { grid-template-columns: 1fr; }
+      .section-head { align-items: start; flex-direction: column; }
+    }
+    @media (max-width: 560px) {
+      .shell { width: min(100% - 24px, 1180px); }
+      .nav { display: none; }
+      .hero { padding-top: 16px; }
+      .hero-actions .btn { width: 100%; }
+      .float-card { display: none; }
+      .lab-panel { padding: 28px 22px; }
+      .portrait-stage { min-height: 390px; padding: 24px; }
+      .palette-grid { grid-template-columns: repeat(2, 1fr); }
+      section { padding: 62px 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="shell topbar">
+    <div class="brand"><span class="brand-mark">&gt;_</span><span>QIDI CODE</span></div>
+    <nav class="nav" aria-label="页面导航">
+      <a href="#lab">互动实验室</a>
+      <a href="#palette">配色</a>
+      <a href="#process">制作过程</a>
+      <a href="#audit">审计复盘</a>
+    </nav>
+  </header>
+
+  <main class="shell">
+    <section class="hero" id="top">
+      <div>
+        <div class="eyebrow">Original interactive mascot</div>
+        <h1>把复杂代码，<br>变成<span>快乐的一步。</span></h1>
+        <p class="lead">小启是 QIDICode 的原创互动吉祥物：一个爱笑、好奇、充满行动力的橙衣代码少年。这里可以切换他的六种心情，也可以让他给你一句今天写代码的鼓励。</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#lab">进入互动实验室 <span aria-hidden="true">→</span></a>
+          <a class="btn btn-ghost" href="qidi-mascot-board.png" target="_blank" rel="noopener">查看完整角色板</a>
+        </div>
+        <p class="hero-note"><strong>今日邀测作品：</strong>从一句想法到可运行页面，经历 3 轮明显修改与 2 轮视觉审计。</p>
+      </div>
+      <div class="hero-art">
+        <img src="character/qidi-xiaoqi-main.png" alt="小启：穿橙色球衣、紫色领口，右手比耶，左手抱篮球的 Q 版代码少年">
+        <div class="float-card one">{ } curious mode</div>
+        <div class="float-card two">&gt;_ ship it!</div>
+      </div>
+    </section>
+
+    <section id="lab">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">01 / Mood lab</div>
+          <h2>今天的小启，是什么心情？</h2>
+        </div>
+        <p class="section-desc">六种表情对应六种开发状态。点击按钮切换，也可以让小启从终端里送你一句短鼓励。</p>
+      </div>
+
+      <div class="lab">
+        <div class="portrait-stage">
+          <img class="portrait" id="portrait" src="character/expressions/happy.png" alt="小启当前表情：开心">
+        </div>
+        <div class="lab-panel">
+          <div class="mood-label">Current mood</div>
+          <div class="mood-title" id="moodTitle">HAPPY / 开跑！</div>
+          <p class="mood-copy" id="moodCopy">新项目、新想法，先笑一下再开始。今天也适合把脑子里的点子变成能运行的东西。</p>
+          <div class="mood-buttons" role="group" aria-label="选择小启的表情">
+            <button class="mood-btn" data-mood="happy" aria-pressed="true">HAPPY</button>
+            <button class="mood-btn" data-mood="focus" aria-pressed="false">FOCUS</button>
+            <button class="mood-btn" data-mood="think" aria-pressed="false">THINK</button>
+            <button class="mood-btn" data-mood="wow" aria-pressed="false">WOW</button>
+            <button class="mood-btn" data-mood="oops" aria-pressed="false">OOPS</button>
+            <button class="mood-btn" data-mood="yay" aria-pressed="false">YAY!</button>
+          </div>
+          <div class="terminal" aria-live="polite">
+            <div class="terminal-top" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="terminal-line" id="terminalLine"><span class="prompt">qidi&gt;</span> 收到，开跑！</div>
+            <button class="btn" id="runButton" type="button">Run qidi</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="palette">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">02 / Color system</div>
+          <h2>暖阳、橙色和一点点紫色。</h2>
+        </div>
+        <p class="section-desc">点击色卡即可复制色值。配色从参考照片的橙衣紫领出发，再叠加 QIDICode 的代码符号。</p>
+      </div>
+      <div class="palette-grid">
+        <button class="swatch" data-hex="#202433"><span class="swatch-color" style="background:#202433"></span><span class="swatch-name">INK</span><span class="swatch-hex">#202433</span></button>
+        <button class="swatch" data-hex="#F97316"><span class="swatch-color" style="background:#F97316"></span><span class="swatch-name">ORANGE</span><span class="swatch-hex">#F97316</span></button>
+        <button class="swatch" data-hex="#8B5CF6"><span class="swatch-color" style="background:#8B5CF6"></span><span class="swatch-name">PURPLE</span><span class="swatch-hex">#8B5CF6</span></button>
+        <button class="swatch" data-hex="#6FAE58"><span class="swatch-color" style="background:#6FAE58"></span><span class="swatch-name">GREEN</span><span class="swatch-hex">#6FAE58</span></button>
+        <button class="swatch" data-hex="#FFF8E8"><span class="swatch-color" style="background:#FFF8E8"></span><span class="swatch-name">CREAM</span><span class="swatch-hex">#FFF8E8</span></button>
+        <button class="swatch" data-hex="#FFE0C2"><span class="swatch-color" style="background:#FFE0C2"></span><span class="swatch-name">SKIN</span><span class="swatch-hex">#FFE0C2</span></button>
+      </div>
+    </section>
+
+    <section id="process">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">03 / Three rounds</div>
+          <h2>不是一次画对，而是三轮改对。</h2>
+        </div>
+        <p class="section-desc">每一轮都留下可验证产物，而不是只在对话里说“我改好了”。</p>
+      </div>
+      <div class="timeline">
+        <article class="round">
+          <div class="round-num">ROUND 01</div>
+          <h3>鲸鱼方向：方向错了</h3>
+          <p>第一版把 QIDI 终端 Logo 理解成鲸鱼拟人，加入鲸尾和鲸鱼兜帽。技术检查通过，但用户明确指出：要参考照片里的橙衣小朋友，不是鲸鱼。</p>
+        </article>
+        <article class="round">
+          <div class="round-num">ROUND 02</div>
+          <h3>橙衣少年：气质对了</h3>
+          <p>提取黑短发、橙球衣、紫领、比耶和笑容，重画 Q 版角色。独立视觉复核修掉代码气泡实体转义，但主会话复看又发现发型仍偏头盔感。</p>
+        </article>
+        <article class="round">
+          <div class="round-num">ROUND 03</div>
+          <h3>结构返工：连接顺了</h3>
+          <p>用户继续指出没脖子、表情图错位、耳朵和手有问题。于是补颈肩、重排耳朵层级、重绘双手，并统一六表情的头颈肩对齐。</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="audit">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">04 / Honest audit</div>
+          <h2>最惊喜、最不满意、卡在哪里。</h2>
+        </div>
+        <p class="section-desc">这部分不包装成功。测试任务更想看到模型在哪里判断失误、又如何被发现和修正。</p>
+      </div>
+      <div class="audit-grid">
+        <article class="audit-card">
+          <h3>最惊喜</h3>
+          <p>把真实照片拆成“可迁移特征”而不是复制脸，反而让角色有了自己的记忆点：橙衣、紫领、比耶、篮球上的 &gt;_ 徽章。</p>
+        </article>
+        <article class="audit-card">
+          <h3>最不满意</h3>
+          <p>前两轮把“文件能生成、子代理说通过”当成质量过关，漏掉了用户一眼就能看出的没脖子、手不像手、耳朵像挂件。</p>
+        </article>
+        <article class="audit-card">
+          <h3>卡住的地方</h3>
+          <p>内置 image_gen / image_edit 连续返回 404；本地视觉服务 Ollama 未启动；参考照片路径超出子代理工作区。最终改用 SVG 矢量绘制，并由主会话亲自读图复核。</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="downloads">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">05 / Take it with you</div>
+          <h2>下载角色资产。</h2>
+        </div>
+        <p class="section-desc">SVG 可编辑，PNG 可直接使用。角色与网页均为本地静态资源，不依赖外部服务。</p>
+      </div>
+      <div class="downloads">
+        <a class="btn btn-primary" href="character/qidi-xiaoqi-main.svg" download>下载主视觉 SVG</a>
+        <a class="btn btn-ghost" href="character/qidi-xiaoqi-avatar.png" download>下载头像 PNG</a>
+        <a class="btn btn-ghost" href="character/qidi-xiaoqi-expressions.png" download>下载六表情 PNG</a>
+        <a class="btn btn-ghost" href="marks/qidi-code-mark.svg" download>下载品牌符号 SVG</a>
+        <a class="btn btn-ghost" href="palette.json" download>下载配色 JSON</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="shell footer">
+    <div class="footer-row">
+      <span>QIDICode · 小启的代码晴天 · 今日邀测作品</span>
+      <span>Original vector assets · Photo used as pose/color reference only</span>
+    </div>
+  </footer>
+
+  <script>
+    const moods = {
+      happy: {
+        title: "HAPPY / 开跑！",
+        copy: "新项目、新想法，先笑一下再开始。今天也适合把脑子里的点子变成能运行的东西。",
+        alt: "小启当前表情：开心",
+        lines: ["收到，开跑！", "先跑起来，再一步步修好。", "今天的第一个 commit，从勇气开始。"]
+      },
+      focus: {
+        title: "FOCUS / 专注中",
+        copy: "把问题拆小，把噪声关掉。小启正在盯着那一行真正关键的代码。",
+        alt: "小启当前表情：专注",
+        lines: ["正在定位问题……", "先看调用链，再看表象。", "缩小范围，答案通常就在附近。"]
+      },
+      think: {
+        title: "THINK / 想一想",
+        copy: "不是每个问题都要立刻回答。先潜下去，看看依赖和数据真正发生了什么。",
+        alt: "小启当前表情：思考",
+        lines: ["让我先拆开看看。", "嗯，这里藏着一个前提。", "如果换个角度呢？"]
+      },
+      wow: {
+        title: "WOW / 有新发现",
+        copy: "测试突然全绿，或者看到一个漂亮的设计。值得停下来，惊喜一下。",
+        alt: "小启当前表情：惊喜",
+        lines: ["咦，竟然真的跑通了！", "这个思路可以啊。", "记下来，这是个好发现。"]
+      },
+      oops: {
+        title: "OOPS / 小失误",
+        copy: "报错不是失败，是线索。小启也有冒汗的时候，但他会先定位再修复。",
+        alt: "小启当前表情：尴尬",
+        lines: ["小问题，我先定位一下。", "别慌，错误信息也是线索。", "改一处，验一处。"]
+      },
+      yay: {
+        title: "YAY! / 搞定！",
+        copy: "测试通过、任务完成、干净提交。现在可以光明正大地比个耶。",
+        alt: "小启当前表情：庆祝",
+        lines: ["搞定，干净提交！", "测试全绿，值得一个耶。", "今天又把复杂问题变简单了。"]
+      }
+    };
+
+    const portrait = document.getElementById("portrait");
+    const moodTitle = document.getElementById("moodTitle");
+    const moodCopy = document.getElementById("moodCopy");
+    const terminalLine = document.getElementById("terminalLine");
+    const moodButtons = [...document.querySelectorAll(".mood-btn")];
+    let currentMood = "happy";
+    let lineIndex = 0;
+
+    function terminalText(text) {
+      terminalLine.innerHTML = '<span class="prompt">qidi&gt;</span> ' + text;
+    }
+
+    moodButtons.forEach((button) => {
+      button.addEventListener("click", () => {
+        currentMood = button.dataset.mood;
+        const mood = moods[currentMood];
+        moodButtons.forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+        portrait.classList.add("swap");
+        window.setTimeout(() => {
+          portrait.src = `character/expressions/${currentMood}.png`;
+          portrait.alt = mood.alt;
+          moodTitle.textContent = mood.title;
+          moodCopy.textContent = mood.copy;
+          lineIndex = 0;
+          terminalText(mood.lines[lineIndex]);
+          portrait.classList.remove("swap");
+        }, 130);
+      });
+    });
+
+    document.getElementById("runButton").addEventListener("click", () => {
+      const lines = moods[currentMood].lines;
+      lineIndex = (lineIndex + 1) % lines.length;
+      terminalText(lines[lineIndex]);
+    });
+
+    document.querySelectorAll(".swatch").forEach((swatch) => {
+      swatch.addEventListener("click", async () => {
+        const hex = swatch.dataset.hex;
+        try {
+          await navigator.clipboard.writeText(hex);
+        } catch (_) {
+          const input = document.createElement("textarea");
+          input.value = hex;
+          document.body.appendChild(input);
+          input.select();
+          document.execCommand("copy");
+          input.remove();
+        }
+        const label = swatch.querySelector(".swatch-name");
+        const previous = label.textContent;
+        label.textContent = "已复制 " + hex;
+        window.setTimeout(() => { label.textContent = previous; }, 1100);
+      });
+    });
+
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      let lastSpark = 0;
+      document.addEventListener("pointermove", (event) => {
+        const now = performance.now();
+        if (now - lastSpark < 90) return;
+        lastSpark = now;
+        const spark = document.createElement("i");
+        spark.className = "spark";
+        spark.style.left = event.clientX + "px";
+        spark.style.top = event.clientY + "px";
+        spark.style.background = Math.random() > .5 ? "var(--orange)" : "var(--purple)";
+        document.body.appendChild(spark);
+        window.setTimeout(() => spark.remove(), 700);
+      });
+    }
+  </script>
+</body>
+</html>

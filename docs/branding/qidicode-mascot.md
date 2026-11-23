@@ -98,9 +98,11 @@
 | 路径 | 用途 |
 |---|---|
 | `qidi-mascot-board.png` | 一页总览，用于评审与展示 |
+| `index.html` | 可运行互动作品页：表情切换、终端鼓励、色卡复制、资产下载 |
 | `character/qidi-xiaoqi-main.svg/.png` | 全身主视觉，1200×1600 |
 | `character/qidi-xiaoqi-avatar.svg/.png` | 社区/应用头像，1024×1024 |
 | `character/qidi-xiaoqi-expressions.svg/.png` | 六表情设定图，1800×1080 |
+| `character/expressions/*.png` | 互动页使用的六张独立表情肖像 |
 | `marks/qidi-code-mark.svg/.png` | 彩色代码符号 |
 | `marks/qidi-code-mark-ink.svg/.png` | 深色单色符号 |
 | `marks/qidi-code-mark-ivory.svg/.png` | 浅色单色符号 |
