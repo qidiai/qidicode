@@ -187,6 +187,11 @@ windows = { workspace = true }
 criterion = { workspace = true }
 filetime = { workspace = true }
 tempfile = { workspace = true }
+# L0 evidence contract: the cost-event contract-projection tests
+# (`cost_events_contract_tests`) validate the shell's production ctx
+# payloads against `cf_log::LogEvent::validate` without touching the
+# production writer.
+cf-log = { path = "../cf-log" }
 cf-memory= { workspace = true, features = ["test-helpers"] }
 cf-workspace= { workspace = true, features = ["test-helpers"] }
 # Cross-crate test helpers: `cfg(test)` does not propagate across crate

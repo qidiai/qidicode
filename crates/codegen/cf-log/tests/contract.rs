@@ -794,3 +794,109 @@ fn read_then_dedup_round_trip() {
     );
     assert!(result.is_valid(), "expected: result.is_valid()");
 }
+
+#[test]
+fn progress_phase_roundtrips_like_every_other_phase() {
+    let mut event = base_event();
+    event.phase = LogPhase::Progress;
+    event.tool_call_id = Some("call-1".to_owned());
+
+    let json = serde_json::to_string(&event).expect("serialize");
+    assert!(
+        json.contains("\"phase\":\"progress\""),
+        "missing \"phase\":\"progress\" in {json}"
+    );
+
+    let parsed: LogEvent = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(parsed, event, "parsed must equal event");
+    assert!(
+        event.validate().is_empty(),
+        "a fully attributed progress event must be valid"
+    );
+}
+
+#[test]
+fn progress_phase_requires_the_tool_call_it_reports() {
+    let mut event = base_event();
+    event.phase = LogPhase::Progress;
+    event.tool_call_id = None;
+    let issues = issues_of(&event, ValidationIssueKind::MissingAssociationId);
+    assert_eq!(issues.len(), 1, "issues.len() must equal 1");
+    assert_eq!(
+        issues[0].path, "tool_call_id",
+        "issues[0].path must equal \"tool_call_id\""
+    );
+
+    let mut event = base_event();
+    event.phase = LogPhase::Progress;
+    event.tool_call_id = Some("call-1".to_owned());
+    event.interaction_round_id = None;
+    let issues = issues_of(&event, ValidationIssueKind::MissingAssociationId);
+    assert_eq!(
+        issues.len(),
+        1,
+        "progress events must name their interaction round"
+    );
+    assert_eq!(
+        issues[0].path, "interaction_round_id",
+        "issues[0].path must equal \"interaction_round_id\""
+    );
+}
+
+#[test]
+fn closed_dotted_event_names_pass_validation() {
+    for name in [
+        "request.started",
+        "harness.task.progress",
+        "harness.task.cost.detail",
+        "harness.task.cost.sampler_metrics",
+        "sampler_metrics.attempt_2",
+        "a.b",
+    ] {
+        let mut event = base_event();
+        event.event = name.to_owned();
+        assert!(
+            event.validate().is_empty(),
+            "`{name}` is a legal dotted event name"
+        );
+    }
+}
+
+#[test]
+fn malformed_event_names_are_rejected() {
+    for name in [
+        "",
+        " ",
+        "progress",
+        "Progress.started",
+        "harness.task.Progress",
+        "request started",
+        "request..started",
+        ".started",
+        "started.",
+        "request.1st",
+        "request.st-arted",
+        "request.started ",
+        "harness..task",
+    ] {
+        let mut event = base_event();
+        event.event = name.to_owned();
+        let issues = issues_of(&event, ValidationIssueKind::InvalidEventName);
+        assert_eq!(
+            issues.len(),
+            1,
+            "`{name}` must produce exactly one InvalidEventName issue"
+        );
+        assert_eq!(issues[0].path, "event", "issues[0].path must equal \"event\"");
+        assert_eq!(
+            issues[0].severity,
+            IssueSeverity::Error,
+            "issues[0].severity must equal IssueSeverity::Error"
+        );
+        assert_eq!(
+            issues[0].value,
+            Some(Value::String(name.to_owned())),
+            "the offending raw value must be reported"
+        );
+    }
+}

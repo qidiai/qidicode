@@ -27,8 +27,10 @@ use cf_tools::types::output::{ToolOutput, ToolRunResult};
 /// Unified-log message key for the verified-progress event.
 const PROGRESS_EVENT: &str = "harness.task.progress";
 /// Ctx discriminator: this event reports verified round progress, not cost.
-/// `msg` stays `harness.task.progress`; `event` names the payload kind.
-const PROGRESS_EVENT_KIND: &str = "verified_progress";
+/// The name is closed to the same dotted shape as the message key
+/// (`harness.task.progress`), so `msg` and the ctx `event` field agree and
+/// the pair parses under the cf-log event-name contract.
+const PROGRESS_EVENT_KIND: &str = "harness.task.progress";
 /// Upper bound on remembered `(session_id, evidence_hash)` pairs. At capacity
 /// the set is cleared rather than grown without bound (see
 /// [`ProgressTracker::insert_if_new`]).
@@ -273,12 +275,17 @@ impl Default for ProgressTracker {
 
 /// Build one `harness.task.progress` ctx payload.
 ///
+/// The ctx mirrors the cf-log evidence contract: the envelope fields
+/// (`event`, `schema_version`, `event_id`, the ids, `sequence`, `phase`,
+/// `outcome`) plus the progress-specific `progress_kind` /
+/// `verification_level` / `evidence_hash` payload keys.
+///
 /// `None` — the caller must skip, never synthesize — when the task id, the
 /// interaction round, the parent model request or a tool identity is missing
 /// or empty: a progress signal that cannot name its round is attributable to
 /// no turn and would corrupt the ledger rather than enrich it.
 #[allow(clippy::too_many_arguments)]
-fn progress_event(
+pub(super) fn progress_event(
     session_id: &str,
     task_id: Option<&str>,
     tool_call_id: &str,
@@ -306,6 +313,7 @@ fn progress_event(
         "interaction_round_id": interaction_round_id,
         "parent_request_id": parent_request_id,
         "sequence": sequence,
+        "phase": "progress",
         "progress_kind": kind.as_str(),
         "verification_level": kind.verification_level(),
         "evidence_hash": evidence_hash,

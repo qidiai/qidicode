@@ -33,7 +33,11 @@ use super::*;
 /// unavailable or when either identity string is empty — an event without a
 /// task or without a usable request/observation identity would corrupt the
 /// ledger rather than enrich it.
-fn compaction_detail_event(
+///
+/// `pub(super)`: the contract-projection tests (`cost_events_contract_tests`)
+/// build this payload directly to assert the shell→cf-log contract; the
+/// production surface stays `emit_compaction`.
+pub(super) fn compaction_detail_event(
     session_id: &str,
     task_id: Option<&str>,
     request_id: &str,

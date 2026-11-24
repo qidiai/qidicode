@@ -2726,6 +2726,7 @@ dependencies = [
  "cf-http",
  "cf-hunk-tracker",
  "cf-interjection-core",
+ "cf-log",
  "cf-mcp",
  "cf-memory",
  "cf-models",

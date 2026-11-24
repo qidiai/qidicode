@@ -78,7 +78,11 @@ impl ReworkReason {
 ///
 /// `None` means the current task id was unavailable — the caller must skip
 /// the event rather than attribute it to the session alone.
-fn rework_detail_event(
+///
+/// `pub(super)`: the contract-projection tests (`cost_events_contract_tests`)
+/// build this payload directly to assert the shell→cf-log contract; the
+/// production surface stays `emit_rework`.
+pub(super) fn rework_detail_event(
     session_id: &str,
     task_id: Option<&str>,
     request_id: &str,

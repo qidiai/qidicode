@@ -42,6 +42,7 @@ pub enum LogPhase {
     Fallback,
     Compaction,
     System,
+    Progress,
 }
 
 /// Terminal outcome of the phase the event belongs to.
@@ -85,8 +86,8 @@ pub struct LogEvent {
     pub parent_request_id: Option<String>,
     /// Interaction round this event belongs to.
     ///
-    /// Required (non-blank) for `sampler`, `tool`, `retry` and `fallback`
-    /// phases; optional for `compaction` and `system`.
+    /// Required (non-blank) for `sampler`, `tool`, `retry`, `fallback` and
+    /// `progress` phases; optional for `compaction` and `system`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interaction_round_id: Option<String>,
     /// Monotonic per-process sequence number; must be greater than zero.

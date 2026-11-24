@@ -262,3 +262,13 @@ pub(super) use cost_events_progress::emit_verified_progress;
 #[cfg(test)]
 #[path = "cost_events_tests.rs"]
 mod tests;
+
+// Contract projection: every production cost-event builder output is projected
+// into a `cf_log::LogEvent` (fixed legal wrapper values, envelope fields
+// lifted from the ctx, the remaining object kept as `ctx`) and must pass
+// `cf_log::LogEvent::validate` without a single error-severity issue. The
+// module constrains the contract only — it never touches the production
+// writer (`cf_telemetry::unified_log`).
+#[cfg(test)]
+#[path = "cost_events_contract_tests.rs"]
+mod contract_tests;

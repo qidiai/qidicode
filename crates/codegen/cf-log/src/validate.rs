@@ -35,6 +35,7 @@ pub enum ValidationIssueKind {
     InvalidToken,
     UnknownField,
     ReservedField,
+    InvalidEventName,
 }
 
 /// A single, structured validation finding.
@@ -122,6 +123,17 @@ impl LogEvent {
                     Some(Value::String(value.to_owned())),
                 ));
             }
+        }
+
+        if !is_valid_event_name(&self.event) {
+            issues.push(ValidationIssue::error(
+                ValidationIssueKind::InvalidEventName,
+                "event",
+                "event must be a dotted name of at least two segments, each \
+                 starting with a lowercase letter followed by lowercase \
+                 letters, digits or underscores (e.g. `harness.task.progress`)",
+                Some(Value::String(self.event.clone())),
+            ));
         }
 
         if self.sequence == 0 {
@@ -221,7 +233,11 @@ impl LogEvent {
     fn validate_interaction_round(&self, issues: &mut Vec<ValidationIssue>) {
         let required = matches!(
             self.phase,
-            LogPhase::Sampler | LogPhase::Tool | LogPhase::Retry | LogPhase::Fallback
+            LogPhase::Sampler
+                | LogPhase::Tool
+                | LogPhase::Retry
+                | LogPhase::Fallback
+                | LogPhase::Progress
         );
         if required && self.interaction_round_id.is_none() {
             issues.push(ValidationIssue::error(
@@ -241,7 +257,9 @@ impl LogEvent {
             LogPhase::Sampler | LogPhase::Fallback | LogPhase::Retry => {
                 Some(("request_id", self.request_id.as_deref()))
             }
-            LogPhase::Tool => Some(("tool_call_id", self.tool_call_id.as_deref())),
+            LogPhase::Tool | LogPhase::Progress => {
+                Some(("tool_call_id", self.tool_call_id.as_deref()))
+            }
             LogPhase::Compaction => Some(("observation_id", self.observation_id.as_deref())),
             LogPhase::System => None,
         };
@@ -270,7 +288,44 @@ fn phase_name(phase: LogPhase) -> &'static str {
         LogPhase::Fallback => "fallback",
         LogPhase::Compaction => "compaction",
         LogPhase::System => "system",
+        LogPhase::Progress => "progress",
     }
+}
+
+/// A closed event name: two or more dot-separated segments, each starting with
+/// a lowercase ASCII letter followed by lowercase letters, digits or
+/// underscores (e.g. `harness.task.progress`).
+///
+/// Empty names, uppercase, whitespace, a missing dot (a single segment), an
+/// empty segment (`a..b`, `.a`, `a.`) and any other spelling shape are
+/// rejected so the on-disk vocabulary stays closed.
+fn is_valid_event_name(event: &str) -> bool {
+    let mut segments = event.split('.');
+    let Some(first) = segments.next() else {
+        return false;
+    };
+    if !is_valid_event_name_segment(first) {
+        return false;
+    }
+    let mut count = 1usize;
+    for segment in segments {
+        if !is_valid_event_name_segment(segment) {
+            return false;
+        }
+        count += 1;
+    }
+    count >= 2
+}
+
+/// One segment of a dotted event name: a lowercase ASCII letter followed by
+/// lowercase letters, digits or underscores. Never empty.
+fn is_valid_event_name_segment(segment: &str) -> bool {
+    let mut chars = segment.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_lowercase()
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 fn is_token_key(key: &str) -> bool {

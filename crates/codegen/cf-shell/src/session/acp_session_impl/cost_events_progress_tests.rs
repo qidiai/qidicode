@@ -368,7 +368,10 @@ fn progress_event_matches_contract() {
         )
         .expect("full attribution must build an event");
 
-        assert_eq!(event["event"], "verified_progress");
+        // The ctx `event` field is closed to the same dotted shape as the
+        // unified-log message key, so both name the same payload kind.
+        assert_eq!(event["event"], "harness.task.progress");
+        assert_eq!(event["event"], PROGRESS_EVENT_KIND);
         assert_eq!(PROGRESS_EVENT, "harness.task.progress");
         assert_eq!(event["schema_version"], 1);
         assert_eq!(
@@ -401,6 +404,7 @@ fn progress_event_matches_contract() {
                 "interaction_round_id",
                 "outcome",
                 "parent_request_id",
+                "phase",
                 "progress_kind",
                 "schema_version",
                 "sequence",
@@ -411,6 +415,9 @@ fn progress_event_matches_contract() {
                 "verification_level",
             ]
         );
+        // The phase discriminator keeps the progress payload inside the
+        // cf-log phase vocabulary.
+        assert_eq!(event["phase"], "progress");
     }
 }
 
