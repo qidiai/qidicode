@@ -148,12 +148,16 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
   - 未知顶层字段保留为 Warning
 - dedup 入口自身执行语义校验，不依赖调用方先 `parse_line`
 - 公开重导出 `InvalidEventRecord`
+- 新增 `interaction_round_id`，活跃 phase 必填、空白非法
+- `extra` 命中 envelope 保留键时 fail-closed
 - 提交：
-  - `6e2992df`
+  - `6e2992df`：L0 初版
+  - `0841283b`：K3.1-Pro 审计返工
 - 验证：
-  - 契约测试 15/15
+  - 契约测试 18/18
   - clippy `-D warnings` 通过
   - `cargo check --workspace` 0 errors
+  - K3.1-Pro 独立复审 PASS
 
 ---
 
@@ -324,12 +328,14 @@ ADM 明确写出“不重构为多代理/编排器”，因为当时瓶颈不是
 - `parse_line/read_jsonl`
 - `deduplicate` 自身执行语义校验，非法事件进入 `invalid_events`
 - `InvalidEventRecord` 已公开重导出
-- 15 项契约测试通过
+- `interaction_round_id` 与保留键碰撞校验已闭环
+- 18 项契约测试通过
 - clippy `-D warnings` 通过
 - `cargo check --workspace` 0 errors
-- 提交：`6e2992df`
+- 提交：`6e2992df`、`0841283b`
+- K3.1-Pro 独立审计复审 PASS
 
-L0 无剩余阻断。未知 extra 仍按设计保留为 Warning，不升级为 invalid。
+L0 无剩余阻断。未知非保留 extra 仍按设计保留为 Warning，不升级为 invalid。
 
 ### 6.2 S3b 后续
 
