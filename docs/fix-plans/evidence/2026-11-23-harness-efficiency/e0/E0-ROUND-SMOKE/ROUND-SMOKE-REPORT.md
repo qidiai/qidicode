@@ -65,6 +65,38 @@ r2：
 
 `data_incomplete=true` 仍来自本切片范围外字段：`capability_mode`、`fallback_count`、`rework_count`、`terminal_truncated_receipts` 等，不影响 round 关联断言。
 
+## 扩展 Smoke：T-SYMBOL 与 T-FEATURE
+
+同一 binary、同一 `step-5-preview-222` actor：
+
+| run | CLI | 业务/外部验证 | repo guard | sampler/metrics/tool | rounds / tool rounds |
+|---|---:|---|---|---|---|
+| `T-TEST-r2` | 0 | 0 | pass | 5 / 5 / 5 | 5 / 4 |
+| `T-SYMBOL-r1` | 0 | sidecar 重验 0 | pass | 4 / 4 / 5 | 4 / 3 |
+| `T-FEATURE-r1` | 0 | 0 | pass | 6 / 6 / 9 | 6 / 5 |
+
+三类 run 的 round/parent 关联断言全部通过。
+
+### T-SYMBOL verifier 修正
+
+模型答案正确：
+
+- definition：`crates/codegen/cf-token-estimation/src/lib.rs:132`
+- production caller：`crates/codegen/cf-sampler/src/actor/request_task.rs:957`
+- 未修改 fixture
+
+原 verifier 因 Windows `rg` 输出混用 `\`，导致测试文件过滤与 caller 匹配失败。已保留原始失败证据，并在：
+
+`E0-ROUND-SMOKE-T-SYMBOL-r1/harness-reverify-20261124-symbol-path/`
+
+生成路径归一化 sidecar，结果：
+
+```text
+definition_rc=0 caller_rc=0 readonly_rc=0 manual_rc=0
+```
+
+脚本后续已改为写入前归一化路径，避免同类假失败。
+
 ## 未验证项
 
 - 未发生真实 auth retry，因此“retry 不新增 round”仍只有单元测试证据。

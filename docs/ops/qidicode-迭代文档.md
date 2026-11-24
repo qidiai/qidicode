@@ -171,16 +171,15 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 
 - 新 exe：`qidi 0.1.220-alpha.4 (7a37ecde) [alpha]`
 - SHA256：`f033cd824b93e368f54524e4c93c2c119c191db45cfb12e744b690d9c30002fd`
-- r1：DeepSeek actor 额度 429，保留为 invalid；
-- r2：`step-5-preview-222`，业务测试通过，repo guard 通过；
-- 真实事件：
-  - sampler detail 5
-  - sampler metrics 5
-  - tool dispatch 5
-  - distinct rounds 5
-  - 含工具 round 4，最终纯文本 round 1
-- round/parent 关联断言全部通过，无 null round tool 事件；
-- collector：`model_requests=5`、`tool_callback_count=5`、`post_tool_input_tokens=59332`、`http_attempts=5`、`retry_count=0`；
+- `T-TEST-r1`：DeepSeek actor 额度 429，保留为 invalid；
+- `T-TEST-r2`、`T-SYMBOL-r1`、`T-FEATURE-r1`：`step-5-preview-222`，业务/修正验证通过，repo guard 全部通过；
+- 真实事件统计：
+  - T-TEST：sampler/metrics/tool = 5/5/5，rounds/tool rounds = 5/4
+  - T-SYMBOL：4/4/5，4/3
+  - T-FEATURE：6/6/9，6/5
+- 三类 round/parent 关联断言全部通过，无 null round tool 事件；
+- T-SYMBOL 原 verifier 的 Windows 路径分隔符假失败已用 sidecar 修正，原始证据保留；
+- collector：T-TEST `model_requests=5/tool=5/post_tool=59332`；T-SYMBOL `4/5/69665`；T-FEATURE `6/9/110567`；
 - 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-ROUND-SMOKE/`
 - 剩余：collector 尚未输出 `interaction_rounds/tools_per_round/tokens_per_round` 聚合字段。
 
