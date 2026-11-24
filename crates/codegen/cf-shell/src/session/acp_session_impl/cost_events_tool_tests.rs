@@ -242,9 +242,11 @@ fn different_requests_get_different_rounds() {
     assert_ne!(event_a["parent_request_id"], event_b["parent_request_id"]);
 
     let sampler_a =
-        sampler_detail_event("s", Some("t"), "req-a", CostOutcome::Ok, None, 3).unwrap();
+        sampler_detail_event("s", Some("t"), "req-a", CostOutcome::Ok, None, None, None, 3)
+            .unwrap();
     let sampler_b =
-        sampler_detail_event("s", Some("t"), "req-b", CostOutcome::Ok, None, 4).unwrap();
+        sampler_detail_event("s", Some("t"), "req-b", CostOutcome::Ok, None, None, None, 4)
+            .unwrap();
     assert_eq!(
         sampler_a["interaction_round_id"],
         event_a["interaction_round_id"]

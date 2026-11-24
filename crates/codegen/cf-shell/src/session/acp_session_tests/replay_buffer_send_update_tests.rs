@@ -1213,11 +1213,11 @@ async fn reasoning_only_doomloop_turn_captures_every_generation_as_segments() {
             };
             actor
                 .handle_sampling_event(SamplingEvent::Failed {
-                    request_id: req,
+                    request_id: req.clone(),
                     error: error.clone(),
                 })
                 .await;
-            let Err(_terminal) = actor.handle_sampling_failure(error).await else {
+            let Err(_terminal) = actor.handle_sampling_failure(error, req.as_str()).await else {
                 panic!("a reasoning_only empty response must be a terminal error, not recoverable");
             };
             let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<SessionCommand>();

@@ -33,14 +33,24 @@ fn sorted_keys(event: &serde_json::Value) -> Vec<&str> {
 #[test]
 fn event_ids_use_request_phase_and_sequence() {
     let detail =
-        sampler_detail_event("s", Some("t"), "r", CostOutcome::Ok, Some(&usage()), 7).unwrap();
+        sampler_detail_event("s", Some("t"), "r", CostOutcome::Ok, Some(&usage()), None, None, 7)
+            .unwrap();
     assert_eq!(detail["event_id"], "req:r:sampler:7");
     assert_eq!(detail["event"], DETAIL_EVENT);
     assert_eq!(detail["msg"], serde_json::Value::Null);
     assert_eq!(DETAIL_EVENT, "harness.task.cost.detail");
 
     let metrics =
-        sampler_metrics_event("s", Some("t"), "r", &InferenceLatencyStats::default(), 9).unwrap();
+        sampler_metrics_event(
+            "s",
+            Some("t"),
+            "r",
+            &InferenceLatencyStats::default(),
+            None,
+            None,
+            9,
+        )
+        .unwrap();
     assert_eq!(metrics["event_id"], "metrics:r:9");
     assert_eq!(metrics["event"], METRICS_EVENT);
     assert_eq!(METRICS_EVENT, "harness.task.cost.sampler_metrics");
@@ -61,7 +71,8 @@ fn sequence_is_monotonic_and_unique() {
 #[test]
 fn provider_usage_is_mapped_without_reasoning_tokens() {
     let event =
-        sampler_detail_event("s", Some("t"), "r", CostOutcome::Ok, Some(&usage()), 1).unwrap();
+        sampler_detail_event("s", Some("t"), "r", CostOutcome::Ok, Some(&usage()), None, None, 1)
+            .unwrap();
     assert_eq!(event["usage_source"], "provider");
     assert_eq!(
         event["request_usage"],
@@ -76,7 +87,17 @@ fn provider_usage_is_mapped_without_reasoning_tokens() {
 
 #[test]
 fn missing_usage_and_ttft_remain_null() {
-    let detail = sampler_detail_event("s", Some("t"), "r", CostOutcome::Error, None, 1).unwrap();
+    let detail = sampler_detail_event(
+        "s",
+        Some("t"),
+        "r",
+        CostOutcome::Error,
+        None,
+        None,
+        None,
+        1,
+    )
+    .unwrap();
     assert_eq!(detail["usage_source"], serde_json::Value::Null);
     assert_eq!(
         detail["request_usage"],
@@ -96,6 +117,8 @@ fn missing_usage_and_ttft_remain_null() {
             attempts: 2,
             ..InferenceLatencyStats::default()
         },
+        None,
+        None,
         2,
     )
     .unwrap();
@@ -107,13 +130,25 @@ fn missing_usage_and_ttft_remain_null() {
 
 #[test]
 fn missing_task_id_is_never_synthesized() {
-    assert!(sampler_detail_event("session-only", None, "r", CostOutcome::Ok, None, 1).is_none());
+    assert!(sampler_detail_event(
+        "session-only",
+        None,
+        "r",
+        CostOutcome::Ok,
+        None,
+        None,
+        None,
+        1
+    )
+    .is_none());
     assert!(
         sampler_metrics_event(
             "session-only",
             None,
             "r",
             &InferenceLatencyStats::default(),
+            None,
+            None,
             2,
         )
         .is_none()
@@ -154,7 +189,8 @@ fn current_task_id_handles_absent_and_poisoned_state() {
 #[test]
 fn events_contain_only_cost_metadata() {
     let detail =
-        sampler_detail_event("s", Some("t"), "r", CostOutcome::Ok, Some(&usage()), 1).unwrap();
+        sampler_detail_event("s", Some("t"), "r", CostOutcome::Ok, Some(&usage()), None, None, 1)
+            .unwrap();
     assert_eq!(
         sorted_keys(&detail),
         vec![
@@ -191,6 +227,8 @@ fn events_contain_only_cost_metadata() {
             time_to_first_token_ms: Some(42),
             ..InferenceLatencyStats::default()
         },
+        None,
+        None,
         2,
     )
     .unwrap();
@@ -204,6 +242,8 @@ fn events_contain_only_cost_metadata() {
             "metrics_source",
             "provenance",
             "request_id",
+            "retry_index",
+            "retry_of",
             "schema_version",
             "sequence",
             "session_id",
@@ -226,6 +266,8 @@ fn sampler_events_share_one_round_per_request() {
         request_id,
         CostOutcome::Ok,
         Some(&usage()),
+        None,
+        None,
         1,
     )
     .unwrap();
@@ -234,6 +276,8 @@ fn sampler_events_share_one_round_per_request() {
         Some("t"),
         request_id,
         &InferenceLatencyStats::default(),
+        None,
+        None,
         2,
     )
     .unwrap();
@@ -243,4 +287,73 @@ fn sampler_events_share_one_round_per_request() {
     assert_eq!(detail["request_id"], request_id);
     assert_eq!(metrics["request_id"], request_id);
     assert_eq!(detail["parent_request_id"], serde_json::Value::Null);
+}
+
+/// A resubmitted request (compaction / auth-refresh recovery) carries its
+/// retry linkage on both sampler events, while still opening its own
+/// interaction round: `retry_of` chains back to the failed request, the
+/// round stays `round:<new request id>`.
+#[test]
+fn resubmitted_request_events_carry_retry_linkage() {
+    let detail = sampler_detail_event(
+        "s",
+        Some("t"),
+        "req-new",
+        CostOutcome::Ok,
+        Some(&usage()),
+        Some("req-failed"),
+        Some(1),
+        3,
+    )
+    .unwrap();
+    assert_eq!(detail["retry_of"], "req-failed");
+    assert_eq!(detail["retry_index"], 1);
+    assert_eq!(detail["interaction_round_id"], "round:req-new");
+    assert_eq!(detail["request_id"], "req-new");
+
+    let metrics = sampler_metrics_event(
+        "s",
+        Some("t"),
+        "req-new",
+        &InferenceLatencyStats::default(),
+        Some("req-failed"),
+        Some(2),
+        4,
+    )
+    .unwrap();
+    assert_eq!(metrics["retry_of"], "req-failed");
+    assert_eq!(metrics["retry_index"], 2);
+    assert_eq!(metrics["interaction_round_id"], "round:req-new");
+}
+
+/// An ordinary (non-retry) request keeps both retry fields null, so a plain
+/// turn's sampler events never fabricate a retry chain.
+#[test]
+fn ordinary_request_events_have_null_retry_fields() {
+    let detail = sampler_detail_event(
+        "s",
+        Some("t"),
+        "req-plain",
+        CostOutcome::Ok,
+        Some(&usage()),
+        None,
+        None,
+        5,
+    )
+    .unwrap();
+    assert_eq!(detail["retry_of"], serde_json::Value::Null);
+    assert_eq!(detail["retry_index"], serde_json::Value::Null);
+
+    let metrics = sampler_metrics_event(
+        "s",
+        Some("t"),
+        "req-plain",
+        &InferenceLatencyStats::default(),
+        None,
+        None,
+        6,
+    )
+    .unwrap();
+    assert_eq!(metrics["retry_of"], serde_json::Value::Null);
+    assert_eq!(metrics["retry_index"], serde_json::Value::Null);
 }

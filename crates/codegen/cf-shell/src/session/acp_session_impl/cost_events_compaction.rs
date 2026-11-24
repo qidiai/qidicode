@@ -19,9 +19,9 @@
 //! and no secrets.
 //!
 //! Limits (declared, not closed here):
-//! - `parent_request_id` is `None` on the current production path (the
-//!   prefire call site does not have the failing request id in scope); the
-//!   field is plumbed so a later wiring can attach the failed request.
+//! - `parent_request_id` is `None` for prefire/manual paths; the reactive
+//!   context-length path attaches the failed sampler request id so the
+//!   compaction event joins that request's round.
 //! - `usage_source` is `"estimate"` — the compaction raw-stream path never
 //!   joins provider usage, so no provider-accounted usage is claimed.
 

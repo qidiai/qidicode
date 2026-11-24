@@ -1767,6 +1767,12 @@ impl SessionActor {
         let mut loop_index: u32 = 0;
         let mut todo_gate_fires: u32 = 0;
         let mut auth_retry_schedule = AuthRetrySchedule::new();
+        // Retry linkage for the next sampler request: `Some` right after a
+        // shell-visible recovery (compaction / auth refresh) decided a
+        // resubmit, `None` for an ordinary request. Taken by the
+        // `run_turn_via_sampler` call below; a `Response` outcome leaves it
+        // cleared for the rest of the turn.
+        let mut sampler_retry: Option<SamplerRetryContext> = None;
         let mut turn_span_totals = TurnSpanTotals::default();
         let mut model_fingerprint: Option<String> = None;
         let mut structured_output_retries: u32 = 0;
@@ -1929,15 +1935,22 @@ impl SessionActor {
             );
             let model_timer = std::time::Instant::now();
             let (response, latency, sampler_request_id) =
-                match self.run_turn_via_sampler(request.clone()).await? {
+                match self.run_turn_via_sampler(request.clone(), sampler_retry.take()).await? {
                     SamplerTurnOutcome::Response(r, latency, sampler_request_id) => {
                         (r, latency, sampler_request_id)
                     }
-                    SamplerTurnOutcome::CompactAndResubmit => {
+                    SamplerTurnOutcome::CompactAndResubmit { failed_request_id } => {
                         auth_retry_schedule.reset();
+                        // The resubmitted request retries the failed one: the
+                        // compaction path has no attempt counter, so the first
+                        // (and only) resubmit is index 1.
+                        sampler_retry = Some(SamplerRetryContext {
+                            retry_of: failed_request_id,
+                            retry_index: 1,
+                        });
                         continue;
                     }
-                    SamplerTurnOutcome::RefreshAuthAndResubmit => {
+                    SamplerTurnOutcome::RefreshAuthAndResubmit { failed_request_id } => {
                         if let Some((attempt, delay)) = auth_retry_schedule.next_delay() {
                             let delay_ms = delay.as_millis() as u64;
                             tracing::warn!(
@@ -1962,6 +1975,13 @@ impl SessionActor {
                                 },
                             ))
                             .await;
+                            // The resubmitted request carries the schedule's
+                            // attempt number as its retry index, chaining
+                            // attempt N back to the failed request.
+                            sampler_retry = Some(SamplerRetryContext {
+                                retry_of: failed_request_id,
+                                retry_index: attempt,
+                            });
                             sleep(delay).await;
                             continue;
                         }

@@ -101,6 +101,8 @@ fn sampler_detail_event(
     request_id: &str,
     outcome: CostOutcome,
     usage: Option<&TokenUsage>,
+    retry_of: Option<&str>,
+    retry_index: Option<u32>,
     sequence: u64,
 ) -> Option<serde_json::Value> {
     let task_id = task_id?;
@@ -116,11 +118,11 @@ fn sampler_detail_event(
         "parent_request_id": null,
         "interaction_round_id": interaction_round_id(request_id),
         "sequence": sequence,
-        "retry_index": null,
+        "retry_index": retry_index,
         "attempt_index": null,
         "phase": "sampler",
         "outcome": outcome.as_str(),
-        "retry_of": null,
+        "retry_of": retry_of,
         "duration_ms": null,
         "usage_source": usage.map(|_| "provider"),
         "request_usage": request_usage(usage),
@@ -134,6 +136,8 @@ fn sampler_metrics_event(
     task_id: Option<&str>,
     request_id: &str,
     metrics: &InferenceLatencyStats,
+    retry_of: Option<&str>,
+    retry_index: Option<u32>,
     sequence: u64,
 ) -> Option<serde_json::Value> {
     let task_id = task_id?;
@@ -150,17 +154,23 @@ fn sampler_metrics_event(
         "time_to_first_token_ms": metrics.time_to_first_token_ms,
         "metrics_source": METRICS_SOURCE,
         "provenance": METRICS_PROVENANCE,
+        "retry_of": retry_of,
+        "retry_index": retry_index,
     }))
 }
 
 /// Emit one sampler request's provider usage. Missing task context is skipped
-/// rather than misattributing the request to the session.
+/// rather than misattributing the request to the session. `retry_of` /
+/// `retry_index` link a resubmitted request back to the failed attempt it
+/// retries; both stay `null` on an ordinary (non-retry) request.
 pub(super) fn emit_sampler_detail(
     session_id: &str,
     task_id: Option<&str>,
     request_id: &str,
     outcome: CostOutcome,
     usage: Option<&TokenUsage>,
+    retry_of: Option<&str>,
+    retry_index: Option<u32>,
 ) {
     let Some(event) = sampler_detail_event(
         session_id,
@@ -168,6 +178,8 @@ pub(super) fn emit_sampler_detail(
         request_id,
         outcome,
         usage,
+        retry_of,
+        retry_index,
         next_sequence(),
     ) else {
         tracing::warn!(
@@ -181,15 +193,25 @@ pub(super) fn emit_sampler_detail(
 }
 
 /// Emit the sampler's aggregate HTTP-attempt metrics for one logical request.
+/// `retry_of` / `retry_index` mirror [`emit_sampler_detail`]'s linkage so a
+/// resubmitted request's metrics row chains to the failed attempt.
 pub(super) fn emit_sampler_metrics(
     session_id: &str,
     task_id: Option<&str>,
     request_id: &str,
     metrics: &InferenceLatencyStats,
+    retry_of: Option<&str>,
+    retry_index: Option<u32>,
 ) {
-    let Some(event) =
-        sampler_metrics_event(session_id, task_id, request_id, metrics, next_sequence())
-    else {
+    let Some(event) = sampler_metrics_event(
+        session_id,
+        task_id,
+        request_id,
+        metrics,
+        retry_of,
+        retry_index,
+        next_sequence(),
+    ) else {
         tracing::warn!(
             session_id,
             request_id,

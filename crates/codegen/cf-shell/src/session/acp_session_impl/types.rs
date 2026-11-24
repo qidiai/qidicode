@@ -24,6 +24,18 @@ pub(crate) enum SamplerFailureRecovery {
     RefreshAuthAndResubmit,
 }
 
+/// Retry linkage carried by the sampler request that resubmits a failed one.
+/// `retry_of` names the failed request this attempt retries; `retry_index` is
+/// the 1-based attempt number within the current recovery incident (auth
+/// refresh or compaction resubmit). Both land on the resubmitted request's
+/// own sampler events so the ledger can chain attempt → original, while the
+/// request keeps opening its own interaction round.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SamplerRetryContext {
+    pub retry_of: String,
+    pub retry_index: u32,
+}
+
 /// Outcome of a single turn attempt via the sampler-based path.
 /// `CompactAndResubmit` short-circuits the outer turn loop with
 /// `continue` (the turn driver re-builds the request from the latest
@@ -38,9 +50,13 @@ pub(crate) enum SamplerTurnOutcome {
         Box<cf_sampler::InferenceLatencyStats>,
         String,
     ),
-    CompactAndResubmit,
-    /// Auth recovery succeeded; the outer loop should retry once.
-    RefreshAuthAndResubmit,
+    /// Compaction ran; carries the sampler `request_id` that failed so the
+    /// resubmitted request can record `retry_of` against it.
+    CompactAndResubmit { failed_request_id: String },
+    /// Auth recovery succeeded; carries the sampler `request_id` that failed
+    /// so the resubmitted request can record `retry_of` against it. The outer
+    /// loop should retry once.
+    RefreshAuthAndResubmit { failed_request_id: String },
 }
 
 /// Outcome of `process_conversation_turn`, distinguishing normal completion from cancellation.

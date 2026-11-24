@@ -63,6 +63,58 @@ fn fingerprint_prefix(items: &[ConversationItem]) -> u64 {
     }
     h.finish()
 }
+/// Build the per-request cost context for one compaction request: the current
+/// prompt's task id plus, when the compaction was triggered by a failed
+/// sampler request, that request as `parent_request_id`. The cost event then
+/// joins `round:<parent_request_id>` — the same interaction-round key the
+/// failed request's own sampler events carry — via
+/// `interaction_round_id(parent)`. Callers without a failing request in scope
+/// (manual `/compact`, prefire pass-1, model-switch, preflight overflow) pass
+/// `None`; a fabricated parent would corrupt the round linkage.
+fn compaction_cost_context(
+    task_id: Option<String>,
+    parent_request_id: Option<&str>,
+) -> crate::session::acp_session::payload_accounting::CompactionCostContext {
+    crate::session::acp_session::payload_accounting::CompactionCostContext {
+        task_id,
+        parent_request_id: parent_request_id.map(str::to_string),
+    }
+}
+#[cfg(test)]
+mod compaction_cost_context_tests {
+    use super::compaction_cost_context;
+
+    /// A reactive compaction (triggered by a failed sampler request) joins
+    /// that request's interaction round: the cost event's round field is
+    /// derived from the parent exactly like the failed request's own sampler
+    /// events (`round:<parent_request_id>`).
+    #[test]
+    fn parent_request_joins_its_round() {
+        let ctx = compaction_cost_context(Some("task-1".to_string()), Some("req-failed"));
+        assert_eq!(ctx.parent_request_id.as_deref(), Some("req-failed"));
+        assert_eq!(
+            ctx.parent_request_id
+                .as_deref()
+                .map(super::super::cost_events::interaction_round_id),
+            Some("round:req-failed".to_string()),
+        );
+    }
+
+    /// Without a failing request in scope (manual `/compact`, prefire pass-1,
+    /// model-switch, preflight overflow) the compaction opens no round — the
+    /// parent is never fabricated.
+    #[test]
+    fn no_parent_leaves_round_null() {
+        let ctx = compaction_cost_context(Some("task-1".to_string()), None);
+        assert_eq!(ctx.parent_request_id, None);
+        assert_eq!(
+            ctx.parent_request_id
+                .as_deref()
+                .map(super::super::cost_events::interaction_round_id),
+            None,
+        );
+    }
+}
 /// Outcome of a background prefire pass-1 run, recorded on the
 /// `session.prefire_pass1` span as `compaction_prefire_outcome`.
 /// [`PrefireOutcome::as_str`] values are stable telemetry keys
@@ -168,11 +220,20 @@ impl SessionActor {
     /// calls `generate_session_compact` directly). Returns `None` on any error
     /// so callers fall back to single-pass.
     ///
+    /// `parent_request_id` is the failed sampler request that triggered the
+    /// enclosing compaction (None for the background prefire pass-1, which has
+    /// no failing request in scope); the cost event joins
+    /// `round:<parent_request_id>` when present.
+    ///
     /// Agent `RefCell` borrows are only taken for synchronous snapshots (never
     /// held across `.await`). Prefire is `spawn_local` on the same LocalSet as
     /// the turn loop; a long-lived borrow would race with turn/compact/cancel
     /// and panic on double-borrow.
-    async fn two_pass_sample(&self, history: Vec<ConversationItem>) -> Option<CompactOutput> {
+    async fn two_pass_sample(
+        &self,
+        history: Vec<ConversationItem>,
+        parent_request_id: Option<&str>,
+    ) -> Option<CompactOutput> {
         let sampling_config = self.reconstruct_full_config().await;
         let client = match self.prepare_chat_completion(false).await {
             Ok(c) => c,
@@ -199,15 +260,15 @@ impl SessionActor {
             )
         };
         // task 关联：当前运行 prompt 的 id（缺失则成本事件 fail-closed
-        // 跳过并 warn）。parent_request_id 在当前 prefire 路径不可见——
-        // 传 None，不伪造。
+        // 跳过并 warn）。parent_request_id 来自调用方——prefire pass1 传
+        // None（无失败请求在场），reactive 压缩传失败请求 id。
         let cost_context = crate::session::acp_session::payload_accounting::CompactionCostContext {
             task_id: self
                 .current_prompt_id
                 .lock()
                 .ok()
                 .and_then(|task_id| task_id.clone()),
-            parent_request_id: None,
+            parent_request_id: parent_request_id.map(str::to_string),
         };
         match generate_session_compact(
             history,
@@ -321,7 +382,7 @@ impl SessionActor {
         let prompt = build_two_pass_compaction_prompt(None);
         let pass1_history = build_two_pass_pass1_history(&prefix_prepared, &prompt);
         let started = std::time::Instant::now();
-        let out = self.two_pass_sample(pass1_history).await;
+        let out = self.two_pass_sample(pass1_history, None).await;
         let pass1_latency_ms = started.elapsed().as_millis() as u64;
         let attempted = |outcome: PrefireOutcome, note1_chars: Option<usize>| PrefirePass1Run {
             outcome,
@@ -370,6 +431,7 @@ impl SessionActor {
         &self,
         user_context: Option<&str>,
         strips_reasoning: bool,
+        parent_request_id: Option<&str>,
     ) -> Option<CompactOutput> {
         if !self.two_pass_active() {
             return None;
@@ -417,7 +479,7 @@ impl SessionActor {
         let pass2_history =
             build_two_pass_pass2_history(prefix, &prepared_tail, &cache.note1, &prompt);
         let started = std::time::Instant::now();
-        let mut out = self.two_pass_sample(pass2_history).await?;
+        let mut out = self.two_pass_sample(pass2_history, parent_request_id).await?;
         if is_degenerate_summary(&out.content) {
             tracing::Span::current().record("compaction_prefire_stale", true);
             tracing::info!(
@@ -630,6 +692,7 @@ impl SessionActor {
                 user_context,
                 None,
                 cf_telemetry::events::CompactionTrigger::Manual,
+                None,
             )
             .await
         {
@@ -826,6 +889,7 @@ impl SessionActor {
         user_context: Option<String>,
         auto_continue: Option<crate::extensions::notification::AutoContinueInfo>,
         trigger: cf_telemetry::events::CompactionTrigger,
+        parent_request_id: Option<String>,
     ) -> Result<(), acp::Error> {
         let tokens_before = self.chat_state_handle.get_total_tokens().await;
         tracing::Span::current().record("compaction_tokens_before", tokens_before as i64);
@@ -1004,15 +1068,16 @@ impl SessionActor {
             .compaction_policy()
             .wall_clock_budget_secs;
         // task 关联：当前运行 prompt 的 id（缺失则成本事件 fail-closed 跳过并
-        // warn）。parent_request_id 在此路径不可见——传 None，不伪造。
-        let cost_context = crate::session::acp_session::payload_accounting::CompactionCostContext {
-            task_id: self
-                .current_prompt_id
+        // warn）。parent_request_id 是触发本次压缩的失败 sampler 请求
+        // （manual / model-switch / preflight 路径不可见，传 None，不伪造）；
+        // 压缩请求据此加入 `round:<parent>`，与失败请求自身的事件同轮。
+        let cost_context = compaction_cost_context(
+            self.current_prompt_id
                 .lock()
                 .ok()
                 .and_then(|task_id| task_id.clone()),
-            parent_request_id: None,
-        };
+            parent_request_id.as_deref(),
+        );
         let sampler = crate::session::helpers::full_replace_compaction::ShellCompactionSampler::new(
             use_short_prompt,
             user_context.clone(),
@@ -1042,7 +1107,11 @@ impl SessionActor {
         let mut request_turns = simplified_messages.clone();
         let mut input_overflow_rejections: u32 = 0;
         let two_pass_output = self
-            .try_two_pass_pass2_apply(user_context.as_deref(), summary_strips_reasoning)
+            .try_two_pass_pass2_apply(
+                user_context.as_deref(),
+                summary_strips_reasoning,
+                parent_request_id.as_deref(),
+            )
             .await;
         let mut compact_summary: Option<String> =
             two_pass_output.as_ref().map(|o| o.content.clone());
@@ -1932,8 +2001,12 @@ impl SessionActor {
             ));
         }
     }
-    /// Compact without auto-continue. The outer turn loop rebuilds and retries.
-    /// Emits telemetry (`auto_compact_fired`) and UI notifications automatically.
+    /// Compact without auto-continue, with no parent request. Kept as the
+    /// thin wrapper for call sites that have no failing request in scope
+    /// (pre-sampling auto-compact, preflight overflow, model-switch); the
+    /// reactive path uses [`Self::run_compact_only_with_parent`] so the
+    /// compaction request joins the failed request's round. Emits telemetry
+    /// (`auto_compact_fired`) and UI notifications automatically.
     #[tracing::instrument(
         name = "session.compact",
         skip_all,
@@ -1951,6 +2024,16 @@ impl SessionActor {
     pub(crate) async fn run_compact_only(
         self: &Arc<Self>,
         trigger_info: AutoCompactTriggerInfo,
+    ) -> Result<(), acp::Error> {
+        self.run_compact_only_with_parent(trigger_info, None).await
+    }
+    /// Compact without auto-continue, attributing the compaction request to
+    /// `parent_request_id` (the failed sampler request that triggered it) when
+    /// present. The outer turn loop rebuilds and retries afterwards.
+    pub(crate) async fn run_compact_only_with_parent(
+        self: &Arc<Self>,
+        trigger_info: AutoCompactTriggerInfo,
+        parent_request_id: Option<&str>,
     ) -> Result<(), acp::Error> {
         use crate::extensions::notification::SessionUpdate as XaiSessionUpdate;
         self.record_compaction_variant();
@@ -1981,6 +2064,7 @@ impl SessionActor {
                 None,
                 None,
                 cf_telemetry::events::CompactionTrigger::Auto,
+                parent_request_id.map(str::to_string),
             )
             .await;
         let elapsed_ms = compact_start.elapsed().as_millis() as i64;

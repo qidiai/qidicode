@@ -892,9 +892,10 @@ impl SessionActor {
 /// caller (`generate_session_compact`) so one compaction request has exactly
 /// one of each.
 ///
-/// `parent_request_id` is `None` on the current production path: the prefire
-/// call site does not have the failing request id in scope, and a fabricated
-/// parent would corrupt the round linkage.
+/// `parent_request_id` is `None` for prefire/manual paths that have no failing
+/// request in scope. The reactive context-length path passes the failed
+/// sampler request id so the compaction joins that request's round; a
+/// fabricated parent would corrupt the linkage.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CompactionCostContext {
     pub task_id: Option<String>,

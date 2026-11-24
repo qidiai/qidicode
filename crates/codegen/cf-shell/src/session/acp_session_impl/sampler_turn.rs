@@ -739,6 +739,7 @@ impl SessionActor {
     pub(crate) async fn handle_sampling_failure(
         self: &Arc<Self>,
         error: cf_sampler::SamplingErrorInfo,
+        failed_request_id: &str,
     ) -> Result<SamplerFailureRecovery, acp::Error> {
         use cf_sampler::SamplingErrorKind;
         if self.should_compact_on_error(&error).await {
@@ -762,7 +763,11 @@ impl SessionActor {
                     context_window: cw,
                     percentage,
                 };
-                self.run_compact_only(trigger_info).await?;
+                // Reactive compaction: the compaction request joins the failed
+                // request's interaction round (`round:<failed_request_id>`)
+                // instead of opening an unlinked one.
+                self.run_compact_only_with_parent(trigger_info, Some(failed_request_id))
+                    .await?;
                 return Ok(SamplerFailureRecovery::CompactAndResubmit);
             }
         }
@@ -1013,14 +1018,22 @@ impl SessionActor {
     /// returns:
     /// * `Ok(SamplerTurnOutcome::Response(_))` - model responded.
     /// * `Ok(SamplerTurnOutcome::CompactAndResubmit)` - compaction
-    ///    ran, the outer turn loop should `continue`.
+    ///    ran, the outer turn loop should `continue`. Carries the failed
+    ///    request id so the resubmit records its retry linkage.
     /// * `Ok(SamplerTurnOutcome::RefreshAuthAndResubmit)` - auth 401
-    ///    recovery succeeded, credentials refreshed, retry once.
+    ///    recovery succeeded, credentials refreshed, retry once. Carries
+    ///    the failed request id for the same reason.
     /// * `Err(acp::Error)` - terminal failure already reported via
     ///    `send_xai_notification(RetryState::Failed)`.
+    ///
+    /// `retry` is `Some` when this call resubmits a request that a
+    /// shell-visible recovery (compaction / auth refresh) replaced: the
+    /// sampler events then carry `retry_of` / `retry_index` chaining back
+    /// to the failed attempt. Ordinary requests pass `None`.
     pub(crate) async fn run_turn_via_sampler(
         self: &Arc<Self>,
         request: ConversationRequest,
+        retry: Option<SamplerRetryContext>,
     ) -> Result<SamplerTurnOutcome, acp::Error> {
         self.prepare_sampler_for_turn().await;
         let stream_drained_rx = {
@@ -1031,6 +1044,10 @@ impl SessionActor {
         let request_id = cf_sampler::RequestId::random();
         let request_id_str = request_id.as_str().to_string();
         let task_id = cost_events::current_task_id(&self.current_prompt_id);
+        let (retry_of, retry_index) = match &retry {
+            Some(ctx) => (Some(ctx.retry_of.as_str()), Some(ctx.retry_index)),
+            None => (None, None),
+        };
         match self
             .sampler_handle
             .submit_and_collect(request_id, request)
@@ -1042,6 +1059,8 @@ impl SessionActor {
                     task_id.as_deref(),
                     &request_id_str,
                     &metrics,
+                    retry_of,
+                    retry_index,
                 );
                 cost_events::emit_sampler_detail(
                     self.session_info.id.0.as_ref(),
@@ -1049,6 +1068,8 @@ impl SessionActor {
                     &request_id_str,
                     cost_events::CostOutcome::Ok,
                     response.usage.as_ref(),
+                    retry_of,
+                    retry_index,
                 );
                 let span = tracing::Span::current();
                 span.record("request_id", request_id_str.as_str());
@@ -1081,10 +1102,12 @@ impl SessionActor {
                     &request_id_str,
                     cost_events::CostOutcome::Error,
                     None,
+                    retry_of,
+                    retry_index,
                 );
                 self.turn_stream_drained.lock().take();
                 let info = cf_sampler::SamplingErrorInfo::from(&rich_err);
-                match self.handle_sampling_failure(info).await? {
+                match self.handle_sampling_failure(info, &request_id_str).await? {
                     SamplerFailureRecovery::CompactAndResubmit => {
                         cost_events::emit_rework(
                             self.session_info.id.0.as_ref(),
@@ -1092,7 +1115,9 @@ impl SessionActor {
                             &request_id_str,
                             cost_events::ReworkKind::CompactionResubmit,
                         );
-                        Ok(SamplerTurnOutcome::CompactAndResubmit)
+                        Ok(SamplerTurnOutcome::CompactAndResubmit {
+                            failed_request_id: request_id_str,
+                        })
                     }
                     SamplerFailureRecovery::RefreshAuthAndResubmit => {
                         cost_events::emit_rework(
@@ -1101,7 +1126,9 @@ impl SessionActor {
                             &request_id_str,
                             cost_events::ReworkKind::AuthRefreshResubmit,
                         );
-                        Ok(SamplerTurnOutcome::RefreshAuthAndResubmit)
+                        Ok(SamplerTurnOutcome::RefreshAuthAndResubmit {
+                            failed_request_id: request_id_str,
+                        })
                     }
                 }
             }
@@ -1298,6 +1325,28 @@ mod tests {
         assert!(
             dropped.iter().all(|td| td.function.name != "web_search"),
             "web_search must be absent from the dropped set (backend search ON): {dropped:?}"
+        );
+    }
+
+    /// Both recovery outcomes carry the failed sampler request id, so the turn
+    /// loop can build the resubmit's `retry_of` linkage without re-deriving it.
+    #[test]
+    fn recovery_outcomes_carry_failed_request_id() {
+        let compact = SamplerTurnOutcome::CompactAndResubmit {
+            failed_request_id: "req-failed".to_string(),
+        };
+        assert!(
+            matches!(&compact, SamplerTurnOutcome::CompactAndResubmit { failed_request_id }
+                if failed_request_id == "req-failed"),
+            "CompactAndResubmit must carry the failed request id"
+        );
+        let auth = SamplerTurnOutcome::RefreshAuthAndResubmit {
+            failed_request_id: "req-401".to_string(),
+        };
+        assert!(
+            matches!(&auth, SamplerTurnOutcome::RefreshAuthAndResubmit { failed_request_id }
+                if failed_request_id == "req-401"),
+            "RefreshAuthAndResubmit must carry the failed request id"
         );
     }
 }
