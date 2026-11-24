@@ -1,10 +1,12 @@
-//! Request-level sampler cost events emitted through the existing unified log.
+//! Request-level sampler and tool-dispatch cost events emitted through the existing unified log.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cf_sampler::InferenceLatencyStats;
 use cf_sampling_types::conversation::TokenUsage;
+use cf_tool_runtime::ToolErrorKind;
+use sha2::{Digest, Sha256};
 
 const DETAIL_EVENT: &str = "harness.task.cost.detail";
 const METRICS_EVENT: &str = "harness.task.cost.sampler_metrics";
@@ -15,6 +17,44 @@ static SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 fn next_sequence() -> u64 {
     SEQUENCE.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Closed outcome vocabulary shared by sampler and tool detail events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CostOutcome {
+    Ok,
+    Error,
+    Cancelled,
+    Timeout,
+}
+
+impl CostOutcome {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Error => "error",
+            Self::Cancelled => "cancelled",
+            Self::Timeout => "timeout",
+        }
+    }
+
+    /// Map typed tool errors without inferring semantics from message text.
+    pub(super) fn from_tool_error_kind(kind: ToolErrorKind) -> Self {
+        match kind {
+            ToolErrorKind::Timeout => Self::Timeout,
+            ToolErrorKind::Cancelled => Self::Cancelled,
+            _ => Self::Error,
+        }
+    }
+
+    /// A logically failed tool output is an error even when dispatch returned `Ok`.
+    pub(super) fn from_tool_result(result: &cf_tools::types::output::ToolRunResult) -> Self {
+        if result.output.is_error() {
+            Self::Error
+        } else {
+            Self::Ok
+        }
+    }
 }
 
 /// Read the active prompt id without allowing a poisoned mutex to panic the turn.
@@ -46,7 +86,7 @@ fn sampler_detail_event(
     session_id: &str,
     task_id: Option<&str>,
     request_id: &str,
-    outcome: &str,
+    outcome: CostOutcome,
     usage: Option<&TokenUsage>,
     sequence: u64,
 ) -> Option<serde_json::Value> {
@@ -65,13 +105,48 @@ fn sampler_detail_event(
         "retry_index": null,
         "attempt_index": null,
         "phase": "sampler",
-        "outcome": outcome,
+        "outcome": outcome.as_str(),
         "retry_of": null,
         "duration_ms": null,
         "usage_source": usage.map(|_| "provider"),
         "request_usage": request_usage(usage),
         "tool_name": null,
         "receipt_hash": null,
+    }))
+}
+
+fn tool_detail_event(
+    session_id: &str,
+    task_id: Option<&str>,
+    tool_call_id: &str,
+    tool_name: &str,
+    outcome: CostOutcome,
+    duration_ms: u64,
+    receipt: &[u8],
+    sequence: u64,
+) -> Option<serde_json::Value> {
+    let task_id = task_id?;
+    Some(serde_json::json!({
+        "event": DETAIL_EVENT,
+        "schema_version": 1,
+        "event_id": format!("tool:{tool_call_id}:tool:{sequence}"),
+        "session_id": session_id,
+        "task_id": task_id,
+        "request_id": null,
+        "tool_call_id": tool_call_id,
+        "observation_id": null,
+        "parent_request_id": null,
+        "sequence": sequence,
+        "retry_index": null,
+        "attempt_index": null,
+        "phase": "tool",
+        "outcome": outcome.as_str(),
+        "retry_of": null,
+        "duration_ms": duration_ms,
+        "usage_source": null,
+        "request_usage": request_usage(None),
+        "tool_name": tool_name,
+        "receipt_hash": format!("{:x}", Sha256::digest(receipt)),
     }))
 }
 
@@ -104,7 +179,7 @@ pub(super) fn emit_sampler_detail(
     session_id: &str,
     task_id: Option<&str>,
     request_id: &str,
-    outcome: &str,
+    outcome: CostOutcome,
     usage: Option<&TokenUsage>,
 ) {
     let Some(event) = sampler_detail_event(
@@ -119,6 +194,37 @@ pub(super) fn emit_sampler_detail(
             session_id,
             request_id,
             "skipping sampler cost detail: current task id unavailable"
+        );
+        return;
+    };
+    cf_telemetry::unified_log::info(DETAIL_EVENT, Some(session_id), Some(event));
+}
+
+/// Emit one completed tool dispatch. Only the receipt hash is retained.
+pub(super) fn emit_tool_detail(
+    session_id: &str,
+    task_id: Option<&str>,
+    tool_call_id: &str,
+    tool_name: &str,
+    outcome: CostOutcome,
+    duration_ms: u64,
+    receipt: &[u8],
+) {
+    let Some(event) = tool_detail_event(
+        session_id,
+        task_id,
+        tool_call_id,
+        tool_name,
+        outcome,
+        duration_ms,
+        receipt,
+        next_sequence(),
+    ) else {
+        tracing::warn!(
+            session_id,
+            tool_call_id,
+            tool_name,
+            "skipping tool cost detail: current task id unavailable"
         );
         return;
     };
@@ -148,6 +254,7 @@ pub(super) fn emit_sampler_metrics(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cf_tools::types::output::{GrepSearchOutput, ToolOutput as ToolsToolOutput, ToolRunResult};
     use std::collections::HashSet;
 
     fn usage() -> TokenUsage {
@@ -157,6 +264,20 @@ mod tests {
             completion_tokens: 17,
             total_tokens: 118,
             reasoning_tokens: 5,
+        }
+    }
+
+    fn tool_result(exit_code: i32) -> ToolRunResult {
+        ToolRunResult {
+            output: ToolsToolOutput::GrepSearch(GrepSearchOutput {
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+                exit_code,
+                match_count: 0,
+                file_matches: Vec::new(),
+            }),
+            prompt_text: "receipt".to_string(),
+            effective_tool_name: None,
         }
     }
 
@@ -173,7 +294,8 @@ mod tests {
 
     #[test]
     fn event_ids_use_request_phase_and_sequence() {
-        let detail = sampler_detail_event("s", Some("t"), "r", "ok", Some(&usage()), 7).unwrap();
+        let detail =
+            sampler_detail_event("s", Some("t"), "r", CostOutcome::Ok, Some(&usage()), 7).unwrap();
         assert_eq!(detail["event_id"], "req:r:sampler:7");
         assert_eq!(detail["event"], DETAIL_EVENT);
         assert_eq!(detail["msg"], serde_json::Value::Null);
@@ -201,7 +323,8 @@ mod tests {
 
     #[test]
     fn provider_usage_is_mapped_without_reasoning_tokens() {
-        let event = sampler_detail_event("s", Some("t"), "r", "ok", Some(&usage()), 1).unwrap();
+        let event =
+            sampler_detail_event("s", Some("t"), "r", CostOutcome::Ok, Some(&usage()), 1).unwrap();
         assert_eq!(event["usage_source"], "provider");
         assert_eq!(
             event["request_usage"],
@@ -216,7 +339,8 @@ mod tests {
 
     #[test]
     fn missing_usage_and_ttft_remain_null() {
-        let detail = sampler_detail_event("s", Some("t"), "r", "error", None, 1).unwrap();
+        let detail =
+            sampler_detail_event("s", Some("t"), "r", CostOutcome::Error, None, 1).unwrap();
         assert_eq!(detail["usage_source"], serde_json::Value::Null);
         assert_eq!(
             detail["request_usage"],
@@ -247,7 +371,9 @@ mod tests {
 
     #[test]
     fn missing_task_id_is_never_synthesized() {
-        assert!(sampler_detail_event("session-only", None, "r", "ok", None, 1).is_none());
+        assert!(
+            sampler_detail_event("session-only", None, "r", CostOutcome::Ok, None, 1).is_none()
+        );
         assert!(
             sampler_metrics_event(
                 "session-only",
@@ -255,6 +381,19 @@ mod tests {
                 "r",
                 &InferenceLatencyStats::default(),
                 2,
+            )
+            .is_none()
+        );
+        assert!(
+            tool_detail_event(
+                "session-only",
+                None,
+                "call-1",
+                "read_file",
+                CostOutcome::Ok,
+                3,
+                b"receipt",
+                4,
             )
             .is_none()
         );
@@ -278,7 +417,8 @@ mod tests {
 
     #[test]
     fn events_contain_only_cost_metadata() {
-        let detail = sampler_detail_event("s", Some("t"), "r", "ok", Some(&usage()), 1).unwrap();
+        let detail =
+            sampler_detail_event("s", Some("t"), "r", CostOutcome::Ok, Some(&usage()), 1).unwrap();
         assert_eq!(
             sorted_keys(&detail),
             vec![
@@ -334,5 +474,102 @@ mod tests {
             ]
         );
         assert_eq!(metrics["time_to_first_token_ms"], 42);
+    }
+
+    #[test]
+    fn tool_detail_has_stable_schema_null_usage_duration_and_receipt_hash() {
+        let event = tool_detail_event(
+            "session-1",
+            Some("task-1"),
+            "call-1",
+            "read_file",
+            CostOutcome::Timeout,
+            42,
+            b"abc",
+            7,
+        )
+        .unwrap();
+        assert_eq!(event["event"], DETAIL_EVENT);
+        assert_eq!(event["schema_version"], 1);
+        assert_eq!(event["event_id"], "tool:call-1:tool:7");
+        assert_eq!(event["session_id"], "session-1");
+        assert_eq!(event["task_id"], "task-1");
+        assert_eq!(event["tool_call_id"], "call-1");
+        assert_eq!(event["tool_name"], "read_file");
+        assert_eq!(event["sequence"], 7);
+        assert_eq!(event["phase"], "tool");
+        assert_eq!(event["outcome"], "timeout");
+        assert_eq!(event["duration_ms"], 42);
+        assert_eq!(
+            event["receipt_hash"],
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        for field in [
+            "request_id",
+            "observation_id",
+            "parent_request_id",
+            "retry_index",
+            "attempt_index",
+            "retry_of",
+            "usage_source",
+        ] {
+            assert_eq!(event[field], serde_json::Value::Null, "{field}");
+        }
+        assert_eq!(
+            event["request_usage"],
+            serde_json::json!({
+                "input_tokens": null,
+                "cached_input_tokens": null,
+                "output_tokens": null,
+                "total_tokens": null,
+            })
+        );
+    }
+
+    #[test]
+    fn tool_detail_hash_does_not_include_raw_receipt_text() {
+        let receipt = b"sensitive tool output must stay out of the event";
+        let event = tool_detail_event(
+            "s",
+            Some("t"),
+            "call-1",
+            "bash",
+            CostOutcome::Ok,
+            1,
+            receipt,
+            2,
+        )
+        .unwrap();
+        let serialized = serde_json::to_string(&event).unwrap();
+        assert!(!serialized.contains(std::str::from_utf8(receipt).unwrap()));
+        assert!(serialized.contains(event["receipt_hash"].as_str().unwrap()));
+    }
+
+    #[test]
+    fn tool_outcomes_are_typed_and_complete() {
+        assert_eq!(CostOutcome::Ok.as_str(), "ok");
+        assert_eq!(CostOutcome::Error.as_str(), "error");
+        assert_eq!(CostOutcome::Cancelled.as_str(), "cancelled");
+        assert_eq!(CostOutcome::Timeout.as_str(), "timeout");
+        assert_eq!(
+            CostOutcome::from_tool_error_kind(ToolErrorKind::Timeout),
+            CostOutcome::Timeout
+        );
+        assert_eq!(
+            CostOutcome::from_tool_error_kind(ToolErrorKind::Cancelled),
+            CostOutcome::Cancelled
+        );
+        assert_eq!(
+            CostOutcome::from_tool_error_kind(ToolErrorKind::Execution),
+            CostOutcome::Error
+        );
+        assert_eq!(
+            CostOutcome::from_tool_result(&tool_result(0)),
+            CostOutcome::Ok
+        );
+        assert_eq!(
+            CostOutcome::from_tool_result(&tool_result(2)),
+            CostOutcome::Error
+        );
     }
 }

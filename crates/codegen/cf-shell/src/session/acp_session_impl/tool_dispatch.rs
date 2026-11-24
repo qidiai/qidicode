@@ -14,6 +14,7 @@ pub(super) async fn dispatch_tool(
     workspace_ops: &cf_workspace::WorkspaceOps,
     prepared: &PreparedToolCall,
     session_id: &str,
+    task_id: Option<&str>,
 ) -> Result<ToolRunResult, cf_tool_runtime::ToolError> {
     tracing::debug!(
         tool = %prepared.tool_name,
@@ -22,14 +23,36 @@ pub(super) async fn dispatch_tool(
         mode = "local",
         "dispatch_tool"
     );
-    workspace_ops
+    let started = std::time::Instant::now();
+    let result = workspace_ops
         .call_tool(
             &prepared.tool_name,
             prepared.parsed_args.clone(),
             &prepared.tool_call_id.0,
             Some(session_id),
         )
-        .await
+        .await;
+    let duration_ms = started.elapsed().as_millis() as u64;
+    let (outcome, receipt) = match &result {
+        Ok(tool_result) => (
+            cost_events::CostOutcome::from_tool_result(tool_result),
+            tool_result.prompt_text.as_bytes(),
+        ),
+        Err(err) => (
+            cost_events::CostOutcome::from_tool_error_kind(err.kind),
+            err.detail.as_bytes(),
+        ),
+    };
+    cost_events::emit_tool_detail(
+        session_id,
+        task_id,
+        &prepared.tool_call_id.0,
+        &prepared.tool_name,
+        outcome,
+        duration_ms,
+        receipt,
+    );
+    result
 }
 
 /// First string-valued argument among `keys`, in priority order.

@@ -3,8 +3,6 @@
 //! recovery, and per-response usage recording.
 use super::*;
 
-#[path = "cost_events.rs"]
-mod cost_events;
 /// Auth-failure detector for tool errors. Matches strictly on HTTP 401
 /// when the error carries a structured status code, mirroring
 /// `SamplingError::is_auth_error` in xai-grok-sampling-types: 403 is
@@ -1049,7 +1047,7 @@ impl SessionActor {
                     self.session_info.id.0.as_ref(),
                     task_id.as_deref(),
                     &request_id_str,
-                    "ok",
+                    cost_events::CostOutcome::Ok,
                     response.usage.as_ref(),
                 );
                 let span = tracing::Span::current();
@@ -1080,7 +1078,7 @@ impl SessionActor {
                     self.session_info.id.0.as_ref(),
                     task_id.as_deref(),
                     &request_id_str,
-                    "error",
+                    cost_events::CostOutcome::Error,
                     None,
                 );
                 self.turn_stream_drained.lock().take();
