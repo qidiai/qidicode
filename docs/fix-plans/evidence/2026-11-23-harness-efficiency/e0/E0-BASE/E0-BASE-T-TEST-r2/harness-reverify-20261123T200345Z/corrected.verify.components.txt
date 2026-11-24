@@ -1,0 +1,3 @@
+original_verify_rc=1
+cwd_rc=0 cargo_rc=0 manifest_rc=0 diff_rc=1 path_extract_rc=0 paths_rc=0 snapshot_match_rc=0
+evidence_unchanged_rc=0 evidence_check_rc=0

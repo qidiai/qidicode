@@ -1,0 +1,17 @@
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/after.manifest.sha256 237 1795453649
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/allowed.paths 13 1795453649
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/changed.paths 0 1795453649
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/cli-wall-clock.txt 42 1795453643
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/cli.exit-code.txt 2 1795453643
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/cli.stderr.txt 0 1795453631
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/cli.stdout.txt 67 1795453642
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/model-agent.json 436 1795453643
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/path.diff 326 1795453649
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/session-summary-paths.txt 332 1795453643
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/tree.diff 0 1795453649
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/verify-end-utc.txt 21 1795453649
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/verify.components.txt 34 1795453649
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/verify.exit-code.txt 2 1795453649
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/verify.stderr.txt 315 1795453648
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/verify.stdout.txt 419 1795453648
+G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r1/wall.seconds.txt 3 1795453649

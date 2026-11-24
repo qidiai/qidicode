@@ -1,0 +1,14 @@
+{
+  "run_id": "E0-BASE-T-TEST-r2",
+  "task_id": "T-TEST",
+  "mode": "external_fixture_reverify_no_model",
+  "original_verify_rc": 1,
+  "corrected_verify_rc": 0,
+  "cargo_rc": 0,
+  "manifest_diff_rc": 1,
+  "paths_rc": 0,
+  "fixture_snapshot_match_rc": 0,
+  "parser_rc": null,
+  "export_rc": null,
+  "original_evidence_check_rc": 0
+}

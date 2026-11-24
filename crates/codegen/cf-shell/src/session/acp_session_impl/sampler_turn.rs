@@ -2,6 +2,9 @@
 //! facts/gates and retry, sampler config reconstruction, sampling-failure
 //! recovery, and per-response usage recording.
 use super::*;
+
+#[path = "cost_events.rs"]
+mod cost_events;
 /// Auth-failure detector for tool errors. Matches strictly on HTTP 401
 /// when the error carries a structured status code, mirroring
 /// `SamplingError::is_auth_error` in xai-grok-sampling-types: 403 is
@@ -1029,12 +1032,26 @@ impl SessionActor {
         };
         let request_id = cf_sampler::RequestId::random();
         let request_id_str = request_id.as_str().to_string();
+        let task_id = cost_events::current_task_id(&self.current_prompt_id);
         match self
             .sampler_handle
             .submit_and_collect(request_id, request)
             .await
         {
             Ok((response, metrics)) => {
+                cost_events::emit_sampler_metrics(
+                    self.session_info.id.0.as_ref(),
+                    task_id.as_deref(),
+                    &request_id_str,
+                    &metrics,
+                );
+                cost_events::emit_sampler_detail(
+                    self.session_info.id.0.as_ref(),
+                    task_id.as_deref(),
+                    &request_id_str,
+                    "ok",
+                    response.usage.as_ref(),
+                );
                 let span = tracing::Span::current();
                 span.record("request_id", request_id_str.as_str());
                 if let Some(ttft) = metrics.time_to_first_token_ms {
@@ -1059,6 +1076,13 @@ impl SessionActor {
                 ))
             }
             Err(rich_err) => {
+                cost_events::emit_sampler_detail(
+                    self.session_info.id.0.as_ref(),
+                    task_id.as_deref(),
+                    &request_id_str,
+                    "error",
+                    None,
+                );
                 self.turn_stream_drained.lock().take();
                 let info = cf_sampler::SamplingErrorInfo::from(&rich_err);
                 match self.handle_sampling_failure(info).await? {

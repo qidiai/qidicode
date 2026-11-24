@@ -1,0 +1,1 @@
+I'll start by exploring the crate structure and the failing tests.

@@ -1,0 +1,17 @@
+0bca66dc175a7ae87abce46de4aa78050280cd207af8ca38afc2f04e0879222b *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/after.manifest.sha256
+fa3fb6f2119e855a22735f8c041264df6ae6ae38c2fec9616b6d85cf09a3ced3 *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/allowed.paths
+3c831857cb9ecce998a99a0373aba2e76228a11d4d9519fb88ce7a9c2fe4629a *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/cargo.stderr.txt
+929578b1471009498089adf669853b71c919cc5ffeb045591dcd8658199ef936 *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/cargo.stdout.txt
+fa3fb6f2119e855a22735f8c041264df6ae6ae38c2fec9616b6d85cf09a3ced3 *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/changed.paths
+851df3921c67a5a5aa480c635ef677feb11058e6997effa2c38abf80e04491d6 *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/corrected.verify.components.txt
+9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/corrected.verify.exit-code.txt
+fd16cdbabf2af6666110eea3e6c8480fce44463fea46a27e0f8ba2aa98f230be *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/original-evidence-check.txt
+6f0d449e2138ba6625066e3e71c7717d350b0ed5ec8848ea74db75d803fbe251 *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/original-evidence.after.sha256
+6f0d449e2138ba6625066e3e71c7717d350b0ed5ec8848ea74db75d803fbe251 *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/original-evidence.before.sha256
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/path.diff
+16510f0e7e1ad8c2b2e162fa5d0f4ca7f93133ba73151574226c74473aeef17a *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/reverify-end-utc.txt
+03547986ad4726eb8feaa113fc57baa6ed651937866d88fb3bc1b9ee613fd0cc *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/reverify-start-utc.txt
+604757c9fe5a503805462dc05418d7f34425559e150d7de21b40a80c75675449 *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/reverify.result.json
+ef24ad03083ca22805a76bae6fb71cc3d8e1f404f57c265284f82460adf2f3c3 *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/run-id.txt
+2ea0dbb026799d5db7c091b7714521a1cf9dfc863929cc5ea7c142292ef00e61 *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/task-id.txt
+536a0ad4d4bc3fe06ee1da46e68b653b8822b295cc5a1d7e13ac2a49f4326be7 *docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-TEST-r2/harness-reverify-20261123T200345Z/tree.diff

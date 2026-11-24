@@ -1,0 +1,1 @@
+auth_mode=api_key_env_placeholder(QIDI_E0_API_KEY); agent_name=recorded from isolated session summary.json; permission_mode=default; cwd=<per-run task_cwd>
