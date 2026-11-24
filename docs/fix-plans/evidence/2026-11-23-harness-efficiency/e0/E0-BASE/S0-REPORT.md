@@ -279,3 +279,13 @@ bash target/tmp/harness-efficiency-plan/reverify_e0.sh T-FEATURE E0-BASE-T-FEATU
 - 实际汇总：T-TEST r2 为 `model_requests=5`、input/cached/output/total=`3986/61184/826/65996`；T-FEATURE r1 为 `7`、`4238/89088/1443/94769`，二者 `usage_source=cli.stdout.usage`。
 - `test_collect_e0.py` 共 7 项通过，覆盖 updates 优先级、CLI modelUsage/num_turns 回退、部分 token 回退、缺失不为 0、真实 0、无 session 回退和混合 provenance。
 - 重新生成的 `e0-summary.jsonl` 保留四个 run；旧 r1 与 T-SYMBOL 行逐字段不变，旧 r1 仍为 `invalid/blocked_permission`。
+
+### 8.9 S3a instrumentation smoke 与 per-run binary 指纹收口
+
+2026-11-24 使用新构建 `qidi 0.1.220-alpha.4 (bd985840) [alpha]`（SHA256 `56b7cf459b244bf8e3bae8af24ee1d266611cffab8b886645455c7d1079413fd`）执行 `E0-BASE-T-TEST-r3`。该 run 的真实 `qidi-home/logs/unified.jsonl` 落盘 **5 条 `harness.task.cost.detail`（均为 `phase=sampler`、`outcome=ok`、`usage_source=provider`）与 5 条 `harness.task.cost.sampler_metrics`**；session 为 `01a20b29-fcd1-7bd2-b402-5e9f45056646`，task 为 `9573208a-f045-4c95-a515-4d887d82f296`，5 个 request 的 detail/metrics 身份一一对应，`attempts_total` 均为 1。
+
+collector 正确聚合出 `model_requests=5`、`http_attempts=5`、`retry_count=0`、`attempt_accounting=aggregate`；逐 request usage 合计 input/cached/output/total = `64198/49920/825/65023`。业务 CLI、fixture `cargo test`、路径集合与仓库边界均通过，因此 `success=true`、`cli_exit_code=0`、`verify_exit_code=0`、`repo_guard_passed=true`；ack 契约仍为 `ack_no_sandbox_used=true`、`ack_rc=0`、`sandbox_enforced=false`、`filesystem_isolation=false`。
+
+**样本判定：** `E0-BASE-T-TEST-r3` 只是 S3a instrumentation smoke，**不计入 E0-BASE 15 run**。原 E0-BASE arm 固定的是旧 binary `qidi 0.1.220-alpha.4 (ac616221) [alpha]` / SHA256 `a4f39afb8d69d1e74c0889084effa1b9abf799f457bafb22db098384d123e5b5`；r3 的 per-run 指纹为 `bd985840` / `56b7cf…13fd`，与 arm baseline 不同。故 summary 保留真实业务成功，但记录 `run_status=invalid`、`block_reason=binary_drift`，不能作为有效 E0-BASE 样本。**新 baseline 必须开新 arm，并固定使用 `bd985840` binary。**
+
+harness/collector 同步收口：`run_e0.sh` 为每个新 run 直接记录 `$QIDI_BIN --version` 与 `sha256sum "$QIDI_BIN"`；collector 优先读 per-run `binary.sha256`/`binary-version.txt` 并记录 provenance，只有旧 run 才回退 arm 级指纹。r3 已补写这两份 per-run 证据。`test_collect_e0.py` 18 项通过，覆盖 per-run 优先、drift 判定、同指纹不漂移与 legacy 回退。重新生成的 docs `e0-summary.jsonl` 前四行与修改前逐字节一致；四行合并文件的 SHA256 在修改前后均为 `540ba748ca9c702c280846d20836274e9a002e78d48d345cae2eaba998b93d49`。
