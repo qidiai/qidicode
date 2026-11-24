@@ -1086,9 +1086,21 @@ impl SessionActor {
                 let info = cf_sampler::SamplingErrorInfo::from(&rich_err);
                 match self.handle_sampling_failure(info).await? {
                     SamplerFailureRecovery::CompactAndResubmit => {
+                        cost_events::emit_rework(
+                            self.session_info.id.0.as_ref(),
+                            task_id.as_deref(),
+                            &request_id_str,
+                            cost_events::ReworkKind::CompactionResubmit,
+                        );
                         Ok(SamplerTurnOutcome::CompactAndResubmit)
                     }
                     SamplerFailureRecovery::RefreshAuthAndResubmit => {
+                        cost_events::emit_rework(
+                            self.session_info.id.0.as_ref(),
+                            task_id.as_deref(),
+                            &request_id_str,
+                            cost_events::ReworkKind::AuthRefreshResubmit,
+                        );
                         Ok(SamplerTurnOutcome::RefreshAuthAndResubmit)
                     }
                 }

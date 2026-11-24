@@ -210,6 +210,15 @@ pub(super) use cost_events_tool::{
     denial_code_for_tool_loop, emit_tool_denied, emit_tool_detail, emit_tool_proposed,
 };
 
+// Module assembly: the shell-visible fallback/rework events (compaction /
+// auth-refresh resubmit) live in the `cost_events_recovery` child module.
+// Re-export its entry point and closed vocabularies here so callers keep
+// addressing them as `cost_events::emit_rework` / `cost_events::ReworkKind` —
+// the split is invisible at every call site.
+#[path = "cost_events_recovery.rs"]
+mod cost_events_recovery;
+pub(super) use cost_events_recovery::{ReworkKind, emit_rework};
+
 #[cfg(test)]
 #[path = "cost_events_tests.rs"]
 mod tests;
