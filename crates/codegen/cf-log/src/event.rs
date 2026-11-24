@@ -83,6 +83,12 @@ pub struct LogEvent {
     pub observation_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_request_id: Option<String>,
+    /// Interaction round this event belongs to.
+    ///
+    /// Required (non-blank) for `sampler`, `tool`, `retry` and `fallback`
+    /// phases; optional for `compaction` and `system`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interaction_round_id: Option<String>,
     /// Monotonic per-process sequence number; must be greater than zero.
     pub sequence: u64,
     /// Dotted event name, e.g. `request.started`.
@@ -106,3 +112,31 @@ impl LogEvent {
         &self.extra
     }
 }
+
+/// Names owned by the [`LogEvent`] envelope.
+///
+/// A reserved name must never appear inside [`LogEvent::extra`]; validation
+/// reports [`crate::ValidationIssueKind::ReservedField`] as an error for any
+/// collision. Unknown non-reserved fields are preserved as warnings.
+pub const RESERVED_FIELDS: &[&str] = &[
+    "schema_version",
+    "event_id",
+    "ts",
+    "level",
+    "source",
+    "pid",
+    "boot_id",
+    "binary_version",
+    "session_id",
+    "task_id",
+    "request_id",
+    "tool_call_id",
+    "observation_id",
+    "parent_request_id",
+    "interaction_round_id",
+    "sequence",
+    "event",
+    "phase",
+    "outcome",
+    "ctx",
+];

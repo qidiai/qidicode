@@ -8,7 +8,7 @@ use chrono::DateTime;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::event::{CURRENT_SCHEMA_VERSION, LogEvent, LogPhase};
+use crate::event::{CURRENT_SCHEMA_VERSION, LogEvent, LogPhase, RESERVED_FIELDS};
 
 /// How severe a [`ValidationIssue`] is for readers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -34,6 +34,7 @@ pub enum ValidationIssueKind {
     MissingAssociationId,
     InvalidToken,
     UnknownField,
+    ReservedField,
 }
 
 /// A single, structured validation finding.
@@ -86,7 +87,9 @@ impl LogEvent {
     ///
     /// Returns every issue found; an empty vector means the event is valid.
     /// Unknown top-level fields are reported as [`IssueSeverity::Warning`] and
-    /// remain available in [`LogEvent::extra`].
+    /// remain available in [`LogEvent::extra`]; names in
+    /// [`RESERVED_FIELDS`] colliding with the envelope are
+    /// [`IssueSeverity::Error`] instead.
     pub fn validate(&self) -> Vec<ValidationIssue> {
         let mut issues = Vec::new();
 
@@ -157,7 +160,9 @@ impl LogEvent {
             ));
         }
 
+        self.validate_optional_ids(&mut issues);
         self.validate_phase_association(&mut issues);
+        self.validate_interaction_round(&mut issues);
 
         if self.ctx.is_object() {
             check_token_values(&self.ctx, "ctx", &mut issues);
@@ -171,15 +176,64 @@ impl LogEvent {
         }
 
         for (key, value) in &self.extra {
-            issues.push(ValidationIssue::warning(
-                ValidationIssueKind::UnknownField,
-                key.clone(),
-                "unknown top-level field preserved in `extra`",
-                Some(value.clone()),
-            ));
+            if RESERVED_FIELDS.contains(&key.as_str()) {
+                issues.push(ValidationIssue::error(
+                    ValidationIssueKind::ReservedField,
+                    key.clone(),
+                    "reserved envelope field must not appear in `extra`",
+                    Some(value.clone()),
+                ));
+            } else {
+                issues.push(ValidationIssue::warning(
+                    ValidationIssueKind::UnknownField,
+                    key.clone(),
+                    "unknown top-level field preserved in `extra`",
+                    Some(value.clone()),
+                ));
+            }
         }
 
         issues
+    }
+
+    /// Optional association ids must not be present-but-blank.
+    fn validate_optional_ids(&self, issues: &mut Vec<ValidationIssue>) {
+        let optional = [
+            ("request_id", self.request_id.as_deref()),
+            ("tool_call_id", self.tool_call_id.as_deref()),
+            ("observation_id", self.observation_id.as_deref()),
+            ("parent_request_id", self.parent_request_id.as_deref()),
+            ("interaction_round_id", self.interaction_round_id.as_deref()),
+        ];
+        for (path, value) in optional {
+            match value {
+                Some(id) if id.trim().is_empty() => issues.push(ValidationIssue::error(
+                    ValidationIssueKind::EmptyField,
+                    path,
+                    "must not be blank when present",
+                    Some(Value::String(id.to_owned())),
+                )),
+                _ => {}
+            }
+        }
+    }
+
+    fn validate_interaction_round(&self, issues: &mut Vec<ValidationIssue>) {
+        let required = matches!(
+            self.phase,
+            LogPhase::Sampler | LogPhase::Tool | LogPhase::Retry | LogPhase::Fallback
+        );
+        if required && self.interaction_round_id.is_none() {
+            issues.push(ValidationIssue::error(
+                ValidationIssueKind::MissingAssociationId,
+                "interaction_round_id",
+                format!(
+                    "phase `{}` requires `interaction_round_id`",
+                    phase_name(self.phase)
+                ),
+                None,
+            ));
+        }
     }
 
     fn validate_phase_association(&self, issues: &mut Vec<ValidationIssue>) {
@@ -195,15 +249,16 @@ impl LogEvent {
         let Some((field, value)) = required else {
             return;
         };
-        if value.is_some_and(|id| !id.trim().is_empty()) {
-            return;
+        // Present ids (including blank ones, reported above) need no further
+        // phase-level check.
+        if value.is_none() {
+            issues.push(ValidationIssue::error(
+                ValidationIssueKind::MissingAssociationId,
+                field,
+                format!("phase `{}` requires `{field}`", phase_name(self.phase)),
+                None,
+            ));
         }
-        issues.push(ValidationIssue::error(
-            ValidationIssueKind::MissingAssociationId,
-            field,
-            format!("phase `{}` requires `{field}`", phase_name(self.phase)),
-            value.map(|id| Value::String(id.to_owned())),
-        ));
     }
 }
 

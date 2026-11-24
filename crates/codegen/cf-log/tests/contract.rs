@@ -25,6 +25,7 @@ fn base_event() -> LogEvent {
         tool_call_id: None,
         observation_id: None,
         parent_request_id: None,
+        interaction_round_id: Some("round-1".to_owned()),
         sequence: 1,
         event: "request.started".to_owned(),
         phase: LogPhase::Sampler,
@@ -56,6 +57,7 @@ fn log_event_serde_roundtrip_uses_snake_case_enums() {
         "\"source\":\"shell\"",
         "\"phase\":\"sampler\"",
         "\"outcome\":\"ok\"",
+        "\"interaction_round_id\":\"round-1\"",
     ] {
         assert!(json.contains(needle), "missing {needle} in {json}");
     }
@@ -169,7 +171,13 @@ fn phase_requires_association_ids_and_outcome() {
     retry.request_id = Some(String::new());
     assert_eq!(
         issues_of(&retry, ValidationIssueKind::MissingAssociationId).len(),
-        1
+        0,
+        "a present-but-blank id is reported as EmptyField, not MissingAssociationId"
+    );
+    assert_eq!(
+        issues_of(&retry, ValidationIssueKind::EmptyField).len(),
+        1,
+        "blank request_id must be an EmptyField error"
     );
 
     let mut system = base_event();
@@ -242,16 +250,32 @@ fn read_jsonl_reports_line_numbers_without_skipping() {
     assert_eq!(results.len(), 4, "every line produces exactly one result");
 
     let missing_fields = results[0].as_ref().expect_err("missing required fields");
-    assert_eq!(missing_fields.line_no, 1);
-    assert_eq!(missing_fields.kind, ParseIssueKind::InvalidEvent);
+    assert_eq!(
+        missing_fields.line_no, 1,
+        "first broken line must keep its 1-based line number"
+    );
+    assert_eq!(
+        missing_fields.kind,
+        ParseIssueKind::InvalidEvent,
+        "schema mismatch must be classified separately from JSON syntax errors"
+    );
+    assert_eq!(
+        missing_fields.line, "{\"a\":1}\n",
+        "the raw line (including terminator) must be retained"
+    );
 
     let blank = results[1].as_ref().expect_err("blank line");
-    assert_eq!(blank.line_no, 2);
+    assert_eq!(blank.line_no, 2, "blank line keeps line number 2");
     assert_eq!(blank.kind, ParseIssueKind::InvalidJson);
+    assert_eq!(blank.line, "\n", "blank raw line must be retained");
 
     let garbage = results[2].as_ref().expect_err("not JSON");
-    assert_eq!(garbage.line_no, 3);
+    assert_eq!(garbage.line_no, 3, "garbage keeps line number 3");
     assert_eq!(garbage.kind, ParseIssueKind::InvalidJson);
+    assert_eq!(
+        garbage.line, "{nope}\n",
+        "garbage raw line must be retained"
+    );
 
     assert_eq!(results[3].as_ref().expect("valid line"), &valid);
 }
@@ -427,6 +451,129 @@ fn invalid_event_does_not_block_later_valid_event_with_same_key() {
             task_id: "task-1".to_owned(),
             event_id: "evt-1".to_owned(),
         }
+    );
+}
+
+#[test]
+fn interaction_round_id_is_required_for_active_phases() {
+    for phase in [
+        LogPhase::Sampler,
+        LogPhase::Tool,
+        LogPhase::Retry,
+        LogPhase::Fallback,
+    ] {
+        let mut event = base_event();
+        event.phase = phase;
+        event.interaction_round_id = None;
+        if phase == LogPhase::Tool {
+            event.tool_call_id = Some("call-1".to_owned());
+        }
+        let issues = issues_of(&event, ValidationIssueKind::MissingAssociationId);
+        assert_eq!(
+            issues.len(),
+            1,
+            "phase {phase:?} must require interaction_round_id"
+        );
+        assert_eq!(issues[0].path, "interaction_round_id");
+        assert_eq!(issues[0].severity, IssueSeverity::Error);
+    }
+
+    let mut compaction = base_event();
+    compaction.phase = LogPhase::Compaction;
+    compaction.observation_id = Some("obs-1".to_owned());
+    compaction.interaction_round_id = None;
+    assert!(
+        compaction.validate().is_empty(),
+        "compaction may omit interaction_round_id"
+    );
+
+    let mut system = base_event();
+    system.phase = LogPhase::System;
+    system.outcome = None;
+    system.request_id = None;
+    system.interaction_round_id = None;
+    assert!(
+        system.validate().is_empty(),
+        "system may omit interaction_round_id"
+    );
+
+    for phase in [LogPhase::Sampler, LogPhase::System] {
+        let mut event = base_event();
+        event.phase = phase;
+        event.interaction_round_id = Some("   ".to_owned());
+        if phase == LogPhase::System {
+            event.outcome = None;
+            event.request_id = None;
+        }
+        let issues = issues_of(&event, ValidationIssueKind::EmptyField);
+        assert_eq!(
+            issues.len(),
+            1,
+            "phase {phase:?} must reject a blank interaction_round_id"
+        );
+        assert_eq!(issues[0].path, "interaction_round_id");
+        assert_eq!(issues[0].severity, IssueSeverity::Error);
+    }
+}
+
+#[test]
+fn reserved_extra_fields_are_errors_and_invalidate_dedup() {
+    for key in ["sequence", "event_id", "ctx"] {
+        let mut event = base_event();
+        event.extra.insert(key.to_owned(), json!("shadow"));
+
+        let issues = issues_of(&event, ValidationIssueKind::ReservedField);
+        assert_eq!(
+            issues.len(),
+            1,
+            "extra[{key:?}] colliding with the envelope must be an error"
+        );
+        assert_eq!(issues[0].path, key);
+        assert_eq!(issues[0].severity, IssueSeverity::Error);
+        assert!(
+            issues_of(&event, ValidationIssueKind::UnknownField).is_empty(),
+            "reserved keys must not be downgraded to unknown-field warnings"
+        );
+
+        let result = deduplicate(vec![event]);
+        assert!(result.invalid(), "reserved extra must invalidate dedup");
+        assert_eq!(result.invalid_events.len(), 1);
+        assert_eq!(result.errors.len(), 1);
+        assert_eq!(result.errors[0].code, DedupErrorCode::InvalidEvent);
+    }
+}
+
+#[test]
+fn blank_optional_association_ids_are_empty_field_errors() {
+    let mut event = base_event();
+    event.phase = LogPhase::System;
+    event.outcome = None;
+    event.request_id = Some(" ".to_owned());
+    event.tool_call_id = Some("\t".to_owned());
+    event.observation_id = Some(String::new());
+    event.parent_request_id = Some(" \n".to_owned());
+    event.interaction_round_id = Some("   ".to_owned());
+
+    let issues = issues_of(&event, ValidationIssueKind::EmptyField);
+    let paths: Vec<&str> = issues.iter().map(|issue| issue.path.as_str()).collect();
+    assert_eq!(
+        paths.len(),
+        5,
+        "every present-but-blank id must be reported"
+    );
+    for path in [
+        "request_id",
+        "tool_call_id",
+        "observation_id",
+        "parent_request_id",
+        "interaction_round_id",
+    ] {
+        assert!(paths.contains(&path), "missing EmptyField issue for {path}");
+    }
+    assert!(
+        issues
+            .iter()
+            .all(|issue| issue.severity == IssueSeverity::Error)
     );
 }
 

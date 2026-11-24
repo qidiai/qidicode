@@ -23,6 +23,8 @@ pub use dedup::{
     DedupConflict, DedupError, DedupErrorCode, DedupResult, EventKey, InvalidEventRecord,
     canonical_payload, deduplicate,
 };
-pub use event::{CURRENT_SCHEMA_VERSION, LogEvent, LogLevel, LogOutcome, LogPhase, LogSource};
+pub use event::{
+    CURRENT_SCHEMA_VERSION, LogEvent, LogLevel, LogOutcome, LogPhase, LogSource, RESERVED_FIELDS,
+};
 pub use reader::{ParseIssue, ParseIssueKind, parse_line, read_jsonl};
 pub use validate::{IssueSeverity, ValidationIssue, ValidationIssueKind};

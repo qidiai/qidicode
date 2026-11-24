@@ -34,7 +34,10 @@ pub struct ParseIssue {
     pub path: Option<String>,
     /// Raw line, retained so evidence is never lost.
     pub line: String,
-    /// Structured validation findings (`Validation`/`InvalidEvent` cases).
+    /// Structured validation findings for `Validation` failures.
+    ///
+    /// May be empty for deserialization failures (`InvalidJson`/`InvalidEvent`)
+    /// and `Io`.
     pub issues: Vec<ValidationIssue>,
     /// Parsed event when deserialization succeeded but validation failed.
     pub event: Option<Box<LogEvent>>,
