@@ -15,6 +15,8 @@ pub(super) async fn dispatch_tool(
     prepared: &PreparedToolCall,
     session_id: &str,
     task_id: Option<&str>,
+    interaction_round_id: Option<&str>,
+    parent_request_id: Option<&str>,
 ) -> Result<ToolRunResult, cf_tool_runtime::ToolError> {
     tracing::debug!(
         tool = %prepared.tool_name,
@@ -51,6 +53,8 @@ pub(super) async fn dispatch_tool(
         outcome,
         duration_ms,
         receipt,
+        interaction_round_id,
+        parent_request_id,
     );
     result
 }

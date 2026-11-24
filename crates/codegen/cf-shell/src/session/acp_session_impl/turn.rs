@@ -1928,51 +1928,54 @@ impl SessionActor {
                 )),
             );
             let model_timer = std::time::Instant::now();
-            let (response, latency) = match self.run_turn_via_sampler(request.clone()).await? {
-                SamplerTurnOutcome::Response(r, latency) => (r, latency),
-                SamplerTurnOutcome::CompactAndResubmit => {
-                    auth_retry_schedule.reset();
-                    continue;
-                }
-                SamplerTurnOutcome::RefreshAuthAndResubmit => {
-                    if let Some((attempt, delay)) = auth_retry_schedule.next_delay() {
-                        let delay_ms = delay.as_millis() as u64;
-                        tracing::warn!(
-                            attempt,
-                            delay_ms,
-                            "auth 401 retry: backing off before resubmit"
-                        );
-                        cf_telemetry::unified_log::warn(
-                            "shell.turn.auth_retry_backoff",
-                            Some(self.session_info.id.0.as_ref()),
-                            Some(serde_json::json!(
-                                { "loop_index" : loop_index, "attempt" : attempt,
-                                "max_retries" : AuthRetrySchedule::MAX_RETRIES, "delay_ms" :
-                                delay_ms, }
-                            )),
-                        );
-                        self.send_xai_notification(XaiSessionUpdate::RetryState(
-                            crate::extensions::notification::RetryState::Retrying {
-                                attempt,
-                                max_retries: AuthRetrySchedule::MAX_RETRIES,
-                                reason: "Re-authenticated after 401; retrying request".to_string(),
-                            },
-                        ))
-                        .await;
-                        sleep(delay).await;
+            let (response, latency, sampler_request_id) =
+                match self.run_turn_via_sampler(request.clone()).await? {
+                    SamplerTurnOutcome::Response(r, latency, sampler_request_id) => {
+                        (r, latency, sampler_request_id)
+                    }
+                    SamplerTurnOutcome::CompactAndResubmit => {
+                        auth_retry_schedule.reset();
                         continue;
                     }
-                    let msg = format!(
-                        "Auth recovery succeeded but inference request was \
-                         still rejected (401) after {} retries",
-                        AuthRetrySchedule::MAX_RETRIES
-                    );
-                    tracing::error!(msg);
-                    return Err(acp::Error::internal_error().data(
-                        crate::sampling::error::error_data_with_status(msg, Some(401)),
-                    ));
-                }
-            };
+                    SamplerTurnOutcome::RefreshAuthAndResubmit => {
+                        if let Some((attempt, delay)) = auth_retry_schedule.next_delay() {
+                            let delay_ms = delay.as_millis() as u64;
+                            tracing::warn!(
+                                attempt,
+                                delay_ms,
+                                "auth 401 retry: backing off before resubmit"
+                            );
+                            cf_telemetry::unified_log::warn(
+                                "shell.turn.auth_retry_backoff",
+                                Some(self.session_info.id.0.as_ref()),
+                                Some(serde_json::json!(
+                                    { "loop_index" : loop_index, "attempt" : attempt,
+                                    "max_retries" : AuthRetrySchedule::MAX_RETRIES, "delay_ms" :
+                                    delay_ms, }
+                                )),
+                            );
+                            self.send_xai_notification(XaiSessionUpdate::RetryState(
+                                crate::extensions::notification::RetryState::Retrying {
+                                    attempt,
+                                    max_retries: AuthRetrySchedule::MAX_RETRIES,
+                                    reason: "Re-authenticated after 401; retrying request".to_string(),
+                                },
+                            ))
+                            .await;
+                            sleep(delay).await;
+                            continue;
+                        }
+                        let msg = format!(
+                            "Auth recovery succeeded but inference request was \
+                             still rejected (401) after {} retries",
+                            AuthRetrySchedule::MAX_RETRIES
+                        );
+                        tracing::error!(msg);
+                        return Err(acp::Error::internal_error().data(
+                            crate::sampling::error::error_data_with_status(msg, Some(401)),
+                        ));
+                    }
+                };
             auth_retry_schedule.reset();
             let model_elapsed_ms = model_timer.elapsed().as_millis() as u64;
             let usage = response.usage.as_ref();
@@ -2292,7 +2295,12 @@ impl SessionActor {
                     },
                 )
                 .await;
-            let execute_tool_calls_result = self.execute_tool_calls(tool_call_responses).await;
+            // Tool events tied to this model response share its interaction
+            // round (`round:<request_id>`); the sampler request id is also the
+            // parent request of every tool call it produced.
+            let execute_tool_calls_result = self
+                .execute_tool_calls(tool_call_responses, Some(sampler_request_id.as_str()))
+                .await;
             match execute_tool_calls_result {
                 Ok(ToolLoop::PermissionReject { tool_name, reason }) => {
                     return Ok(TurnOutcome::Cancelled {

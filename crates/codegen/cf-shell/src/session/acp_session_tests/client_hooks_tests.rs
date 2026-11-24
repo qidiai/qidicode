@@ -491,7 +491,7 @@ async fn post_tool_use_and_failure_never_double_fire() {
 
             // Failure: no workspace session is bound, so the dispatch hard-errors.
             actor
-                .execute_tool_calls(vec![todo_call("call_err")])
+                .execute_tool_calls(vec![todo_call("call_err")], None)
                 .await
                 .expect("execute_tool_calls must not error");
             assert_eq!(
@@ -512,7 +512,7 @@ async fn post_tool_use_and_failure_never_double_fire() {
                 )
                 .expect("bind_local_session must succeed");
             actor
-                .execute_tool_calls(vec![todo_call("call_ok")])
+                .execute_tool_calls(vec![todo_call("call_ok")], None)
                 .await
                 .expect("execute_tool_calls must not error");
             assert_eq!(
@@ -592,7 +592,7 @@ async fn pre_tool_use_deny_feeds_reason_back_and_continues_turn() {
 
             let result = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
-                actor.execute_tool_calls(vec![call]),
+                actor.execute_tool_calls(vec![call], None),
             )
             .await
             .expect("execute_tool_calls must not hang")

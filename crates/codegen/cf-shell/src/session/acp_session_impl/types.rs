@@ -29,10 +29,14 @@ pub(crate) enum SamplerFailureRecovery {
 /// `continue` (the turn driver re-builds the request from the latest
 /// chat state).
 pub(crate) enum SamplerTurnOutcome {
-    /// Model responded, with per-call latency stats for `shell.turn.inference_done`.
+    /// Model responded, with per-call latency stats for `shell.turn.inference_done`
+    /// and the sampler `request_id` that produced the response. The request id
+    /// is the interaction-round key: every tool call/dispatch/receipt spawned by
+    /// this response carries `round:<request_id>`.
     Response(
         Box<ConversationResponse>,
         Box<cf_sampler::InferenceLatencyStats>,
+        String,
     ),
     CompactAndResubmit,
     /// Auth recovery succeeded; the outer loop should retry once.

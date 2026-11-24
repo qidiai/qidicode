@@ -82,6 +82,13 @@ fn request_usage(usage: Option<&TokenUsage>) -> serde_json::Value {
     }
 }
 
+/// Interaction-round key derived from the sampler `request_id` that opened the
+/// round. One model response = one round: its sampler events and every tool
+/// call/dispatch it produced carry this exact string.
+pub(super) fn interaction_round_id(request_id: &str) -> String {
+    format!("round:{request_id}")
+}
+
 fn sampler_detail_event(
     session_id: &str,
     task_id: Option<&str>,
@@ -101,6 +108,7 @@ fn sampler_detail_event(
         "tool_call_id": null,
         "observation_id": null,
         "parent_request_id": null,
+        "interaction_round_id": interaction_round_id(request_id),
         "sequence": sequence,
         "retry_index": null,
         "attempt_index": null,
@@ -124,8 +132,15 @@ fn tool_detail_event(
     duration_ms: u64,
     receipt: &[u8],
     sequence: u64,
+    interaction_round_id: Option<&str>,
+    parent_request_id: Option<&str>,
 ) -> Option<serde_json::Value> {
     let task_id = task_id?;
+    // Tool-phase events must stay attributable: without both the interaction
+    // round and the model request that produced the call there is nothing
+    // linking this dispatch to a round, so no event is emitted at all.
+    let interaction_round_id = interaction_round_id?;
+    let parent_request_id = parent_request_id?;
     Some(serde_json::json!({
         "event": DETAIL_EVENT,
         "schema_version": 1,
@@ -135,7 +150,8 @@ fn tool_detail_event(
         "request_id": null,
         "tool_call_id": tool_call_id,
         "observation_id": null,
-        "parent_request_id": null,
+        "parent_request_id": parent_request_id,
+        "interaction_round_id": interaction_round_id,
         "sequence": sequence,
         "retry_index": null,
         "attempt_index": null,
@@ -165,6 +181,7 @@ fn sampler_metrics_event(
         "session_id": session_id,
         "task_id": task_id,
         "request_id": request_id,
+        "interaction_round_id": interaction_round_id(request_id),
         "sequence": sequence,
         "attempts_total": metrics.attempts,
         "time_to_first_token_ms": metrics.time_to_first_token_ms,
@@ -201,6 +218,13 @@ pub(super) fn emit_sampler_detail(
 }
 
 /// Emit one completed tool dispatch. Only the receipt hash is retained.
+///
+/// `interaction_round_id` is the round of the model response that produced the
+/// call (`round:<request_id>`); `parent_request_id` is that response's sampler
+/// request id. `request_id` stays null: a tool dispatch is not a model request.
+/// Both ids are mandatory — a dispatch that cannot name its round and the
+/// request that produced it is skipped with a warning instead of being logged
+/// with null association fields.
 pub(super) fn emit_tool_detail(
     session_id: &str,
     task_id: Option<&str>,
@@ -209,7 +233,23 @@ pub(super) fn emit_tool_detail(
     outcome: CostOutcome,
     duration_ms: u64,
     receipt: &[u8],
+    interaction_round_id: Option<&str>,
+    parent_request_id: Option<&str>,
 ) {
+    let missing_round = interaction_round_id.is_none();
+    let missing_parent = parent_request_id.is_none();
+    if missing_round || missing_parent {
+        tracing::warn!(
+            session_id,
+            tool_call_id,
+            tool_name,
+            missing_interaction_round_id = missing_round,
+            missing_parent_request_id = missing_parent,
+            "skipping tool cost detail: a tool event requires both \
+             interaction_round_id and parent_request_id"
+        );
+        return;
+    }
     let Some(event) = tool_detail_event(
         session_id,
         task_id,
@@ -219,6 +259,8 @@ pub(super) fn emit_tool_detail(
         duration_ms,
         receipt,
         next_sequence(),
+        interaction_round_id,
+        parent_request_id,
     ) else {
         tracing::warn!(
             session_id,
@@ -394,8 +436,71 @@ mod tests {
                 3,
                 b"receipt",
                 4,
+                Some("round:req-1"),
+                Some("req-1"),
             )
             .is_none()
+        );
+    }
+
+    /// A tool event without its interaction round is not attributable to any
+    /// model response, so no event is produced (null round ids are not logged).
+    #[test]
+    fn tool_detail_without_interaction_round_is_dropped() {
+        assert!(
+            tool_detail_event(
+                "s",
+                Some("t"),
+                "call-1",
+                "read_file",
+                CostOutcome::Ok,
+                1,
+                b"receipt",
+                1,
+                None,
+                Some("req-1"),
+            )
+            .is_none(),
+            "missing interaction_round_id must suppress the tool event"
+        );
+
+        let with_round = tool_detail_event(
+            "s",
+            Some("t"),
+            "call-1",
+            "read_file",
+            CostOutcome::Ok,
+            1,
+            b"receipt",
+            1,
+            Some("round:req-1"),
+            Some("req-1"),
+        );
+        assert!(
+            with_round.is_some(),
+            "the same call with a round id must still be emitted"
+        );
+    }
+
+    /// A tool event without the model request that produced it cannot name its
+    /// parent, so it is dropped for the same reason.
+    #[test]
+    fn tool_detail_without_parent_request_is_dropped() {
+        assert!(
+            tool_detail_event(
+                "s",
+                Some("t"),
+                "call-1",
+                "read_file",
+                CostOutcome::Ok,
+                1,
+                b"receipt",
+                1,
+                Some("round:req-1"),
+                None,
+            )
+            .is_none(),
+            "missing parent_request_id must suppress the tool event"
         );
     }
 
@@ -426,6 +531,7 @@ mod tests {
                 "duration_ms",
                 "event",
                 "event_id",
+                "interaction_round_id",
                 "observation_id",
                 "outcome",
                 "parent_request_id",
@@ -463,6 +569,7 @@ mod tests {
                 "attempts_total",
                 "event",
                 "event_id",
+                "interaction_round_id",
                 "metrics_source",
                 "provenance",
                 "request_id",
@@ -487,6 +594,8 @@ mod tests {
             42,
             b"abc",
             7,
+            Some("round:req-1"),
+            Some("req-1"),
         )
         .unwrap();
         assert_eq!(event["event"], DETAIL_EVENT);
@@ -500,6 +609,8 @@ mod tests {
         assert_eq!(event["phase"], "tool");
         assert_eq!(event["outcome"], "timeout");
         assert_eq!(event["duration_ms"], 42);
+        assert_eq!(event["interaction_round_id"], "round:req-1");
+        assert_eq!(event["parent_request_id"], "req-1");
         assert_eq!(
             event["receipt_hash"],
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -507,7 +618,6 @@ mod tests {
         for field in [
             "request_id",
             "observation_id",
-            "parent_request_id",
             "retry_index",
             "attempt_index",
             "retry_of",
@@ -526,6 +636,126 @@ mod tests {
         );
     }
 
+    /// One model response = one round: the sampler detail and metrics of the
+    /// same request carry the identical `round:<request_id>`, and the sampler
+    /// event itself has no parent request.
+    #[test]
+    fn sampler_events_share_one_round_per_request() {
+        let request_id = "req-abc";
+        let detail =
+            sampler_detail_event("s", Some("t"), request_id, CostOutcome::Ok, Some(&usage()), 1)
+                .unwrap();
+        let metrics =
+            sampler_metrics_event("s", Some("t"), request_id, &InferenceLatencyStats::default(), 2)
+                .unwrap();
+        assert_eq!(interaction_round_id(request_id), "round:req-abc");
+        assert_eq!(detail["interaction_round_id"], "round:req-abc");
+        assert_eq!(metrics["interaction_round_id"], "round:req-abc");
+        assert_eq!(detail["request_id"], request_id);
+        assert_eq!(metrics["request_id"], request_id);
+        assert_eq!(detail["parent_request_id"], serde_json::Value::Null);
+    }
+
+    /// Tool events of one model response share its round, point at that
+    /// response via `parent_request_id`, and keep `request_id` null because a
+    /// dispatch is not a model request.
+    #[test]
+    fn same_request_tool_events_share_round_and_parent_request() {
+        let round = interaction_round_id("req-abc");
+        let first = tool_detail_event(
+            "s",
+            Some("t"),
+            "call-1",
+            "read_file",
+            CostOutcome::Ok,
+            1,
+            b"receipt-1",
+            1,
+            Some(&round),
+            Some("req-abc"),
+        )
+        .unwrap();
+        let second = tool_detail_event(
+            "s",
+            Some("t"),
+            "call-2",
+            "grep",
+            CostOutcome::Timeout,
+            2,
+            b"receipt-2",
+            2,
+            Some(&round),
+            Some("req-abc"),
+        )
+        .unwrap();
+
+        for event in [&first, &second] {
+            assert_eq!(event["phase"], "tool");
+            assert_eq!(event["interaction_round_id"], "round:req-abc");
+            assert_eq!(event["parent_request_id"], "req-abc");
+            assert_eq!(event["request_id"], serde_json::Value::Null);
+        }
+        assert_eq!(first["interaction_round_id"], second["interaction_round_id"]);
+        assert_eq!(first["parent_request_id"], second["parent_request_id"]);
+        assert_ne!(first["tool_call_id"], second["tool_call_id"]);
+    }
+
+    /// A different model request opens a different round for its tool calls,
+    /// and the sampler event of that request uses the same round key.
+    #[test]
+    fn different_requests_get_different_rounds() {
+        let round_a = interaction_round_id("req-a");
+        let round_b = interaction_round_id("req-b");
+        assert_ne!(round_a, round_b);
+
+        let event_a = tool_detail_event(
+            "s",
+            Some("t"),
+            "call-a",
+            "read_file",
+            CostOutcome::Ok,
+            1,
+            b"a",
+            1,
+            Some(&round_a),
+            Some("req-a"),
+        )
+        .unwrap();
+        let event_b = tool_detail_event(
+            "s",
+            Some("t"),
+            "call-b",
+            "read_file",
+            CostOutcome::Ok,
+            1,
+            b"b",
+            2,
+            Some(&round_b),
+            Some("req-b"),
+        )
+        .unwrap();
+        assert_eq!(event_a["interaction_round_id"], "round:req-a");
+        assert_eq!(event_b["interaction_round_id"], "round:req-b");
+        assert_ne!(
+            event_a["interaction_round_id"],
+            event_b["interaction_round_id"]
+        );
+        assert_ne!(event_a["parent_request_id"], event_b["parent_request_id"]);
+
+        let sampler_a =
+            sampler_detail_event("s", Some("t"), "req-a", CostOutcome::Ok, None, 3).unwrap();
+        let sampler_b =
+            sampler_detail_event("s", Some("t"), "req-b", CostOutcome::Ok, None, 4).unwrap();
+        assert_eq!(
+            sampler_a["interaction_round_id"],
+            event_a["interaction_round_id"]
+        );
+        assert_eq!(
+            sampler_b["interaction_round_id"],
+            event_b["interaction_round_id"]
+        );
+    }
+
     #[test]
     fn tool_detail_hash_does_not_include_raw_receipt_text() {
         let receipt = b"sensitive tool output must stay out of the event";
@@ -538,6 +768,8 @@ mod tests {
             1,
             receipt,
             2,
+            Some("round:req-1"),
+            Some("req-1"),
         )
         .unwrap();
         let serialized = serde_json::to_string(&event).unwrap();

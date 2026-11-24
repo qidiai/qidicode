@@ -312,9 +312,13 @@ impl SessionActor {
             session_id = %self.session_info.id.0
         )
     )]
+    /// `parent_request_id` is the sampler request id of the model response that
+    /// produced these tool calls. It defines the interaction round for the whole
+    /// batch, so every dispatch/receipt attributes to `round:<parent_request_id>`.
     pub(super) async fn execute_tool_calls(
         &self,
         tool_calls: Vec<crate::sampling::types::ToolCallResponse>,
+        parent_request_id: Option<&str>,
     ) -> Result<ToolLoop, acp::Error> {
         if let Some(cfg) = self.chat_state_handle.get_sampling_config().await {
             tracing::Span::current().record("model_id", cfg.model.as_str());
@@ -438,6 +442,14 @@ impl SessionActor {
         let pending_interjections = self.pending_interjections.clone();
         let session_id: Arc<str> = Arc::from(&*self.session_info.id.0);
         let task_id = cost_events::current_task_id(&self.current_prompt_id);
+        // One model response = one interaction round. Every tool call in this
+        // batch shares `round:<parent_request_id>`; the managed-auth retry
+        // re-dispatch below reuses the same round id (a retry adds a physical
+        // dispatch, never a new round).
+        let parent_request_id: Option<String> = parent_request_id.map(str::to_owned);
+        let interaction_round_id: Option<String> = parent_request_id
+            .as_deref()
+            .map(cost_events::interaction_round_id);
         let dispatch_futures: Vec<_> = approved
             .iter()
             .enumerate()
@@ -448,6 +460,8 @@ impl SessionActor {
                 let workspace_ops = workspace_ops.clone();
                 let session_id = session_id.clone();
                 let task_id = task_id.clone();
+                let interaction_round_id = interaction_round_id.clone();
+                let parent_request_id = parent_request_id.clone();
                 let pending_interjections = pending_interjections.clone();
                 let blocking_wait_depth = self.tool_context.blocking_wait_depth.clone();
                 let interruptible =
@@ -461,6 +475,8 @@ impl SessionActor {
                         let workspace_ops = workspace_ops.clone();
                         let session_id = session_id.clone();
                         let task_id = task_id.clone();
+                        let interaction_round_id = interaction_round_id.clone();
+                        let parent_request_id = parent_request_id.clone();
                         let lock = lock.clone();
                         async move {
                             let _guard = if let Some(ref l) = lock {
@@ -473,6 +489,8 @@ impl SessionActor {
                                 &prepared,
                                 &session_id,
                                 task_id.as_deref(),
+                                interaction_round_id.as_deref(),
+                                parent_request_id.as_deref(),
                             )
                             .await
                         }
@@ -555,6 +573,8 @@ impl SessionActor {
                         &prepared,
                         &self.session_info.id.0,
                         task_id.as_deref(),
+                        interaction_round_id.as_deref(),
+                        parent_request_id.as_deref(),
                     )
                     .await;
                 }
