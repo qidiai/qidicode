@@ -181,7 +181,8 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - T-SYMBOL 原 verifier 的 Windows 路径分隔符假失败已用 sidecar 修正，原始证据保留；
 - collector：T-TEST `model_requests=5/tool=5/post_tool=59332`；T-SYMBOL `4/5/69665`；T-FEATURE `6/9/110567`；
 - 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-ROUND-SMOKE/`
-- 剩余：collector 尚未输出 `interaction_rounds/tools_per_round/tokens_per_round` 聚合字段。
+- collector round 聚合已输出：T-TEST `5/4/1.25/14961.75`、T-SYMBOL `4/3/1.67/18055.0`、T-FEATURE `6/5/1.8/14907.8`（model_response_rounds / interaction_rounds / tools_per_round / tokens_per_round）；
+- `round_accounting=dispatch_observed`，`rounds_without_progress=null`，`progress_accounting=unavailable`；collector 回归 37 项通过。
 
 ---
 

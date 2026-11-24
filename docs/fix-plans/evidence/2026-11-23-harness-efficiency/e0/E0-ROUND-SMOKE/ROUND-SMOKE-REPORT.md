@@ -65,6 +65,20 @@ r2：
 
 `data_incomplete=true` 仍来自本切片范围外字段：`capability_mode`、`fallback_count`、`rework_count`、`terminal_truncated_receipts` 等，不影响 round 关联断言。
 
+### Round 级聚合
+
+collector 回归 37 项通过。真实 smoke 结果：
+
+| run | model_response_rounds | interaction_rounds | tools_per_round | tokens_per_round | rounds_without_progress |
+|---|---:|---:|---:|---:|---|
+| `T-TEST-r2` | 5 | 4 | 1.25 | 14961.75 | null |
+| `T-SYMBOL-r1` | 4 | 3 | 1.67 | 18055.0 | null |
+| `T-FEATURE-r1` | 6 | 5 | 1.8 | 14907.8 | null |
+
+- `round_accounting=dispatch_observed`：当前 interaction_rounds 是有 tool dispatch 的轮次，是 proposed-round 的下界。
+- `progress_accounting=unavailable`：没有真实 verified_progress 事件，`rounds_without_progress` 不猜测。
+- 每个 run 的 `rounds` 数组包含 request_id、logical tool calls、physical dispatches、token 与 final_text_only。
+
 ## 扩展 Smoke：T-SYMBOL 与 T-FEATURE
 
 同一 binary、同一 `step-5-preview-222` actor：
@@ -101,4 +115,5 @@ definition_rc=0 caller_rc=0 readonly_rc=0 manual_rc=0
 
 - 未发生真实 auth retry，因此“retry 不新增 round”仍只有单元测试证据。
 - 未跑完整 15-run baseline；本报告只是 instrumentation smoke。
-- collector 尚未输出 `interaction_rounds/tools_per_round/tokens_per_round` 聚合字段；当前 round 统计由独立断言脚本从 unified log 计算。
+- `interaction_rounds` 仍是 dispatch-observed 下界；`tool_proposed/tool_denied` 补齐前，不能宣称完整 proposed-round 真相。
+- `rounds_without_progress` 仍为 null；生产侧尚未产出可归属 round 的 verified_progress 事件。
