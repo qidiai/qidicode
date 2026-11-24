@@ -54,6 +54,7 @@ members = [
     "crates/codegen/cf-workspace-types",
     "crates/codegen/cf-hooks-plugins-types",
     "crates/codegen/cf-hunk-tracker",
+    "crates/codegen/cf-log",
     "crates/codegen/cf-mixpanel",
     "crates/codegen/cf-prompt-queue",
     "crates/codegen/cf-ratatui-inline",

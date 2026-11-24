@@ -1,0 +1,108 @@
+//! Event envelope for the `cf-log` evidence schema.
+//!
+//! [`LogEvent`] is the on-disk contract shared by the shell, pager and desktop
+//! writers (L1) and by the read-only query/validation layer implemented here.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// Schema version understood by this crate.
+///
+/// Writers must emit this version and readers reject anything else.
+pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+
+/// Severity of a log event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogLevel {
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+/// Process family that produced the event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogSource {
+    Shell,
+    Pager,
+    Desktop,
+    Other,
+}
+
+/// Execution phase the event belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogPhase {
+    Sampler,
+    Tool,
+    Retry,
+    Fallback,
+    Compaction,
+    System,
+}
+
+/// Terminal outcome of the phase the event belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogOutcome {
+    Ok,
+    Error,
+    Cancelled,
+    Timeout,
+}
+
+/// A single structured evidence record.
+///
+/// Unknown top-level fields are preserved verbatim in [`LogEvent::extra`]
+/// (exposed through [`LogEvent::unknown_values`]); they are never silently
+/// dropped by deserialization.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LogEvent {
+    /// Must equal [`CURRENT_SCHEMA_VERSION`].
+    pub schema_version: u32,
+    /// Unique id of this event within `(session_id, task_id)`.
+    pub event_id: String,
+    /// RFC3339 timestamp.
+    pub ts: String,
+    pub level: LogLevel,
+    pub source: LogSource,
+    pub pid: u32,
+    /// Identifies the OS boot, so events from different boots can be separated.
+    pub boot_id: String,
+    pub binary_version: String,
+    pub session_id: String,
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_request_id: Option<String>,
+    /// Monotonic per-process sequence number; must be greater than zero.
+    pub sequence: u64,
+    /// Dotted event name, e.g. `request.started`.
+    pub event: String,
+    pub phase: LogPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<LogOutcome>,
+    /// Structured payload. Must be a JSON object; see [`LogEvent::validate`].
+    pub ctx: Value,
+    /// Unknown top-level fields, preserved for forward compatibility.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl LogEvent {
+    /// Unknown top-level fields captured by `#[serde(flatten)]`.
+    ///
+    /// These are kept verbatim instead of being discarded so that newer writers
+    /// can add fields without losing information.
+    pub fn unknown_values(&self) -> &Map<String, Value> {
+        &self.extra
+    }
+}

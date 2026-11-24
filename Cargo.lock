@@ -2140,6 +2140,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cf-log"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "cf-markdown"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,19 @@
+[package]
+license = "Apache-2.0"
+name = "cf-log"
+version = "0.1.0"
+edition.workspace = true
+description = "Versioned event contract and read-only query model for qidicode evidence logs (L0)."
+
+[dependencies]
+chrono = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+serde_path_to_error = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
