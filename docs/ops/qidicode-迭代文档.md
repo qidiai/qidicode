@@ -235,7 +235,7 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 非法 progress 只作废 progress 会计，不污染 provider usage。
 - 旧证据回归：progress 字段 null/unavailable。
 - Collector 回归 67 项通过。
-- 待验证：真实新 exe E0 run 的 progress 事件链。
+- 真实新 exe smoke 已验证：4 个 progress 事件、3 个 progress round、`rounds_without_progress=1`、`progress_accounting=observed`；证据在 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-PROGRESS-SMOKE/`。
 
 ---
 
