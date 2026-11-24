@@ -138,6 +138,23 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 提交：
   - `4543243d`
 
+### 2.7 cf-log L0 事件契约
+
+- 新增独立 `crates/codegen/cf-log` crate：
+  - `LogEvent` 统一信封
+  - `LogLevel/LogSource/LogPhase/LogOutcome`
+  - 语义校验与 JSONL reader
+  - 确定性去重、冲突检测、invalid event 保留
+  - 未知顶层字段保留为 Warning
+- dedup 入口自身执行语义校验，不依赖调用方先 `parse_line`
+- 公开重导出 `InvalidEventRecord`
+- 提交：
+  - `6e2992df`
+- 验证：
+  - 契约测试 15/15
+  - clippy `-D warnings` 通过
+  - `cargo check --workspace` 0 errors
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则
@@ -298,7 +315,7 @@ ADM 明确写出“不重构为多代理/编排器”，因为当时瓶颈不是
 
 ### 6.1 cf-log L0
 
-已新增独立 crate：
+已完成并提交：
 
 - `crates/codegen/cf-log`
 - `LogEvent` 统一信封
@@ -306,16 +323,13 @@ ADM 明确写出“不重构为多代理/编排器”，因为当时瓶颈不是
 - `validate()`
 - `parse_line/read_jsonl`
 - `deduplicate` 自身执行语义校验，非法事件进入 `invalid_events`
-- 14 项契约测试通过
+- `InvalidEventRecord` 已公开重导出
+- 15 项契约测试通过
 - clippy `-D warnings` 通过
+- `cargo check --workspace` 0 errors
+- 提交：`6e2992df`
 
-当前状态：**未提交，dedup 入口校验已补；待补 `InvalidEventRecord` 公开重导出并做最终审查**。
-
-剩余缺口：
-
-- `DedupResult.invalid_events` 的元素类型尚未从 crate 根重导出；
-- 需补“同 key 先非法后合法”回归测试；
-- 未知 extra 仍是 Warning，不升级为 invalid。
+L0 无剩余阻断。未知 extra 仍按设计保留为 Warning，不升级为 invalid。
 
 ### 6.2 S3b 后续
 
@@ -332,9 +346,8 @@ S3b-1 已完成，剩余：
 
 ### Iteration A：cf-log L0 闭环 + L1 writer
 
-1. L0 补 `InvalidEventRecord` 公开导出与最终回归，然后提交；
-2. L1 实现异步 segmented writer；
-3. 轮转、gzip、retention；
+1. L1 实现异步 segmented writer；
+2. 轮转、gzip、retention；
 4. 多进程、Windows、崩溃、headless flush 测试；
 5. 统一脱敏；
 6. 再接生产 cost events。
