@@ -239,7 +239,7 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 
 ### 2.13 GLM-5.4 独立审计
 
-- 结论：**RETURN FOR REVISION**。
+- 首轮结论：**RETURN FOR REVISION**；2026-11-25 GLM-5.4 复审：**PASS**，5 项阻断全部 CLOSED。
 - 指挥官复核（2026-11-25）：5 项中 4 项完整成立、1 项部分成立；失败 usage 属上游 `SamplingError` 无字段的 SPEC GAP，其余证据均确认。
 - 高优先级：
   - cf-log 契约尚未约束 unified_log 实际写入方，progress 缺 `phase`，事件名校验不闭合；
@@ -250,6 +250,14 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
   - unified_log 同步 IO + 锁内 trim 位于 async 热路径。
 - 完整报告：私有库 `审计评审/2026-11-24-glm5.4-cost-events-audit.md`。
 - 返工顺序：先修 progress 管道假阳性与 compaction parent，再补错误/重试归因，最后推进 cf-log 投影与异步 writer。
+- 返工提交：
+  - `f38042de`：progress tail-only，管道/后置命令降级；
+  - `8f1223ad`：compaction parent 与 sampler retry_of/retry_index；
+  - `42e7ab85`：cf-log Progress phase、事件名形状校验、shell 五族投影契约；
+  - `f9365cec`：unified_log 异步有界 writer、锁外 trim、flush/health；
+  - `fce9de95`：compaction 真实终态、duration、receipt hash 与 legacy 兼容。
+- 最终验证：cost_events 57、compaction 100、payload 14、collector 73、cf-telemetry 157、`cargo check --workspace` 0 errors。
+- 低风险 backlog：trim 重开失败旧句柄、退出 flush 接线、Windows rename 探针、LazyLock 首次 I/O、事件名形状非词表、compaction 取消终态。
 
 ---
 
