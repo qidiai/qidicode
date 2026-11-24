@@ -237,6 +237,19 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - Collector 回归 67 项通过。
 - 真实新 exe smoke 已验证：4 个 progress 事件、3 个 progress round、`rounds_without_progress=1`、`progress_accounting=observed`；证据在 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-PROGRESS-SMOKE/`。
 
+### 2.13 GLM-5.4 独立审计
+
+- 结论：**RETURN FOR REVISION**。
+- 高优先级：
+  - cf-log 契约尚未约束 unified_log 实际写入方，progress 缺 `phase`，事件名校验不闭合；
+  - `cargo test | tail` / `cargo test || true` 可造成 `verification_passed` 假阳性。
+- 中优先级：
+  - 失败 usage、compaction 终态、resubmit retry_of/retry_index 归因不完整；
+  - reactive compaction 的 failed request_id 未传进 parent context；
+  - unified_log 同步 IO + 锁内 trim 位于 async 热路径。
+- 完整报告：私有库 `审计评审/2026-11-24-glm5.4-cost-events-audit.md`。
+- 返工顺序：先修 progress 管道假阳性与 compaction parent，再补错误/重试归因，最后推进 cf-log 投影与异步 writer。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则
