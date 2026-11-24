@@ -193,6 +193,18 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - collector 回归 43 项通过。
 - 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-TOOL-STAGE-SMOKE/`。
 
+### 2.10 Fallback / Rework 成本事件
+
+- 生产提交：`c5fd7d65`。
+- shell 可见恢复路径：
+  - `compaction_resubmit` → `reason_code=context_length`
+  - `auth_refresh_resubmit` → `reason_code=auth_401`
+- `ReworkKind` 唯一派生 reason，非法 kind/reason 组合无法构造。
+- collector 新增 `fallback_count/rework_count/fallback_kinds`；无事件时 count 保持 null，不伪造 0。
+- 旧证据回归：`fallback_count=null`、`rework_count=null`、`fallback_kinds={}`。
+- Collector 回归 47 项通过。
+- SPEC GAP：sampler 内部 model failover 当前不可见，尚未纳入成本账。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则
