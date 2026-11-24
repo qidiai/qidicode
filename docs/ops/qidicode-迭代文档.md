@@ -184,6 +184,15 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - collector round 聚合已输出：T-TEST `5/4/1.25/14961.75`、T-SYMBOL `4/3/1.67/18055.0`、T-FEATURE `6/5/1.8/14907.8`（model_response_rounds / interaction_rounds / tools_per_round / tokens_per_round）；
 - `round_accounting=dispatch_observed`，`rounds_without_progress=null`，`progress_accounting=unavailable`；collector 回归 37 项通过。
 
+### 2.9 Tool 三阶段真实 Smoke
+
+- 生产提交：`d90c01f2`；新 exe SHA256 `8974cf558f17d8fe1736308db335572091c1c1602ee11cf85882d83468372ec4`。
+- 正常 T-TEST：proposed 5、denied 0、completed 5；collector `round_accounting=proposed_observed`、`interaction_rounds=4`、`tools_per_round=1.25`、`tokens_per_round=14973.75`。
+- read_file 空参数拒绝：proposed 1、denied 1、completed 0，`denial_code=parse_error`，reason 只存 hash。
+- 旧 evidence 回归：仍 `dispatch_observed`、proposed=null，不污染历史口径。
+- collector 回归 43 项通过。
+- 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-TOOL-STAGE-SMOKE/`。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则
