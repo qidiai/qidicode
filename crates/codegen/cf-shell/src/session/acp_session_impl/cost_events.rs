@@ -227,6 +227,16 @@ pub(super) use cost_events_recovery::{ReworkKind, emit_rework};
 mod cost_events_compaction;
 pub(crate) use cost_events_compaction::emit_compaction;
 
+// Module assembly: the verified round-progress events (one signal per new
+// successful tool receipt) live in the `cost_events_progress` child module.
+// Re-export its entry point and the shared dedupe tracker here so callers
+// keep addressing them as `cost_events::emit_verified_progress` /
+// `cost_events::ProgressTracker` — the split is invisible at every call site.
+#[path = "cost_events_progress.rs"]
+mod cost_events_progress;
+pub(crate) use cost_events_progress::ProgressTracker;
+pub(super) use cost_events_progress::emit_verified_progress;
+
 #[cfg(test)]
 #[path = "cost_events_tests.rs"]
 mod tests;

@@ -133,6 +133,10 @@ mod session_mode;
 use session_mode::*;
 #[path = "acp_session_impl/cost_events.rs"]
 mod cost_events;
+// `cost_events` is a private child module; this re-export lifts the shared
+// progress tracker to a crate-visible path so `ToolContext` (in `crate::tools`,
+// outside this module tree) can carry one per session.
+pub(crate) use cost_events::ProgressTracker;
 #[path = "acp_session_impl/sampler_turn.rs"]
 mod sampler_turn;
 use sampler_turn::*;

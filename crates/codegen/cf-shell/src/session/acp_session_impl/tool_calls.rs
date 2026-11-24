@@ -530,6 +530,7 @@ impl SessionActor {
                 let parent_request_id = parent_request_id.clone();
                 let pending_interjections = pending_interjections.clone();
                 let blocking_wait_depth = self.tool_context.blocking_wait_depth.clone();
+                let progress_tracker = self.tool_context.progress_tracker.clone();
                 let interruptible =
                     is_interruptible_wait_tool(&prepared.tool_name, &prepared.parsed_args);
                 let lock = lock_path_for_args(&prepared.parsed_args)
@@ -543,6 +544,7 @@ impl SessionActor {
                         let task_id = task_id.clone();
                         let interaction_round_id = interaction_round_id.clone();
                         let parent_request_id = parent_request_id.clone();
+                        let progress_tracker = progress_tracker.clone();
                         let lock = lock.clone();
                         async move {
                             let _guard = if let Some(ref l) = lock {
@@ -557,6 +559,7 @@ impl SessionActor {
                                 task_id.as_deref(),
                                 interaction_round_id.as_deref(),
                                 parent_request_id.as_deref(),
+                                &progress_tracker,
                             )
                             .await
                         }
@@ -641,6 +644,7 @@ impl SessionActor {
                         task_id.as_deref(),
                         interaction_round_id.as_deref(),
                         parent_request_id.as_deref(),
+                        &self.tool_context.progress_tracker,
                     )
                     .await;
                 }

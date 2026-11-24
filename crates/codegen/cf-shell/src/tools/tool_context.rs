@@ -7,6 +7,7 @@
 //! qidi-code. This struct is NOT used for tool execution — it's session infrastructure.
 //!
 //! Note: Could be renamed to `SessionConfig` or flattened onto `SessionActor` in a future PR.
+use crate::session::acp_session::ProgressTracker;
 use crate::terminal::AsyncTerminalRunner;
 use agent_client_protocol as acp;
 use std::collections::HashMap;
@@ -118,6 +119,15 @@ pub struct ToolContext {
     /// [`BlockingWaitGuard`]). `queue_input` reads it: a prompt arriving while
     /// non-zero takes the send-now path.
     pub blocking_wait_depth: Arc<std::sync::atomic::AtomicUsize>,
+    /// Shared dedupe memory for verified-progress signals
+    /// (`harness.task.progress`). One per session: the same tool, arguments and
+    /// receipt registers progress once. Cloned (Arc) into every dispatch.
+    ///
+    /// `pub(crate)` rather than `pub`: [`ProgressTracker`] lives in the
+    /// `pub(crate)` `acp_session` module tree, so it is not reachable outside
+    /// the crate — a `pub` field here would only widen the public API on
+    /// paper while tripping `private_interfaces`.
+    pub(crate) progress_tracker: Arc<ProgressTracker>,
 }
 impl ToolContext {
     pub fn new(
@@ -158,6 +168,7 @@ impl ToolContext {
             auto_wake_enabled: true,
             goal_loop_active_gate: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             blocking_wait_depth: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            progress_tracker: Arc::new(ProgressTracker::new()),
         }
     }
     pub fn with_preloaded_env(
@@ -195,6 +206,7 @@ impl ToolContext {
             auto_wake_enabled: true,
             goal_loop_active_gate: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             blocking_wait_depth: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            progress_tracker: Arc::new(ProgressTracker::new()),
         }
     }
     pub fn with_file_state_handle(mut self, handle: FileStateHandle) -> Self {
@@ -215,6 +227,7 @@ impl ToolContext {
 #[cfg(test)]
 mod tests {
     use crate::{terminal::AsyncTerminalRunner, tools::ToolContext};
+    use crate::session::acp_session::ProgressTracker;
     use std::collections::HashMap;
     use std::sync::Arc;
     use cf_paths::AbsPathBuf;
@@ -252,6 +265,7 @@ mod tests {
                 auto_wake_enabled: true,
                 goal_loop_active_gate: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 blocking_wait_depth: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                progress_tracker: Arc::new(ProgressTracker::new()),
             }
         }
     }

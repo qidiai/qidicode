@@ -10,6 +10,11 @@ const BASH_MODE_FINAL_OUTPUT_LINES: usize = 10;
 /// Phase 2: dispatch a tool call through [`WorkspaceOps::call_tool`].
 ///
 /// Agent sessions always use local workspace ops (in-process toolset).
+///
+/// `progress_tracker` is the session's shared verified-progress dedupe
+/// memory: after the `completed` cost event, a logically successful result
+/// also emits one `harness.task.progress` signal per *new* evidence.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn dispatch_tool(
     workspace_ops: &cf_workspace::WorkspaceOps,
     prepared: &PreparedToolCall,
@@ -17,6 +22,7 @@ pub(super) async fn dispatch_tool(
     task_id: Option<&str>,
     interaction_round_id: Option<&str>,
     parent_request_id: Option<&str>,
+    progress_tracker: &cost_events::ProgressTracker,
 ) -> Result<ToolRunResult, cf_tool_runtime::ToolError> {
     tracing::debug!(
         tool = %prepared.tool_name,
@@ -56,6 +62,26 @@ pub(super) async fn dispatch_tool(
         interaction_round_id,
         parent_request_id,
     );
+    // Verified progress: real tool evidence, never the model's self-report.
+    // Only a logically successful result counts — error / cancelled / timeout
+    // receipts never signal round progress. Control flow (auth retry,
+    // cancellation, fallback) is untouched: this is an observation of a
+    // dispatch that already happened.
+    if let Ok(tool_result) = &result
+        && !tool_result.output.is_error()
+    {
+        cost_events::emit_verified_progress(
+            progress_tracker,
+            session_id,
+            task_id,
+            &prepared.tool_call_id.0,
+            &prepared.tool_name,
+            &prepared.raw_arguments,
+            tool_result,
+            interaction_round_id,
+            parent_request_id,
+        );
+    }
     result
 }
 
