@@ -63,7 +63,7 @@ fn log_event_serde_roundtrip_uses_snake_case_enums() {
     }
 
     let parsed: LogEvent = serde_json::from_str(&json).expect("deserialize");
-    assert_eq!(parsed, event);
+    assert_eq!(parsed, event, "parsed must equal event");
     assert!(event.validate().is_empty(), "base event must be valid");
 }
 
@@ -72,37 +72,51 @@ fn scalar_contract_violations_are_reported() {
     let mut event = base_event();
     event.task_id.clear();
     let issues = issues_of(&event, ValidationIssueKind::EmptyField);
-    assert_eq!(issues.len(), 1);
-    assert_eq!(issues[0].path, "task_id");
+    assert_eq!(issues.len(), 1, "issues.len() must equal 1");
+    assert_eq!(
+        issues[0].path, "task_id",
+        "issues[0].path must equal \"task_id\""
+    );
 
     let mut event = base_event();
     event.sequence = 0;
     assert_eq!(
         issues_of(&event, ValidationIssueKind::InvalidSequence).len(),
-        1
+        1,
+        "issues_of(&event, ValidationIssueKind::Invali... must equal 1"
     );
 
     let mut event = base_event();
     event.ts = "2026-13-40T99:00:00Z".to_owned();
     assert_eq!(
         issues_of(&event, ValidationIssueKind::InvalidTimestamp).len(),
-        1
+        1,
+        "issues_of(&event, ValidationIssueKind::Invali... must equal 1"
     );
 
     let mut event = base_event();
     event.pid = 0;
-    assert_eq!(issues_of(&event, ValidationIssueKind::InvalidPid).len(), 1);
+    assert_eq!(
+        issues_of(&event, ValidationIssueKind::InvalidPid).len(),
+        1,
+        "issues_of(&event, ValidationIssueKind::Invali... must equal 1"
+    );
 
     let mut event = base_event();
     event.schema_version = 2;
     assert_eq!(
         issues_of(&event, ValidationIssueKind::SchemaVersion).len(),
-        1
+        1,
+        "issues_of(&event, ValidationIssueKind::Schema... must equal 1"
     );
 
     let mut event = base_event();
     event.boot_id = "   ".to_owned();
-    assert_eq!(issues_of(&event, ValidationIssueKind::EmptyField).len(), 1);
+    assert_eq!(
+        issues_of(&event, ValidationIssueKind::EmptyField).len(),
+        1,
+        "issues_of(&event, ValidationIssueKind::EmptyF... must equal 1"
+    );
 }
 
 #[test]
@@ -117,7 +131,7 @@ fn unknown_enum_variants_fail_with_field_path() {
         value[field] = json!(bad);
         let error = parse_line(&value.to_string(), 9).expect_err("unknown variant must fail");
         assert_eq!(error.kind, ParseIssueKind::InvalidEvent, "field {field}");
-        assert_eq!(error.line_no, 9);
+        assert_eq!(error.line_no, 9, "error.line_no must equal 9");
         let path = error.path.expect("deserializer must report a field path");
         assert!(
             path.contains(field),
@@ -131,14 +145,20 @@ fn phase_requires_association_ids_and_outcome() {
     let mut sampler = base_event();
     sampler.request_id = None;
     let issues = issues_of(&sampler, ValidationIssueKind::MissingAssociationId);
-    assert_eq!(issues.len(), 1);
-    assert_eq!(issues[0].path, "request_id");
+    assert_eq!(issues.len(), 1, "issues.len() must equal 1");
+    assert_eq!(
+        issues[0].path, "request_id",
+        "issues[0].path must equal \"request_id\""
+    );
 
     let mut tool = base_event();
     tool.phase = LogPhase::Tool;
     let issues = issues_of(&tool, ValidationIssueKind::MissingAssociationId);
-    assert_eq!(issues.len(), 1);
-    assert_eq!(issues[0].path, "tool_call_id");
+    assert_eq!(issues.len(), 1, "issues.len() must equal 1");
+    assert_eq!(
+        issues[0].path, "tool_call_id",
+        "issues[0].path must equal \"tool_call_id\""
+    );
 
     tool.tool_call_id = Some("call-1".to_owned());
     assert!(
@@ -149,21 +169,26 @@ fn phase_requires_association_ids_and_outcome() {
     tool.outcome = None;
     assert_eq!(
         issues_of(&tool, ValidationIssueKind::MissingOutcome).len(),
-        1
+        1,
+        "issues_of(&tool, ValidationIssueKind::Missing... must equal 1"
     );
 
     let mut compaction = base_event();
     compaction.phase = LogPhase::Compaction;
     let issues = issues_of(&compaction, ValidationIssueKind::MissingAssociationId);
-    assert_eq!(issues.len(), 1);
-    assert_eq!(issues[0].path, "observation_id");
+    assert_eq!(issues.len(), 1, "issues.len() must equal 1");
+    assert_eq!(
+        issues[0].path, "observation_id",
+        "issues[0].path must equal \"observation_id\""
+    );
 
     let mut fallback = base_event();
     fallback.phase = LogPhase::Fallback;
     fallback.request_id = None;
     assert_eq!(
         issues_of(&fallback, ValidationIssueKind::MissingAssociationId).len(),
-        1
+        1,
+        "issues_of(&fallback, ValidationIssueKind::Mis... must equal 1"
     );
 
     let mut retry = base_event();
@@ -196,7 +221,8 @@ fn ctx_must_be_object_and_tokens_must_be_non_negative_integers() {
     event.ctx = json!([1, 2, 3]);
     assert_eq!(
         issues_of(&event, ValidationIssueKind::CtxNotObject).len(),
-        1
+        1,
+        "issues_of(&event, ValidationIssueKind::CtxNot... must equal 1"
     );
 
     let mut event = base_event();
@@ -212,11 +238,27 @@ fn ctx_must_be_object_and_tokens_must_be_non_negative_integers() {
     let issues = issues_of(&event, ValidationIssueKind::InvalidToken);
     assert_eq!(issues.len(), 3, "negative, string and float are rejected");
     let paths: Vec<&str> = issues.iter().map(|issue| issue.path.as_str()).collect();
-    assert!(paths.contains(&"ctx.usage.input_tokens"));
-    assert!(paths.contains(&"ctx.usage.output_tokens"));
-    assert!(paths.contains(&"ctx.usage.total_tokens"));
-    assert_eq!(issues[0].severity, IssueSeverity::Error);
-    assert!(issues.iter().all(|issue| issue.value.is_some()));
+    assert!(
+        paths.contains(&"ctx.usage.input_tokens"),
+        "expected: paths.contains(&\"ctx.usage.input_tokens\")"
+    );
+    assert!(
+        paths.contains(&"ctx.usage.output_tokens"),
+        "expected: paths.contains(&\"ctx.usage.output_tokens\")"
+    );
+    assert!(
+        paths.contains(&"ctx.usage.total_tokens"),
+        "expected: paths.contains(&\"ctx.usage.total_tokens\")"
+    );
+    assert_eq!(
+        issues[0].severity,
+        IssueSeverity::Error,
+        "issues[0].severity must equal IssueSeverity::Error"
+    );
+    assert!(
+        issues.iter().all(|issue| issue.value.is_some()),
+        "expected: issues.iter().all(|issue| issue.value.is_some())"
+    );
 }
 
 #[test]
@@ -227,16 +269,29 @@ fn unknown_top_level_fields_are_preserved_and_flagged() {
     let line = value.to_string();
 
     let event = parse_line(&line, 1).expect("unknown fields must stay readable");
-    assert_eq!(event.unknown_values().len(), 2);
-    assert_eq!(event.extra["unknown_number"], json!(42));
-    assert_eq!(event.extra["future_field"], json!({"nested": true}));
+    assert_eq!(
+        event.unknown_values().len(),
+        2,
+        "event.unknown_values().len() must equal 2"
+    );
+    assert_eq!(
+        event.extra["unknown_number"],
+        json!(42),
+        "event.extra[\"unknown_number\"] must equal json!(42)"
+    );
+    assert_eq!(
+        event.extra["future_field"],
+        json!({"nested": true}),
+        "event.extra[\"future_field\"] must equal json!({{\"nested\": true}})"
+    );
 
     let issues = issues_of(&event, ValidationIssueKind::UnknownField);
-    assert_eq!(issues.len(), 2);
+    assert_eq!(issues.len(), 2, "issues.len() must equal 2");
     assert!(
         issues
             .iter()
-            .all(|issue| issue.severity == IssueSeverity::Warning)
+            .all(|issue| issue.severity == IssueSeverity::Warning),
+        "expected: issues .iter() .all(|issue| issue.severity ==..."
     );
 }
 
@@ -266,18 +321,30 @@ fn read_jsonl_reports_line_numbers_without_skipping() {
 
     let blank = results[1].as_ref().expect_err("blank line");
     assert_eq!(blank.line_no, 2, "blank line keeps line number 2");
-    assert_eq!(blank.kind, ParseIssueKind::InvalidJson);
+    assert_eq!(
+        blank.kind,
+        ParseIssueKind::InvalidJson,
+        "blank.kind must equal ParseIssueKind::InvalidJson"
+    );
     assert_eq!(blank.line, "\n", "blank raw line must be retained");
 
     let garbage = results[2].as_ref().expect_err("not JSON");
     assert_eq!(garbage.line_no, 3, "garbage keeps line number 3");
-    assert_eq!(garbage.kind, ParseIssueKind::InvalidJson);
+    assert_eq!(
+        garbage.kind,
+        ParseIssueKind::InvalidJson,
+        "garbage.kind must equal ParseIssueKind::InvalidJson"
+    );
     assert_eq!(
         garbage.line, "{nope}\n",
         "garbage raw line must be retained"
     );
 
-    assert_eq!(results[3].as_ref().expect("valid line"), &valid);
+    assert_eq!(
+        results[3].as_ref().expect("valid line"),
+        &valid,
+        "results[3].as_ref().expect(\"valid line\") must equal &valid"
+    );
 }
 
 #[test]
@@ -285,10 +352,22 @@ fn validation_failure_reports_line_and_retains_event() {
     let mut value = base_json();
     value["sequence"] = json!(0);
     let error = parse_line(&value.to_string(), 5).expect_err("sequence zero is invalid");
-    assert_eq!(error.kind, ParseIssueKind::Validation);
-    assert_eq!(error.line_no, 5);
-    assert_eq!(error.path.as_deref(), Some("sequence"));
-    assert_eq!(error.event.expect("event retained").sequence, 0);
+    assert_eq!(
+        error.kind,
+        ParseIssueKind::Validation,
+        "error.kind must equal ParseIssueKind::Validation"
+    );
+    assert_eq!(error.line_no, 5, "error.line_no must equal 5");
+    assert_eq!(
+        error.path.as_deref(),
+        Some("sequence"),
+        "error.path.as_deref() must equal Some(\"sequence\")"
+    );
+    assert_eq!(
+        error.event.expect("event retained").sequence,
+        0,
+        "error.event.expect(\"event retained\").sequence must equal 0"
+    );
 }
 
 #[test]
@@ -308,12 +387,26 @@ fn deduplicate_ignores_key_order_and_keeps_first() {
     );
 
     let result = deduplicate(vec![first.clone(), second.clone()]);
-    assert!(result.is_valid());
-    assert!(!result.invalid());
-    assert_eq!(result.events, vec![first]);
-    assert_eq!(result.duplicates, vec![second]);
-    assert!(result.conflicts.is_empty());
-    assert!(result.errors.is_empty());
+    assert!(result.is_valid(), "expected: result.is_valid()");
+    assert!(!result.invalid(), "expected: !result.invalid()");
+    assert_eq!(
+        result.events,
+        vec![first],
+        "result.events must equal vec![first]"
+    );
+    assert_eq!(
+        result.duplicates,
+        vec![second],
+        "result.duplicates must equal vec![second]"
+    );
+    assert!(
+        result.conflicts.is_empty(),
+        "expected: result.conflicts.is_empty()"
+    );
+    assert!(
+        result.errors.is_empty(),
+        "expected: result.errors.is_empty()"
+    );
 }
 
 #[test]
@@ -323,21 +416,43 @@ fn conflicting_payloads_invalidate_the_run() {
     conflicting.sequence = 2;
 
     let result = deduplicate(vec![first.clone(), conflicting.clone()]);
-    assert!(result.invalid());
-    assert_eq!(result.events, vec![first.clone()]);
-    assert!(result.duplicates.is_empty());
-    assert_eq!(result.conflicts.len(), 1);
-    assert_eq!(result.conflicts[0].kept, first);
-    assert_eq!(result.conflicts[0].conflicting, conflicting);
-    assert_eq!(result.errors.len(), 1);
-    assert_eq!(result.errors[0].code, DedupErrorCode::ConflictingPayload);
+    assert!(result.invalid(), "expected: result.invalid()");
+    assert_eq!(
+        result.events,
+        vec![first.clone()],
+        "result.events must equal vec![first.clone()]"
+    );
+    assert!(
+        result.duplicates.is_empty(),
+        "expected: result.duplicates.is_empty()"
+    );
+    assert_eq!(
+        result.conflicts.len(),
+        1,
+        "result.conflicts.len() must equal 1"
+    );
+    assert_eq!(
+        result.conflicts[0].kept, first,
+        "result.conflicts[0].kept must equal first"
+    );
+    assert_eq!(
+        result.conflicts[0].conflicting, conflicting,
+        "result.conflicts[0].conflicting must equal conflicting"
+    );
+    assert_eq!(result.errors.len(), 1, "result.errors.len() must equal 1");
+    assert_eq!(
+        result.errors[0].code,
+        DedupErrorCode::ConflictingPayload,
+        "result.errors[0].code must equal DedupErrorCode::ConflictingPayload"
+    );
     assert_eq!(
         result.errors[0].key,
         EventKey {
             session_id: "sess-1".to_owned(),
             task_id: "task-1".to_owned(),
             event_id: "evt-1".to_owned(),
-        }
+        },
+        "result.errors[0].key must equal EventKey {{ session_id: \"sess-1\".to_owned(), t..."
     );
 }
 
@@ -348,10 +463,20 @@ fn distinct_event_ids_are_all_kept() {
     second.event_id = "evt-2".to_owned();
 
     let result = deduplicate(vec![first.clone(), second.clone()]);
-    assert!(result.is_valid());
-    assert_eq!(result.events, vec![first, second]);
-    assert!(result.duplicates.is_empty());
-    assert!(result.conflicts.is_empty());
+    assert!(result.is_valid(), "expected: result.is_valid()");
+    assert_eq!(
+        result.events,
+        vec![first, second],
+        "result.events must equal vec![first, second]"
+    );
+    assert!(
+        result.duplicates.is_empty(),
+        "expected: result.duplicates.is_empty()"
+    );
+    assert!(
+        result.conflicts.is_empty(),
+        "expected: result.conflicts.is_empty()"
+    );
 }
 
 #[test]
@@ -370,28 +495,47 @@ fn dedup_rejects_semantically_invalid_events() {
         result.events.is_empty(),
         "invalid events never enter events"
     );
-    assert!(result.duplicates.is_empty());
-    assert!(result.conflicts.is_empty());
-    assert_eq!(result.invalid_events.len(), 2);
-    assert_eq!(result.invalid_events[0].event, empty_task);
+    assert!(
+        result.duplicates.is_empty(),
+        "expected: result.duplicates.is_empty()"
+    );
+    assert!(
+        result.conflicts.is_empty(),
+        "expected: result.conflicts.is_empty()"
+    );
+    assert_eq!(
+        result.invalid_events.len(),
+        2,
+        "result.invalid_events.len() must equal 2"
+    );
+    assert_eq!(
+        result.invalid_events[0].event, empty_task,
+        "result.invalid_events[0].event must equal empty_task"
+    );
     assert!(
         result.invalid_events[0].issues.iter().any(|issue| {
             issue.kind == ValidationIssueKind::EmptyField && issue.path == "task_id"
-        })
+        }),
+        "expected: result.invalid_events[0].issues.iter().any(|i..."
     );
-    assert_eq!(result.invalid_events[1].event, zero_sequence);
+    assert_eq!(
+        result.invalid_events[1].event, zero_sequence,
+        "result.invalid_events[1].event must equal zero_sequence"
+    );
     assert!(
         result.invalid_events[1]
             .issues
             .iter()
-            .any(|issue| issue.kind == ValidationIssueKind::InvalidSequence)
+            .any(|issue| issue.kind == ValidationIssueKind::InvalidSequence),
+        "expected: result.invalid_events[1] .issues .iter() .any..."
     );
-    assert_eq!(result.errors.len(), 2);
+    assert_eq!(result.errors.len(), 2, "result.errors.len() must equal 2");
     assert!(
         result
             .errors
             .iter()
-            .all(|error| error.code == DedupErrorCode::InvalidEvent)
+            .all(|error| error.code == DedupErrorCode::InvalidEvent),
+        "expected: result .errors .iter() .all(|error| error.cod..."
     );
 }
 
@@ -403,15 +547,26 @@ fn dedup_accepts_events_with_only_warning_issues() {
         event
             .validate()
             .iter()
-            .all(|issue| issue.severity == IssueSeverity::Warning)
+            .all(|issue| issue.severity == IssueSeverity::Warning),
+        "expected: event .validate() .iter() .all(|issue| issue...."
     );
 
     let result = deduplicate(vec![event.clone()]);
 
-    assert!(result.is_valid());
-    assert_eq!(result.events, vec![event]);
-    assert!(result.invalid_events.is_empty());
-    assert!(result.errors.is_empty());
+    assert!(result.is_valid(), "expected: result.is_valid()");
+    assert_eq!(
+        result.events,
+        vec![event],
+        "result.events must equal vec![event]"
+    );
+    assert!(
+        result.invalid_events.is_empty(),
+        "expected: result.invalid_events.is_empty()"
+    );
+    assert!(
+        result.errors.is_empty(),
+        "expected: result.errors.is_empty()"
+    );
 }
 
 #[test]
@@ -431,26 +586,42 @@ fn invalid_event_does_not_block_later_valid_event_with_same_key() {
         vec![valid],
         "later valid event with the same identity must be kept"
     );
-    assert_eq!(result.invalid_events.len(), 1);
+    assert_eq!(
+        result.invalid_events.len(),
+        1,
+        "result.invalid_events.len() must equal 1"
+    );
     let record: &InvalidEventRecord = &result.invalid_events[0];
-    assert_eq!(record.event, invalid);
+    assert_eq!(record.event, invalid, "record.event must equal invalid");
     assert!(
         record
             .issues
             .iter()
-            .any(|issue| issue.kind == ValidationIssueKind::InvalidSequence)
+            .any(|issue| issue.kind == ValidationIssueKind::InvalidSequence),
+        "expected: record .issues .iter() .any(|issue| issue.kin..."
     );
-    assert!(result.duplicates.is_empty());
-    assert!(result.conflicts.is_empty());
-    assert_eq!(result.errors.len(), 1);
-    assert_eq!(result.errors[0].code, DedupErrorCode::InvalidEvent);
+    assert!(
+        result.duplicates.is_empty(),
+        "expected: result.duplicates.is_empty()"
+    );
+    assert!(
+        result.conflicts.is_empty(),
+        "expected: result.conflicts.is_empty()"
+    );
+    assert_eq!(result.errors.len(), 1, "result.errors.len() must equal 1");
+    assert_eq!(
+        result.errors[0].code,
+        DedupErrorCode::InvalidEvent,
+        "result.errors[0].code must equal DedupErrorCode::InvalidEvent"
+    );
     assert_eq!(
         result.errors[0].key,
         EventKey {
             session_id: "sess-1".to_owned(),
             task_id: "task-1".to_owned(),
             event_id: "evt-1".to_owned(),
-        }
+        },
+        "result.errors[0].key must equal EventKey {{ session_id: \"sess-1\".to_owned(), t..."
     );
 }
 
@@ -474,8 +645,15 @@ fn interaction_round_id_is_required_for_active_phases() {
             1,
             "phase {phase:?} must require interaction_round_id"
         );
-        assert_eq!(issues[0].path, "interaction_round_id");
-        assert_eq!(issues[0].severity, IssueSeverity::Error);
+        assert_eq!(
+            issues[0].path, "interaction_round_id",
+            "issues[0].path must equal \"interaction_round_id\""
+        );
+        assert_eq!(
+            issues[0].severity,
+            IssueSeverity::Error,
+            "issues[0].severity must equal IssueSeverity::Error"
+        );
     }
 
     let mut compaction = base_event();
@@ -511,8 +689,15 @@ fn interaction_round_id_is_required_for_active_phases() {
             1,
             "phase {phase:?} must reject a blank interaction_round_id"
         );
-        assert_eq!(issues[0].path, "interaction_round_id");
-        assert_eq!(issues[0].severity, IssueSeverity::Error);
+        assert_eq!(
+            issues[0].path, "interaction_round_id",
+            "issues[0].path must equal \"interaction_round_id\""
+        );
+        assert_eq!(
+            issues[0].severity,
+            IssueSeverity::Error,
+            "issues[0].severity must equal IssueSeverity::Error"
+        );
     }
 }
 
@@ -528,8 +713,12 @@ fn reserved_extra_fields_are_errors_and_invalidate_dedup() {
             1,
             "extra[{key:?}] colliding with the envelope must be an error"
         );
-        assert_eq!(issues[0].path, key);
-        assert_eq!(issues[0].severity, IssueSeverity::Error);
+        assert_eq!(issues[0].path, key, "issues[0].path must equal key");
+        assert_eq!(
+            issues[0].severity,
+            IssueSeverity::Error,
+            "issues[0].severity must equal IssueSeverity::Error"
+        );
         assert!(
             issues_of(&event, ValidationIssueKind::UnknownField).is_empty(),
             "reserved keys must not be downgraded to unknown-field warnings"
@@ -537,9 +726,17 @@ fn reserved_extra_fields_are_errors_and_invalidate_dedup() {
 
         let result = deduplicate(vec![event]);
         assert!(result.invalid(), "reserved extra must invalidate dedup");
-        assert_eq!(result.invalid_events.len(), 1);
-        assert_eq!(result.errors.len(), 1);
-        assert_eq!(result.errors[0].code, DedupErrorCode::InvalidEvent);
+        assert_eq!(
+            result.invalid_events.len(),
+            1,
+            "result.invalid_events.len() must equal 1"
+        );
+        assert_eq!(result.errors.len(), 1, "result.errors.len() must equal 1");
+        assert_eq!(
+            result.errors[0].code,
+            DedupErrorCode::InvalidEvent,
+            "result.errors[0].code must equal DedupErrorCode::InvalidEvent"
+        );
     }
 }
 
@@ -573,7 +770,8 @@ fn blank_optional_association_ids_are_empty_field_errors() {
     assert!(
         issues
             .iter()
-            .all(|issue| issue.severity == IssueSeverity::Error)
+            .all(|issue| issue.severity == IssueSeverity::Error),
+        "expected: issues .iter() .all(|issue| issue.severity ==..."
     );
 }
 
@@ -581,14 +779,18 @@ fn blank_optional_association_ids_are_empty_field_errors() {
 fn read_then_dedup_round_trip() {
     let line = serde_json::to_string(&base_event()).expect("serialize");
     let results = read_jsonl(format!("{line}\n{line}\n").as_bytes());
-    assert_eq!(results.len(), 2);
+    assert_eq!(results.len(), 2, "results.len() must equal 2");
     let events: Vec<LogEvent> = results
         .into_iter()
         .map(|result| result.expect("valid line"))
         .collect();
 
     let result = deduplicate(events);
-    assert_eq!(result.events.len(), 1);
-    assert_eq!(result.duplicates.len(), 1);
-    assert!(result.is_valid());
+    assert_eq!(result.events.len(), 1, "result.events.len() must equal 1");
+    assert_eq!(
+        result.duplicates.len(),
+        1,
+        "result.duplicates.len() must equal 1"
+    );
+    assert!(result.is_valid(), "expected: result.is_valid()");
 }
