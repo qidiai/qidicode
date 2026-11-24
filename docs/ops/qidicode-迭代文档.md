@@ -116,11 +116,18 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
   - `post_tool_input_tokens`
   - tool detail 去重与冲突检测
 - 提交：
-  - `daab180d`
+  - `daab180d`：tool dispatch 事件
+  - `a89fdb60`：sampler/tool 交互轮次关联
+- 轮次关联：
+  - `round:<request_id>` 贯穿 sampler、metrics、tool dispatch
+  - tool 事件补 `parent_request_id`
+  - 缺 round 或 parent 的 tool 事件 fail-closed 跳过
+  - auth retry 复用同一 round
 - 验证：
-  - Rust 10/10
+  - Rust 15/15
+  - client hooks 7/7
   - Collector 24/24
-  - `cargo check -p cf-shell` 0 errors
+  - `cargo check --workspace` 0 errors
 
 ### 2.6 Log 模块升级方案
 
@@ -153,6 +160,7 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 提交：
   - `6e2992df`：L0 初版
   - `0841283b`：K3.1-Pro 审计返工
+  - `9e07f670`：契约断言失败消息补全
 - 验证：
   - 契约测试 18/18
   - clippy `-D warnings` 通过
@@ -242,10 +250,9 @@ S3b-1 目前只记录真实 dispatch，尚未记录模型提案与 dispatch 前�
 
 - `tool_proposed`
 - `tool_denied`
-- `interaction_round_id`
 - round 级聚合事件
 
-在此之前，collector 只能报告 dispatch 与 receipt，不得把它冒充完整工具调用数或完整交互轮次。
+`interaction_round_id` 已接入 sampler/metrics/tool 事件；在 proposed/denied 事件补齐前，collector 仍只能报告 dispatch 与 receipt，不得把它冒充完整工具调用数或完整交互轮次。
 
 ---
 
