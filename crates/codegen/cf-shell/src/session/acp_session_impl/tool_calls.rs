@@ -46,6 +46,21 @@ fn is_mcp_create_pull_request(tool_name: &str) -> bool {
         None => tool_name == "create_pull_request",
     }
 }
+/// Reason text hashed into a `denied` cost event's `receipt_hash`. The reason
+/// itself never enters the event or the log — only `sha256(reason)` does — so
+/// user-facing rejection text (which can carry file contents or prompt
+/// fragments) stays out of telemetry.
+fn tool_loop_denial_reason(tool_loop: &ToolLoop) -> String {
+    match tool_loop {
+        ToolLoop::PermissionReject { reason, .. } => reason.clone(),
+        ToolLoop::HookDenied { hook_name } => format!("hook_denied:{hook_name}"),
+        ToolLoop::Cancelled => "cancelled".to_string(),
+        ToolLoop::FollowupMessage(message) => message.clone(),
+        ToolLoop::NonExistingTool => "non_existing_tool".to_string(),
+        ToolLoop::ToolParsingError => "tool_parsing_error".to_string(),
+        ToolLoop::Continue => "not_executed".to_string(),
+    }
+}
 /// Blocking wait tools that should abort when a mid-turn interjection is pending.
 fn is_interruptible_wait_tool(tool_name: &str, args: &serde_json::Value) -> bool {
     match tool_name {
@@ -323,10 +338,32 @@ impl SessionActor {
         if let Some(cfg) = self.chat_state_handle.get_sampling_config().await {
             tracing::Span::current().record("model_id", cfg.model.as_str());
         }
+        let task_id = cost_events::current_task_id(&self.current_prompt_id);
+        // One model response = one interaction round. Every tool call in this
+        // batch shares `round:<parent_request_id>`; the managed-auth retry
+        // re-dispatch below reuses the same round id (a retry adds a physical
+        // dispatch, never a new round).
+        let parent_request_id: Option<String> = parent_request_id.map(str::to_owned);
+        let interaction_round_id: Option<String> = parent_request_id
+            .as_deref()
+            .map(cost_events::interaction_round_id);
         let mut final_result: Option<ToolLoop> = None;
         let mut deferred_followups: Vec<ConversationItem> = Vec::new();
         let mut approved: Vec<PreparedToolCall> = Vec::new();
         for call in tool_calls.into_iter() {
+            let call_id = call.id.clone();
+            // `proposed` stage: the model just produced this tool call. Emitted
+            // for every call in the batch — including calls an earlier
+            // `final_result` will skip below — so the round's tool statistics
+            // count model intent, not only dispatch.
+            cost_events::emit_tool_proposed(
+                &self.session_info.id.0,
+                task_id.as_deref(),
+                &call_id,
+                &call.function.name,
+                interaction_round_id.as_deref(),
+                parent_request_id.as_deref(),
+            );
             if final_result.is_some() {
                 let message = match &final_result {
                     Some(ToolLoop::PermissionReject { .. }) => {
@@ -351,6 +388,17 @@ impl SessionActor {
                         format!("Tool execution cancelled for tool `{}`", call.function.name)
                     }
                 };
+                cost_events::emit_tool_denied(
+                    &self.session_info.id.0,
+                    task_id.as_deref(),
+                    &call_id,
+                    &call.function.name,
+                    "batch_cancelled",
+                    &message,
+                    cost_events::CostOutcome::Cancelled,
+                    interaction_round_id.as_deref(),
+                    parent_request_id.as_deref(),
+                );
                 self.chat_state_handle
                     .push_tool_result(ConversationItem::tool_result(call.id.clone(), message));
                 continue;
@@ -368,13 +416,39 @@ impl SessionActor {
                 )
                 .await;
             let call_name = call.function.name.clone();
-            match self
-                .prepare_tool_call(call, &mut deferred_followups)
-                .await?
-            {
-                Ok(prepared) => approved.push(prepared),
-                Err(tool_loop) => {
+            match self.prepare_tool_call(call, &mut deferred_followups).await {
+                Err(err) => {
+                    // Prepare failed at the ACP layer: the call never reached
+                    // dispatch, so it is denied with the prepare code and the
+                    // error text is hashed, never logged.
+                    cost_events::emit_tool_denied(
+                        &self.session_info.id.0,
+                        task_id.as_deref(),
+                        &call_id,
+                        &call_name,
+                        "prepare_error",
+                        &err.to_string(),
+                        cost_events::CostOutcome::Error,
+                        interaction_round_id.as_deref(),
+                        parent_request_id.as_deref(),
+                    );
+                    return Err(err);
+                }
+                Ok(Err(tool_loop)) => {
                     self.events.tool_finished();
+                    let (denial_code, denial_outcome) =
+                        cost_events::denial_code_for_tool_loop(&tool_loop);
+                    cost_events::emit_tool_denied(
+                        &self.session_info.id.0,
+                        task_id.as_deref(),
+                        &call_id,
+                        &call_name,
+                        denial_code,
+                        &tool_loop_denial_reason(&tool_loop),
+                        denial_outcome,
+                        interaction_round_id.as_deref(),
+                        parent_request_id.as_deref(),
+                    );
                     if let Some((server, tool)) =
                         crate::session::mcp_servers::parse_mcp_tool_name(&call_name)
                     {
@@ -414,6 +488,7 @@ impl SessionActor {
                         final_result = Some(tool_loop);
                     }
                 }
+                Ok(Ok(prepared)) => approved.push(prepared),
             }
         }
         if approved.iter().any(|p| p.tool_name == "search_tool") {
@@ -441,15 +516,6 @@ impl SessionActor {
         let workspace_ops = self.workspace_ops.clone();
         let pending_interjections = self.pending_interjections.clone();
         let session_id: Arc<str> = Arc::from(&*self.session_info.id.0);
-        let task_id = cost_events::current_task_id(&self.current_prompt_id);
-        // One model response = one interaction round. Every tool call in this
-        // batch shares `round:<parent_request_id>`; the managed-auth retry
-        // re-dispatch below reuses the same round id (a retry adds a physical
-        // dispatch, never a new round).
-        let parent_request_id: Option<String> = parent_request_id.map(str::to_owned);
-        let interaction_round_id: Option<String> = parent_request_id
-            .as_deref()
-            .map(cost_events::interaction_round_id);
         let dispatch_futures: Vec<_> = approved
             .iter()
             .enumerate()
