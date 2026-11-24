@@ -98,7 +98,7 @@ pub(super) fn classify_progress(tool_name: &str, output: &ToolOutput) -> Progres
     }
 }
 
-/// A bash receipt is verification evidence only when the command itself was
+/// A bash receipt is verification evidence only when the command's tail was
 /// a verification command *and* it exited 0. `ToolOutput::is_error()` already
 /// maps `exit_code != 0` to an error (so non-zero runs never reach the
 /// emitter), but the classifier stays correct on its own so a failing run can
@@ -122,15 +122,27 @@ const PYTEST_RUNNERS: &[&str] = &["-m", "run", "x", "exec"];
 /// `gradle test`.
 ///
 /// Heuristic by design, and only ever paired with a passing exit code — the
-/// command text alone is never trusted as a claim. Shell control operators
-/// split the line so `cd x && cargo test` and `cargo test | tail -5` each
-/// expose their inner segments.
+/// command text alone is never trusted as a claim.
+///
+/// Tail-only semantics: shell control operators (`&&`, `||`, `|`, `;`,
+/// newlines) split the line and **only the last segment decides**. The exit
+/// code of a chain or pipeline belongs to its last command, so
+/// `cd x && cargo test` counts (its tail is the suite) while
+/// `cargo test | tail -20`, `cargo test || true` and `cargo test; echo done`
+/// do not — their tails (`tail`, `true`, `echo`) exit 0 even when the suite
+/// failed. A trailing operator leaves an empty tail (`cargo test &`,
+/// `cargo test |`), which never counts either. Trailing whitespace and
+/// newlines are inert and trimmed before the split.
 fn is_verification_command(command: &str) -> bool {
     command
+        .trim_end()
         .split(['&', '|', ';', '\n', '\r'])
-        .any(segment_runs_verification)
+        .last()
+        .is_some_and(segment_runs_verification)
 }
 
+/// One split segment of a command line — the tail, as far as
+/// [`is_verification_command`] is concerned.
 fn segment_runs_verification(segment: &str) -> bool {
     let tokens: Vec<&str> = segment.split_whitespace().collect();
     // Strip `FOO=bar` environment assignments and launcher prefixes so the

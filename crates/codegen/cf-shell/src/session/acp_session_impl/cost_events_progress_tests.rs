@@ -116,9 +116,10 @@ fn three_kinds_are_classified_from_tool_evidence() {
     }
 }
 
-/// A bash receipt only counts as verification when the command itself was a
-/// verification command. The exit code is what makes it evidence, so the
-/// heuristic may be liberal about spelling.
+/// A bash receipt only counts as verification when the command's *tail* was
+/// a verification command. The exit code is what makes it evidence, so the
+/// heuristic may be liberal about spelling — but it may only look at the
+/// last segment: a pipeline or chain reports the exit code of its tail.
 #[test]
 fn verification_heuristic_covers_the_documented_runners() {
     for command in [
@@ -139,7 +140,12 @@ fn verification_heuristic_covers_the_documented_runners() {
         "gradle test",
         "./gradlew test",
         "cd /repo && cargo test",
-        "cargo test | tail -20",
+        // The tail is the suite, so the suite owns the exit code.
+        "cd /repo\ncargo test",
+        // Redirection is not a control operator: one segment, suite included.
+        "cargo test > test.log",
+        // Trailing whitespace / newline is inert.
+        "cargo test\n",
         "CARGO_TARGET_DIR=C:\\tmp cargo test -j 4",
         "sudo env FOO=bar cargo test",
     ] {
@@ -157,6 +163,16 @@ fn verification_heuristic_covers_the_documented_runners() {
         "ls -la",
         "git status",
         "",
+        // Tail-only: the tail is not the suite, so its exit 0 says nothing
+        // about the suite.
+        "cargo test | tail -20",
+        "cargo test || true",
+        "cargo test; echo done",
+        "cargo test && echo ok",
+        // Trailing control operator: empty tail, no verification claim.
+        "cargo test &",
+        "cargo test |",
+        "cargo test;",
     ] {
         assert!(
             !is_verification_command(command),
@@ -177,6 +193,40 @@ fn bash_nonzero_exit_is_not_verification() {
     assert_eq!(
         classify_progress("run_terminal_command", &failed.output),
         ProgressKind::NovelReceipt
+    );
+}
+
+/// The classifier inherits the heuristic's tail-only rule: an exit-0 pipeline
+/// or chain whose tail is not the suite is a novel receipt, never
+/// verification — the exit 0 belongs to `tail`/`true`/`echo`, not to the
+/// suite that ran inside the pipeline.
+#[test]
+fn bash_pipeline_exit_zero_is_novel_receipt_not_verification() {
+    for command in [
+        "cargo test | tail -20",
+        "cargo test || true",
+        "cargo test; echo done",
+        "cargo test && echo ok",
+        "cargo test &",
+        "cargo test |",
+    ] {
+        let result = bash_result(command, 0);
+        assert!(
+            !result.output.is_error(),
+            "`{command}` exits 0 — that is exactly the false positive"
+        );
+        assert_eq!(
+            classify_progress("run_terminal_command", &result.output),
+            ProgressKind::NovelReceipt,
+            "`{command}` exits 0 through its tail, not through the suite"
+        );
+    }
+
+    // The tail may still be the suite: redirection keeps one segment.
+    let redirected = bash_result("cargo test > test.log", 0);
+    assert_eq!(
+        classify_progress("run_terminal_command", &redirected.output),
+        ProgressKind::VerificationPassed
     );
 }
 
