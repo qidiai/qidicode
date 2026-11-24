@@ -198,12 +198,24 @@ impl SessionActor {
                 agent.compaction_policy().wall_clock_budget_secs,
             )
         };
+        // task 关联：当前运行 prompt 的 id（缺失则成本事件 fail-closed
+        // 跳过并 warn）。parent_request_id 在当前 prefire 路径不可见——
+        // 传 None，不伪造。
+        let cost_context = crate::session::acp_session::payload_accounting::CompactionCostContext {
+            task_id: self
+                .current_prompt_id
+                .lock()
+                .ok()
+                .and_then(|task_id| task_id.clone()),
+            parent_request_id: None,
+        };
         match generate_session_compact(
             history,
             tools,
             hosted_tools,
             client,
             self.session_info.id.clone(),
+            &cost_context,
             &sampling_config,
             self.inference_idle_timeout,
             wall_clock_budget_secs,
@@ -991,6 +1003,16 @@ impl SessionActor {
             .borrow()
             .compaction_policy()
             .wall_clock_budget_secs;
+        // task 关联：当前运行 prompt 的 id（缺失则成本事件 fail-closed 跳过并
+        // warn）。parent_request_id 在此路径不可见——传 None，不伪造。
+        let cost_context = crate::session::acp_session::payload_accounting::CompactionCostContext {
+            task_id: self
+                .current_prompt_id
+                .lock()
+                .ok()
+                .and_then(|task_id| task_id.clone()),
+            parent_request_id: None,
+        };
         let sampler = crate::session::helpers::full_replace_compaction::ShellCompactionSampler::new(
             use_short_prompt,
             user_context.clone(),
@@ -1001,6 +1023,7 @@ impl SessionActor {
             sampling_config.clone(),
             self.inference_idle_timeout,
             wall_clock_budget_secs,
+            cost_context,
         );
         let observer =
             crate::session::helpers::full_replace_compaction::ShellFullReplaceObserver::new(

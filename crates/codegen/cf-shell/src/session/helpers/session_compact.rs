@@ -347,26 +347,39 @@ where
 /// short-circuit retries on deterministic failures (4xx schema violations,
 /// auth errors) while still retrying transient ones (5xx,
 /// network blips, rate limits).
+///
+/// `context` carries the cost-ledger linkage (task / parent request) for this
+/// summarization request; the request/observation identities are minted here
+/// so the payload tap and the cost detail event share one identity.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn generate_session_compact(
     chat_history: Vec<ConversationItem>,
     tools: Vec<ToolSpec>,
     hosted_tools: Vec<HostedTool>,
     client: OaiCompatClient,
     session_id: acp::SessionId,
+    context: &crate::session::acp_session::payload_accounting::CompactionCostContext,
     sampling_config: &SamplingConfig,
     idle_timeout: std::time::Duration,
     wall_clock_budget_secs: u64,
 ) -> Result<CompactOutput, CompactFailure> {
     let num_messages = chat_history.len();
+    // ── 唯一 observation/req id：一次压缩请求一套，tap 观测与成本事件共用。
+    let observation_id = uuid::Uuid::new_v4().to_string();
+    let req_id = format!("compact-{}", uuid::Uuid::new_v4());
     // ── 载荷单价 tap（P2-10）：compaction 摘要请求观测，一处覆盖三后端臂。
     // 重宣字节一致性由主回路轮次的前缀哈希兜底（compact_system_prompt 为
-    // 静态串，cf-agent/src/agent.rs:117-119）。采样门在 tap 内（默认关）。
+    // 静态串，cf-agent/src/agent.rs:117-119）。tap 事件受采样门控制；
+    // 成本事件（phase="compaction"）在门之外，用同一观测的 est_total_tokens。
     crate::session::acp_session::payload_accounting::observe_compaction_request(
         &chat_history,
         &tools,
         &hosted_tools,
         &session_id.to_string(),
         Some(sampling_config.model.as_str()),
+        context,
+        &observation_id,
+        &req_id,
     );
     let output = match sampling_config.api_backend {
         ApiBackend::ChatCompletions => {
@@ -1585,6 +1598,10 @@ mod reasoning_compaction_regression_tests {
             vec![],
             client,
             acp::SessionId::new("test-session"),
+            &crate::session::acp_session::payload_accounting::CompactionCostContext {
+                task_id: Some("test-task".to_string()),
+                parent_request_id: None,
+            },
             &config,
             std::time::Duration::from_secs(30),
             0,
@@ -1674,6 +1691,10 @@ mod reasoning_compaction_regression_tests {
             vec![],
             client,
             acp::SessionId::new("test-session"),
+            &crate::session::acp_session::payload_accounting::CompactionCostContext {
+                task_id: Some("test-task".to_string()),
+                parent_request_id: None,
+            },
             &config,
             std::time::Duration::from_secs(30),
             0,
@@ -1739,6 +1760,10 @@ mod reasoning_compaction_regression_tests {
             vec![],
             client,
             acp::SessionId::new("test-session"),
+            &crate::session::acp_session::payload_accounting::CompactionCostContext {
+                task_id: Some("test-task".to_string()),
+                parent_request_id: None,
+            },
             &config,
             std::time::Duration::from_secs(30),
             0,
@@ -1752,6 +1777,10 @@ mod reasoning_compaction_regression_tests {
             vec![],
             client,
             acp::SessionId::new("test-session"),
+            &crate::session::acp_session::payload_accounting::CompactionCostContext {
+                task_id: Some("test-task".to_string()),
+                parent_request_id: None,
+            },
             &config,
             std::time::Duration::from_secs(30),
             0,
@@ -1815,6 +1844,10 @@ mod reasoning_compaction_regression_tests {
             vec![],
             client,
             acp::SessionId::new("test-session"),
+            &crate::session::acp_session::payload_accounting::CompactionCostContext {
+                task_id: Some("test-task".to_string()),
+                parent_request_id: None,
+            },
             &config,
             std::time::Duration::from_millis(150),
             0,
@@ -1882,6 +1915,10 @@ mod reasoning_compaction_regression_tests {
             vec![],
             client,
             acp::SessionId::new("test-session"),
+            &crate::session::acp_session::payload_accounting::CompactionCostContext {
+                task_id: Some("test-task".to_string()),
+                parent_request_id: None,
+            },
             &config,
             std::time::Duration::from_millis(150),
             0,
@@ -1953,6 +1990,10 @@ mod reasoning_compaction_regression_tests {
             vec![],
             client,
             acp::SessionId::new("test-session"),
+            &crate::session::acp_session::payload_accounting::CompactionCostContext {
+                task_id: Some("test-task".to_string()),
+                parent_request_id: None,
+            },
             &config,
             std::time::Duration::from_millis(150),
             0,
@@ -2021,6 +2062,10 @@ mod reasoning_compaction_regression_tests {
             vec![],
             client,
             acp::SessionId::new("test-session"),
+            &crate::session::acp_session::payload_accounting::CompactionCostContext {
+                task_id: Some("test-task".to_string()),
+                parent_request_id: None,
+            },
             &config,
             std::time::Duration::from_millis(150),
             0,

@@ -8,6 +8,9 @@
 //! - **纯观测件**：默认关（`QIDI_PAYLOAD_TAP` 未设置 = 0 开销 0 载荷）；
 //!   `QIDI_PAYLOAD_TAP=sample` 启用 1% 确定性采样（按 session_id 哈希，整会话
 //!   同臂）；`QIDI_PAYLOAD_TAP=full`（dev flag）全量。永不成为限额/计费第二真源。
+//!   **例外（成本入账）**：compaction 摘要请求的 `est_total_tokens` 估算是
+//!   `cost_events::emit_compaction` 的入账口径，在采样门之外也计算一次
+//!   （压缩请求低频；tap 事件本身仍全量受门控制）。
 //! - **开销线**：字节计数 O(prompt) 亚毫秒（复用热路径零件
 //!   `cf_chat_state::actor::request_builder::{serialized_json_bytes,
 //!   conversation_body_bytes}`，request_builder.rs:468 / :531，经可见性提升
@@ -883,23 +886,46 @@ impl SessionActor {
 // 分类学静态行叙事断点在此）
 // ============================================================================
 
+/// Per-request compaction context for the cost ledger (`harness.task.cost.detail`,
+/// `phase="compaction"`). Carries the task/parent linkage the tap observation
+/// does not model; the request/observation identities are minted by the
+/// caller (`generate_session_compact`) so one compaction request has exactly
+/// one of each.
+///
+/// `parent_request_id` is `None` on the current production path: the prefire
+/// call site does not have the failing request id in scope, and a fabricated
+/// parent would corrupt the round linkage.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CompactionCostContext {
+    pub task_id: Option<String>,
+    pub parent_request_id: Option<String>,
+}
+
 /// compaction 摘要请求观测（generate_session_compact 入口一处覆盖三后端臂）。
 /// 立即落盘（raw stream 路径无 usage 汇合）；不参与主/子代理前缀序列，
 /// 不写注册表（防 compaction 重建投毒主回路归因）。
+///
+/// 两条出口、两套门：
+/// - tap 事件（`shell.compact.payload_tap`）仍受 `should_observe` 控制
+///   （`QIDI_PAYLOAD_TAP` 默认关 =  tap 侧 0 载荷承诺不变）；
+/// - 成本事件（`harness.task.cost.detail` / `phase="compaction"`）在 tap
+///   采样门**之外**——成本账本不能随 dev flag 丢请求，故估算口径
+///   （`est_total_tokens`）对每次压缩请求都计算一次。压缩请求低频（相对
+///   每轮主回路），该估算是唯一被故意保留在门外的 tap 计算。
 pub(crate) fn observe_compaction_request(
     chat_history: &[ConversationItem],
     tools: &[ToolSpec],
     hosted_tools: &[HostedTool],
     session_id: &str,
     model: Option<&str>,
+    context: &CompactionCostContext,
+    observation_id: &str,
+    req_id: &str,
 ) {
-    if !should_observe(session_id) {
-        return;
-    }
     let observation = observe_payload(ObserveInputs {
         kind: SessionKind::Compaction,
         session_id,
-        req_id: "compaction",
+        req_id,
         model,
         items: chat_history,
         tools,
@@ -908,18 +934,30 @@ pub(crate) fn observe_compaction_request(
         mcp_announcement: None,
         mcp_servers: &[],
     });
-    let mut event = observation_to_json(&observation);
-    if let Some(obj) = event.as_object_mut() {
-        obj.insert(
-            "reconciliation".to_string(),
-            serde_json::json!({
-                "estTotalTokens": observation.est_total_tokens(),
-                "providerPromptTokens": serde_json::Value::Null,
-                "note": "compaction request: provider usage not joined (raw stream path); re-announce byte-stability is watched via main-loop prefix hash",
-            }),
-        );
+    if should_observe(session_id) {
+        let mut event = observation_to_json(&observation);
+        if let Some(obj) = event.as_object_mut() {
+            obj.insert(
+                "reconciliation".to_string(),
+                serde_json::json!({
+                    "estTotalTokens": observation.est_total_tokens(),
+                    "providerPromptTokens": serde_json::Value::Null,
+                    "note": "compaction request: provider usage not joined (raw stream path); re-announce byte-stability is watched via main-loop prefix hash",
+                }),
+            );
+        }
+        cf_telemetry::unified_log::info(COMPACT_TAP_EVENT, Some(session_id), Some(event));
     }
-    cf_telemetry::unified_log::info(COMPACT_TAP_EVENT, Some(session_id), Some(event));
+    // 成本入账在 tap 采样门之外（见函数文档）：task 缺失/身份为空由
+    // `emit_compaction` fail-closed 跳过并 warn，绝不伪造关联。
+    super::cost_events::emit_compaction(
+        session_id,
+        context.task_id.as_deref(),
+        req_id,
+        observation_id,
+        context.parent_request_id.as_deref(),
+        observation.est_total_tokens(),
+    );
 }
 
 // ============================================================================

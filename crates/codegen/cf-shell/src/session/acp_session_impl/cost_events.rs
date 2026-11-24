@@ -219,6 +219,14 @@ pub(super) use cost_events_tool::{
 mod cost_events_recovery;
 pub(super) use cost_events_recovery::{ReworkKind, emit_rework};
 
+// Module assembly: the compaction summarization cost events live in the
+// `cost_events_compaction` child module. Re-export its entry point here so
+// callers keep addressing it as `cost_events::emit_compaction` — the split is
+// invisible at every call site.
+#[path = "cost_events_compaction.rs"]
+mod cost_events_compaction;
+pub(crate) use cost_events_compaction::emit_compaction;
+
 #[cfg(test)]
 #[path = "cost_events_tests.rs"]
 mod tests;

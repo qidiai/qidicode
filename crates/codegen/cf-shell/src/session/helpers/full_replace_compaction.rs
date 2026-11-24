@@ -71,6 +71,12 @@ pub(crate) struct ShellCompactionSampler {
     /// Wall-clock budget (secs) forwarded to `generate_session_compact` as the
     /// reasoning-runaway backstop; `0` disables it.
     wall_clock_budget_secs: u64,
+    /// Cost-ledger linkage (task / parent request) forwarded to
+    /// `generate_session_compact` so the full-replace summarization request is
+    /// attributed like the two-pass path's. The seam itself carries no task
+    /// context, so the caller (a `SessionActor` method) reads
+    /// `current_prompt_id` and passes it here.
+    cost_context: crate::session::acp_session::payload_accounting::CompactionCostContext,
     /// Full output of the most recent successful sample (for L5 telemetry).
     last_success: Mutex<Option<CompactOutput>>,
 }
@@ -87,6 +93,7 @@ impl ShellCompactionSampler {
         sampling_config: SamplingConfig,
         idle_timeout: Duration,
         wall_clock_budget_secs: u64,
+        cost_context: crate::session::acp_session::payload_accounting::CompactionCostContext,
     ) -> Self {
         Self {
             use_short_prompt,
@@ -98,6 +105,7 @@ impl ShellCompactionSampler {
             sampling_config,
             idle_timeout,
             wall_clock_budget_secs,
+            cost_context,
             last_success: Mutex::new(None),
         }
     }
@@ -133,6 +141,7 @@ impl CompactionSampler for ShellCompactionSampler {
             self.hosted_tools.clone(),
             self.client.clone(),
             self.session_id.clone(),
+            &self.cost_context,
             &self.sampling_config,
             self.idle_timeout,
             self.wall_clock_budget_secs,
