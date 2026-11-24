@@ -205,6 +205,23 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - Collector 回归 47 项通过。
 - SPEC GAP：sampler 内部 model failover 当前不可见，尚未纳入成本账。
 
+### 2.11 Compaction 成本关联
+
+- 生产提交：`73ee0c5e`。
+- 每次压缩请求生成唯一 `observation_id` 与 `compact-<uuid>` req_id。
+- two-pass 与 full-replace 路径均传入 `current_prompt_id`；parent request 当前不可见，保持 null。
+- 成本事件不受 `QIDI_PAYLOAD_TAP` 采样门影响，使用 `usage_source=estimate`。
+- collector 新增：
+  - `compaction_request_count`
+  - `compaction_tokens_estimated`
+  - `compaction_parent_missing_count`
+  - `compaction_round_accounting`
+  - `task_totals_with_compaction`
+- 非法 compaction 只作废 compaction 会计，不污染 provider usage 真值。
+- 旧证据回归：compaction 字段 null/unavailable。
+- Collector 回归 56 项通过。
+- SPEC GAP：parent request 与 provider usage 尚未闭环。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则
