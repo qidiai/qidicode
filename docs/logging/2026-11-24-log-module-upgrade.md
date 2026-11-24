@@ -118,6 +118,7 @@ cf-telemetry
   "task_id": "<prompt/task uuid>",
   "request_id": null,
   "tool_call_id": null,
+  "interaction_round_id": null,
   "sequence": 42,
   "event": "harness.task.cost.detail",
   "phase": "sampler",
@@ -130,6 +131,7 @@ cf-telemetry
 
 - `event_id` 稳定、可重放去重；
 - `sequence` 在 `(session_id, task_id)` 内单调；
+- `interaction_round_id` 将同一模型响应及其工具回执批次归为一个轮次；sampler/tool proposed/tool receipt 必须带同一 round id；
 - 未知字段保留但进入 `unknown_values`，不得静默 coercion；
 - prompt、完整 tool output、auth、memory 不进入默认日志；
 - 所有字符串在写入前统一脱敏。
@@ -197,6 +199,32 @@ qidi logs doctor
 - 丢弃/写入失败计数；
 - 脱敏 canary 是否泄漏；
 - 磁盘占用与保留策略。
+
+### 3.7 一等指标视图
+
+log 查询层必须原生提供以下聚合，不能只靠外部脚本临时拼：
+
+- `model_requests`
+- `tool_calls_proposed`
+- `tool_calls_logical`
+- `tool_dispatches`
+- `tool_calls_completed`
+- `interaction_rounds`
+- `tools_per_round`
+- `tokens_per_round`
+- `rounds_without_progress`
+- `verification_rounds`
+- `post_tool_input_tokens`
+- `redundant_tool_call_rate`
+
+轮次聚合规则：
+
+1. sampler detail 开始一个候选 round；
+2. 其后同一 `interaction_round_id` 的 tool proposed/receipt 归入该 round；
+3. 下一个 sampler detail 开始新 round；
+4. 纯文本最终响应不计入工具交互轮次；
+5. auth retry 只增加 physical dispatch，不增加 round；
+6. 无外部 verified progress 的 round 计入 `rounds_without_progress`。
 
 ---
 

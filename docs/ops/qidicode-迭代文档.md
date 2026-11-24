@@ -178,6 +178,54 @@ qidicode 必须分别测量，不能把多项优化合并归因。
 
 E0 未完成前，不设最终收益阈值，不开启 E2 生产开关。
 
+### 3.4 工具调用次数与交互轮次是一等指标
+
+这两个数据必须独立采集、独立归因，不能用 Token 或模型调用次数代替。
+
+#### 口径
+
+- **模型请求（model request）**：一次 `submit_and_collect` 逻辑提交；HTTP retry 不计入请求数，单列 attempt。
+- **工具提案（tool proposed）**：模型输出一个 tool call；无论后续批准、拒绝或执行，都先算一次提案。
+- **工具派发（tool dispatch）**：一次真实 `WorkspaceOps::call_tool`；auth retry 的第二次派发单独计数。
+- **逻辑工具调用（logical tool call）**：同一 `tool_call_id` 的提案/派发/回执归并为一个逻辑调用。
+- **工具完成（tool completed）**：收到最终 receipt；取消、超时、拒绝也必须有终态。
+- **交互轮次（interaction round）**：一次产生工具提案的模型响应，加上其后、下一次模型响应之前的工具回执批次。纯文本最终响应只结束任务，不计为工具交互轮次。
+- **有验证进展（verified progress）**：外部测试、artifact、文件 manifest 或明确里程碑发生变化；模型自述“完成”不算进展。
+
+#### 核心公式
+
+```text
+逻辑工具调用数 = distinct(tool_call_id)
+物理派发数     = tool dispatch 事件数
+交互轮次数     = 含工具提案的模型响应数
+每轮工具数     = 逻辑工具调用数 / 交互轮次数
+每轮 Tokens     = 完整任务 Tokens / 交互轮次数
+无进展轮次率   = 无 verified progress 的交互轮次 / 交互轮次数
+重复工具率     = 无状态变化下同 tool + 同参数 + 同 receipt hash 的重复调用 / 逻辑工具调用数
+```
+
+#### 为什么重要
+
+- 压缩历史降低的是**每轮 Tokens**；
+- 决策复用降低的是**交互轮次**；
+- 更好的工具接口降低的是**每轮工具数与失败工具数**；
+- 多 Agent 交接额外增加**轮次、提案、派发和返工**，必须单独计价。
+
+因此优化目标不是“工具越少越好、轮次越少越好”，而是：
+
+> 每个交互轮次获得更多可验证进展，每个工具调用获得更高信息增量。
+
+#### 当前采集缺口
+
+S3b-1 目前只记录真实 dispatch，尚未记录模型提案与 dispatch 前拒绝。下一步必须补：
+
+- `tool_proposed`
+- `tool_denied`
+- `interaction_round_id`
+- round 级聚合事件
+
+在此之前，collector 只能报告 dispatch 与 receipt，不得把它冒充完整工具调用数或完整交互轮次。
+
 ---
 
 ## 4. 从 ADM 学到的原则
@@ -257,17 +305,16 @@ ADM 明确写出“不重构为多代理/编排器”，因为当时瓶颈不是
 - `LogLevel/LogSource/LogPhase/LogOutcome`
 - `validate()`
 - `parse_line/read_jsonl`
-- `deduplicate`
-- 12 项契约测试通过
+- `deduplicate` 自身执行语义校验，非法事件进入 `invalid_events`
+- 14 项契约测试通过
 - clippy `-D warnings` 通过
 
-当前状态：**未提交，待补 dedup 入口语义校验**。
+当前状态：**未提交，dedup 入口校验已补；待补 `InvalidEventRecord` 公开重导出并做最终审查**。
 
-阻断缺口：
+剩余缺口：
 
-- `deduplicate()` 当前只检测 ID/payload 冲突；
-- 若调用方绕过 `parse_line()`，空 task_id、sequence=0 等非法事件可能被判 valid；
-- 需在 dedup 入口增加 `InvalidEvent`，保留 invalid event 与 validation issues；
+- `DedupResult.invalid_events` 的元素类型尚未从 crate 根重导出；
+- 需补“同 key 先非法后合法”回归测试；
 - 未知 extra 仍是 Warning，不升级为 invalid。
 
 ### 6.2 S3b 后续
@@ -285,7 +332,7 @@ S3b-1 已完成，剩余：
 
 ### Iteration A：cf-log L0 闭环 + L1 writer
 
-1. L0 补 dedup 入口校验；
+1. L0 补 `InvalidEventRecord` 公开导出与最终回归，然后提交；
 2. L1 实现异步 segmented writer；
 3. 轮转、gzip、retention；
 4. 多进程、Windows、崩溃、headless flush 测试；

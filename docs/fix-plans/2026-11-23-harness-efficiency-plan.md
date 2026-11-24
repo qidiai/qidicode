@@ -89,6 +89,11 @@
 |---|---|---|---|
 | 总 Tokens/task | 同一 task 内所有模型 attempt 的 input + output；cached input 计入总量，另列 billed/cache 字段；失败、重试、fallback、压缩调用均计入 | provider usage 优先；缺失时用生产估算并标 `usage_source=estimated` | 中位数下降 ≥10%，均值下降 ≥5%；**待 E0 数据拍板** |
 | 模型调用次数/task | 所有实际提交给 sampler/provider 的 request 数；HTTP retry 的 attempt 单列，不合并隐藏 | `sampler_turn.rs:1020-1045` 的提交边界与现有 metrics | E1 不增加；E2 下降 ≥15%；**待 E0 数据拍板** |
+| 工具调用次数/task | 分别报告 proposed、logical（distinct tool_call_id）、physical dispatch、completed；按 tool 名、成功/失败/取消/超时、auth retry 分类 | tool proposed/denied/dispatch/receipt 事件；当前 S3b-1 仅有 dispatch/receipt，proposed/denied 为 SPEC GAP | 不以绝对减少为目标；重复工具率与失败工具率不得上升，**待 E0 数据拍板** |
+| 交互轮次/task | 一次产生工具提案的模型响应 + 其后到下一次模型响应前的工具回执批次；纯文本最终响应不计入工具交互轮次 | sampler/tool 事件按 sequence 重建；需要 `interaction_round_id` 或等价的确定性推导 | E1 不增加；E2 下降 ≥15%；**待 E0 数据拍板** |
+| 每轮工具数 | logical tool calls / interaction rounds | 工具调用与轮次聚合 | 不得以增加失败/重复调用为代价下降；**待 E0 数据拍板** |
+| 每轮 Tokens | 完整任务 Tokens / interaction rounds | task totals + round 聚合 | 与总 Tokens 分列，防止把“压缩”误判为“减少轮次” | 中位数下降 ≥10%；**待 E0 数据拍板** |
+| 无进展轮次率 | 无 external verified progress 的 interaction rounds / interaction rounds | 测试/artifact/manifest 时间线 + round 事件 | 不增加；**待 E0 数据拍板** |
 | 工具回调后输入 Tokens | 每个 tool receipt 后下一次模型 request 的 input tokens 之和；按 tool 名分类 | request 序列 + provider usage/生产估算 | 中位数下降 ≥15%；**待 E0 数据拍板** |
 | 任务成功率 | 由第 4 章外部判定命令决定；模型自述不计分 | cargo test、文件 diff、symbol 答案核对 | paired 成功率下降 0 个百分点；**待 E0 数据拍板** |
 | 返工次数 | 首次验证失败后，模型新增的修复 attempt 数；同一 attempt 内多次工具调用不算返工 | 验证时间线 + request/tool 事件 | 不增加；**待 E0 数据拍板** |
@@ -714,7 +719,16 @@ E1 的每一项独立开关、独立测量；禁止把多项收益合并归因�
   "attempt_count": null,
   "attempt_accounting": "aggregate|missing",
   "retry_count": null,
+  "tool_calls_proposed": null,
+  "tool_calls_logical": null,
+  "tool_dispatches": null,
+  "tool_calls_completed": null,
   "tool_callback_count": 0,
+  "interaction_rounds": null,
+  "tools_per_round": null,
+  "tokens_per_round": null,
+  "rounds_without_progress": null,
+  "verification_rounds": null,
   "post_tool_input_tokens": null,
   "fallback_count": 0,
   "compaction_request_count": 0,
@@ -735,13 +749,13 @@ E1 的每一项独立开关、独立测量；禁止把多项收益合并归因�
 3. 稳定 `event_id` 由关联字段与 sequence 确定性生成：sampler=`req:<request_id>:<phase>:<sequence>`，tool=`tool:<tool_call_id>:<phase>:<sequence>`，retry=`retry:<request_id>:<retry_index>:<sequence>`，compaction=`compact:<observation_id>:<sequence>`，fallback=`fallback:<request_id>:<phase>:<sequence>`，metrics=`metrics:<request_id>:<sequence>`。`retry_index` 是同一 request 内从 1 开始的本地可观察 retry 序号；`attempt_index` 若上游提供则单独记录，不参与 event_id，避免后续 enrichment 改变标识。逻辑重试唯一键为 `(session_id, task_id, request_id, retry_index)`；同一逻辑重试换 sequence 重复投递判冲突。
 4. 去重键固定为 `(session_id, task_id, event_id)`；同一键重放只计一次，同键不同 payload 判冲突并使 run 无效。每个逻辑 sampler request 只允许一个有效 metrics 事件；重复 metrics 不增加 attempt，冲突 metrics 使 run 无效。final 只允许每个 task 一个有效事件。
 5. `sampler_metrics` 在 `run_turn_via_sampler` 取得 `metrics` 后立即写入，`request_id` 使用本次 submit 的 id，`attempts_total` 直接取 `metrics.attempts`，`metrics_source` 固定为 `cf_sampler.metrics.attempts`，provenance 记录 `sampler_turn.rs:1030-1043`。不得从 detail 数量反推 HTTP attempts。
-6. 在 `tool_dispatch.rs:13-31` 记录每次 dispatch；在 `turn_end.rs` 的完成/失败出口写 final。现有结构化日志入口可参照 `sampler_turn.rs:724-735` 的 `cf_telemetry::unified_log` 调用。
+6. 在 `tool_dispatch.rs:13-31` 记录每次 physical dispatch；在模型 tool call 被解析后、dispatch 前补 `tool_proposed`，在权限/参数/hook 拒绝时补 `tool_denied`。只有 proposed + dispatch/receipt 三类事件齐全，才能报告完整工具调用数；在 `turn_end.rs` 的完成/失败出口写 final。现有结构化日志入口可参照 `sampler_turn.rs:724-735` 的 `cf_telemetry::unified_log` 调用。
 7. 失败、取消、超时、模型 fallback 与压缩调用都必须进入主 task 总账。`observe_compaction_request` 当前不接收 task/parent/observation id，且 req_id 固定为 `"compaction"`：`crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs:889-903`。S3 必须把签名扩展为接收 `task_id`、`parent_request_id`、`observation_id`、唯一 `req_id`，并修改唯一生产调用点 `crates/codegen/cf-shell/src/session/helpers/session_compact.rs:350-369`。
 8. `generate_session_compact` 当前签名没有 `task_id`/`parent_request_id` 参数，其来源**未定位**。S3 必须先沿调用链定位当前 turn 的 task/parent 上下文；若无法在不扩大已批准文件范围的前提下传入，停止并报 SPEC GAP。不得用 `session_id` 冒充 `task_id`，不得继续使用固定 `req_id="compaction"`，不得生成随机 id 冒充稳定关联。
 9. provider usage 与估算值分列；同一 final 只能有一个 `usage_source`。cached input 计入 gross total，另列 cache/billed 视图。
 10. 事件只记元数据、hash、计数与 usage，不记录 prompt、完整工具输出、key 或私有 memory。
-11. final 重算分为两层：①detail-only 可重算 `request_ids`、`request_count`、`tool_callback_count`、`fallback_count`、`compaction_request_count`、`post_tool_input_tokens` 与 usage-bearing detail 的 token totals；②按 `request_id` join metrics 事件，全部逻辑 sampler request 都有且仅有一个有效 metrics 时，`attempt_count=Σ attempts_total`、`retry_count=Σ max(attempts_total-1,0)`、`attempt_accounting=aggregate`。任一 metrics 缺失、重复冲突或语义无法确认时，`attempt_count=null`、`retry_count=null`、`attempt_accounting=missing`、`data_incomplete=true`，并把缺失 request id 写入 `incomplete_fields`。
-12. detail 排序、去重与 token 规则：按 `(session_id, task_id, sequence)` 排序，按 `(session_id, task_id, event_id)` 去重；token 只对 usage-bearing 的 sampler/compaction detail 求和，tool/retry/fallback 不重复计费；任一参与求和的 usage 缺失时对应 total 为 `null`，不得用 0 补齐；`post_tool_input_tokens` 取每个 tool receipt 后的下一次 sampler request。
+11. final 重算分为两层：①detail-only 可重算 `request_ids`、`request_count`、`tool_calls_proposed/logical/completed`、`tool_dispatches`、`tool_callback_count`、`interaction_rounds`、`tools_per_round`、`fallback_count`、`compaction_request_count`、`post_tool_input_tokens` 与 usage-bearing detail 的 token totals；②按 `request_id` join metrics 事件，全部逻辑 sampler request 都有且仅有一个有效 metrics 时，`attempt_count=Σ attempts_total`、`retry_count=Σ max(attempts_total-1,0)`、`attempt_accounting=aggregate`。任一 metrics 缺失、重复冲突或语义无法确认时，`attempt_count=null`、`retry_count=null`、`attempt_accounting=missing`、`data_incomplete=true`，并把缺失 request id 写入 `incomplete_fields`。
+12. detail 排序、去重与 token 规则：按 `(session_id, task_id, sequence)` 排序，按 `(session_id, task_id, event_id)` 去重；token 只对 usage-bearing 的 sampler/compaction detail 求和，tool/retry/fallback 不重复计费；任一参与求和的 usage 缺失时对应 total 为 `null`，不得用 0 补齐；`post_tool_input_tokens` 取每个 tool receipt 后的下一次 sampler request。交互轮次按“sampler detail 之后、下一个 sampler detail 之前是否存在 tool proposed/tool receipt”重建；一个模型响应只归属一个 round，物理 auth retry 不新增 round，纯文本最终响应不计入工具交互轮次。
 13. 若现有日志面不能跨进程保留并解析 detail、metrics、final 三类事件，S3 判 SPEC GAP；不得未经审计新建第二套会话持久化格式。
 
 **验收：**
