@@ -9,8 +9,10 @@
 //!   `QIDI_PAYLOAD_TAP=sample` 启用 1% 确定性采样（按 session_id 哈希，整会话
 //!   同臂）；`QIDI_PAYLOAD_TAP=full`（dev flag）全量。永不成为限额/计费第二真源。
 //!   **例外（成本入账）**：compaction 摘要请求的 `est_total_tokens` 估算是
-//!   `cost_events::emit_compaction` 的入账口径，在采样门之外也计算一次
-//!   （压缩请求低频；tap 事件本身仍全量受门控制）。
+//!   compaction 成本事件（`harness.task.cost.detail` / `phase="compaction"`）
+//!   的入账口径，在采样门之外也计算一次（压缩请求低频；tap 事件本身仍全量
+//!   受门控制）；该事件由请求方在**终态**发出（`emit_compaction_result`），
+//!   outcome 取真实成败，绝不请求前虚构。
 //! - **开销线**：字节计数 O(prompt) 亚毫秒（复用热路径零件
 //!   `cf_chat_state::actor::request_builder::{serialized_json_bytes,
 //!   conversation_body_bytes}`，request_builder.rs:468 / :531，经可见性提升
@@ -903,26 +905,26 @@ pub(crate) struct CompactionCostContext {
 }
 
 /// compaction 摘要请求观测（generate_session_compact 入口一处覆盖三后端臂）。
-/// 立即落盘（raw stream 路径无 usage 汇合）；不参与主/子代理前缀序列，
-/// 不写注册表（防 compaction 重建投毒主回路归因）。
+/// 返回 `observation.est_total_tokens()`——本次压缩请求的唯一入账估算口径，
+/// 由调用方在请求终态交给 [`emit_compaction_result`] 发成本事件。立即落盘
+/// tap 事件（raw stream 路径无 usage 汇合）；不参与主/子代理前缀序列，不写
+/// 注册表（防 compaction 重建投毒主回路归因）。
 ///
 /// 两条出口、两套门：
-/// - tap 事件（`shell.compact.payload_tap`）仍受 `should_observe` 控制
-///   （`QIDI_PAYLOAD_TAP` 默认关 =  tap 侧 0 载荷承诺不变）；
-/// - 成本事件（`harness.task.cost.detail` / `phase="compaction"`）在 tap
-///   采样门**之外**——成本账本不能随 dev flag 丢请求，故估算口径
-///   （`est_total_tokens`）对每次压缩请求都计算一次。压缩请求低频（相对
-///   每轮主回路），该估算是唯一被故意保留在门外的 tap 计算。
+/// - tap 事件（`shell.compact.payload_tap`）受 `should_observe` 控制
+///   （`QIDI_PAYLOAD_TAP` 默认关 = tap 侧 0 载荷承诺不变）；
+/// - 返回的估算值在 tap 采样门**之外**也计算（成本账本不能随 dev flag 丢
+///   请求，压缩请求低频），但成本事件的**发报点**不在这里——终态 outcome
+///   只有请求跑完后才知道，故发报在 `generate_session_compact` 的 async
+///   block 收敛之后（见 [`emit_compaction_result`]）。
 pub(crate) fn observe_compaction_request(
     chat_history: &[ConversationItem],
     tools: &[ToolSpec],
     hosted_tools: &[HostedTool],
     session_id: &str,
     model: Option<&str>,
-    context: &CompactionCostContext,
-    observation_id: &str,
     req_id: &str,
-) {
+) -> u64 {
     let observation = observe_payload(ObserveInputs {
         kind: SessionKind::Compaction,
         session_id,
@@ -949,15 +951,59 @@ pub(crate) fn observe_compaction_request(
         }
         cf_telemetry::unified_log::info(COMPACT_TAP_EVENT, Some(session_id), Some(event));
     }
-    // 成本入账在 tap 采样门之外（见函数文档）：task 缺失/身份为空由
-    // `emit_compaction` fail-closed 跳过并 warn，绝不伪造关联。
+    observation.est_total_tokens()
+}
+
+/// 终态下 compaction 请求的成本结果词汇：明细事件的 outcome 只有 ok/error
+/// 这一对封闭值——失败是确定性还是瞬时属重试分类（compact 循环的
+/// `CompactFailure`），绝不进账本；账本只记录"这次请求把 token 花了"。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompactionCostOutcome {
+    /// 摘要器产出了非空 summary。
+    Ok,
+    /// 请求失败（任一 `CompactFailure` 分类）。
+    Error,
+}
+
+/// 在请求终态发一条 compaction 成本明细（`harness.task.cost.detail` /
+/// `phase="compaction"`）。
+///
+/// 由 `helpers/session_compact::generate_session_compact` 在请求收敛后调用
+/// （三后端臂 + 空响应检查之后），事件的 `outcome` / `duration_ms` /
+/// `receipt_hash` 因此描述真实终态，而不是请求前的虚构。`estimated_tokens`
+/// 是 [`observe_compaction_request`] 对同一请求载荷的估算；`receipt` 是
+/// summary 原文（ok）或失败消息原文（error），只以 sha256 进事件，原文绝不
+/// 落盘。task 缺失 / 身份为空由底层的 `emit_compaction` fail-closed 跳过并
+/// warn，绝不伪造关联。
+///
+/// 本函数是发射器的 crate 可见门：`cost_events` 是 `acp_session` 的私有子
+/// 模块，`helpers` 在其模块树之外，故唯一入口 `cost_events::emit_compaction`
+/// 经此（`pub(crate)` 的 payload_accounting）转达，并换成账本自己的词汇。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_compaction_result(
+    session_id: &str,
+    task_id: Option<&str>,
+    request_id: &str,
+    observation_id: &str,
+    parent_request_id: Option<&str>,
+    estimated_tokens: u64,
+    outcome: CompactionCostOutcome,
+    duration_ms: u64,
+    receipt: &[u8],
+) {
     super::cost_events::emit_compaction(
         session_id,
-        context.task_id.as_deref(),
-        req_id,
+        task_id,
+        request_id,
         observation_id,
-        context.parent_request_id.as_deref(),
-        observation.est_total_tokens(),
+        parent_request_id,
+        estimated_tokens,
+        match outcome {
+            CompactionCostOutcome::Ok => super::cost_events::CostOutcome::Ok,
+            CompactionCostOutcome::Error => super::cost_events::CostOutcome::Error,
+        },
+        duration_ms,
+        receipt,
     );
 }
 

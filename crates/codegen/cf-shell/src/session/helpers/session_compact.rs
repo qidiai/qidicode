@@ -14,6 +14,7 @@ pub use cf_chat_state::compaction_utils::{
     extract_messages_since_last_user, extract_real_user_queries, is_synthetic_extracted_query,
 };
 use cf_sampler::SamplerConfig as SamplingConfig;
+use crate::session::acp_session::payload_accounting::CompactionCostOutcome;
 /// Short, self-narrating compaction prompt used by the short-prompt harness only.
 /// Frames the call as "summarize for a successor assistant who only sees
 /// the user's original query plus this summary." Wrapped in
@@ -47,6 +48,16 @@ pub(crate) enum CompactFailure {
     Transient(acp::Error),
 }
 pub(crate) use cf_sampling_types::is_context_length_error;
+
+impl CompactFailure {
+    /// 终态回执原文（成本账本用）：acp error 的 Display 形态。调用方只把它
+    /// 哈希进 `receipt_hash`，消息本身绝不进成本事件。
+    pub(crate) fn receipt_text(&self) -> String {
+        match self {
+            Self::Deterministic(err) | Self::Transient(err) => err.to_string(),
+        }
+    }
+}
 /// Classify an upstream `SamplingError` for the compaction retry loop.
 ///
 /// `Auth`, `InvalidConfiguration`, `Serialization` and
@@ -350,7 +361,10 @@ where
 ///
 /// `context` carries the cost-ledger linkage (task / parent request) for this
 /// summarization request; the request/observation identities are minted here
-/// so the payload tap and the cost detail event share one identity.
+/// so the payload tap and the cost detail event share one identity. The cost
+/// detail (`phase="compaction"`) is emitted at the request's terminal state
+/// with its real ok/error outcome, measured duration and a hashed receipt —
+/// never a pre-request `outcome=ok` guess.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn generate_session_compact(
     chat_history: Vec<ConversationItem>,
@@ -369,383 +383,414 @@ pub(crate) async fn generate_session_compact(
     let req_id = format!("compact-{}", uuid::Uuid::new_v4());
     // ── 载荷单价 tap（P2-10）：compaction 摘要请求观测，一处覆盖三后端臂。
     // 重宣字节一致性由主回路轮次的前缀哈希兜底（compact_system_prompt 为
-    // 静态串，cf-agent/src/agent.rs:117-119）。tap 事件受采样门控制；
-    // 成本事件（phase="compaction"）在门之外，用同一观测的 est_total_tokens。
-    crate::session::acp_session::payload_accounting::observe_compaction_request(
+    // 静态串，cf-agent/src/agent.rs:117-119）。tap 事件受采样门控制；估算值
+    // （est_total_tokens）在门之外计算，供终态成本事件入账——outcome 取真实
+    // 成败，绝不请求前虚构 ok。
+    let estimated_tokens = crate::session::acp_session::payload_accounting::observe_compaction_request(
         &chat_history,
         &tools,
         &hosted_tools,
         &session_id.to_string(),
         Some(sampling_config.model.as_str()),
-        context,
-        &observation_id,
         &req_id,
     );
-    let output = match sampling_config.api_backend {
-        ApiBackend::ChatCompletions => {
-            let chat_messages: Vec<ChatRequestMessage> =
-                conversation_to_chat_messages(chat_history);
-            let mut message =
-                ChatCompletionRequest::new(sampling_config.model.to_owned(), chat_messages)
-                    .with_temperature(1.0);
-            if !tools.is_empty() {
-                message = message
-                    .with_tools(
-                        tools
-                            .into_iter()
-                            .map(|t| ToolDefinition::function(t.name, t.description, t.parameters))
-                            .collect(),
-                    )
-                    .with_tool_choice(ToolChoice::none());
-            }
-            let sid = session_id.to_string();
-            message.x_grok_conv_id = Some(sid.clone());
-            message.x_grok_req_id = Some(format!("xai-compact-{}", uuid::Uuid::new_v4()));
-            message.x_grok_session_id = Some(sid);
-            message.x_grok_agent_id = Some(cf_telemetry::id::agent_id());
-            tracing::info!(
-                compact_model = % sampling_config.model, num_messages = num_messages,
-                "Sending compact request (streaming)"
-            );
-            let stream_result = client.chat_completion_stream(message).await;
-            let mut stream = match stream_result {
-                Ok((s, _metadata)) => s,
-                Err(e) => return Err(classify_sampling_error(e)),
-            };
-            let mut timing = StreamTiming::new();
-            let mut truncated = false;
-            let mut stop_reason: Option<String> = None;
-            let mut content = String::new();
-            let mut last_progress_at = std::time::Instant::now();
-            loop {
-                let idle_remaining = idle_timeout.saturating_sub(last_progress_at.elapsed());
-                let chunk_result = match next_stream_step(&mut stream, idle_remaining).await {
-                    StreamStep::Item(item) => item,
-                    StreamStep::Ended => break,
-                    StreamStep::IdleTimeout => {
-                        return Err(
-                            CompactFailure::Transient(
-                                acp::Error::internal_error()
-                                    .data(
-                                        format!(
-                                            "compact failed: stream idle timeout after {idle_timeout:?} ({} chars received)",
-                                            content.chars().count()
-                                        ),
-                                    ),
-                            ),
-                        );
-                    }
-                };
-                if wall_clock_budget_secs > 0 && timing.elapsed_secs() >= wall_clock_budget_secs {
-                    return Err(
-                        CompactFailure::Transient(
-                            acp::Error::internal_error()
-                                .data(
-                                    format!(
-                                        "compact failed: exceeded wall-clock budget {wall_clock_budget_secs}s (runaway generation)"
-                                    ),
-                                ),
-                        ),
-                    );
+    // 请求执行收进内部 async block：三个后端臂与空响应检查里的所有
+    // `return Err` 只退出本 block，函数继续走到终态成本事件发报点，再原样
+    // 返回 result——重试、错误分类、取消/超时控制流一概不变。
+    let started = std::time::Instant::now();
+    let result: Result<CompactOutput, CompactFailure> = async {
+        let output = match sampling_config.api_backend {
+            ApiBackend::ChatCompletions => {
+                let chat_messages: Vec<ChatRequestMessage> =
+                    conversation_to_chat_messages(chat_history);
+                let mut message =
+                    ChatCompletionRequest::new(sampling_config.model.to_owned(), chat_messages)
+                        .with_temperature(1.0);
+                if !tools.is_empty() {
+                    message = message
+                        .with_tools(
+                            tools
+                                .into_iter()
+                                .map(|t| ToolDefinition::function(t.name, t.description, t.parameters))
+                                .collect(),
+                        )
+                        .with_tool_choice(ToolChoice::none());
                 }
-                match chunk_result {
-                    Ok(chunk) => {
-                        if let Some(choice) = chunk.choices.first() {
-                            let delta = &choice.delta;
-                            if choice.finish_reason.is_some()
-                                || delta.content.as_deref().is_some_and(|s| !s.is_empty())
-                                || delta
-                                    .reasoning_content
-                                    .as_deref()
-                                    .is_some_and(|s| !s.is_empty())
-                                || !delta.tool_calls.is_empty()
-                            {
-                                last_progress_at = std::time::Instant::now();
-                            }
-                            if let Some(delta_content) = &choice.delta.content {
-                                timing.record_delta();
-                                content.push_str(delta_content);
-                            }
-                            if let Some(fr) = choice.finish_reason {
-                                let sr = cf_sampling_types::StopReason::from(fr);
-                                truncated =
-                                    matches!(sr, cf_sampling_types::StopReason::Length);
-                                stop_reason = Some(sr.as_str().to_string());
-                            }
-                        }
-                    }
+                let sid = session_id.to_string();
+                message.x_grok_conv_id = Some(sid.clone());
+                message.x_grok_req_id = Some(format!("xai-compact-{}", uuid::Uuid::new_v4()));
+                message.x_grok_session_id = Some(sid);
+                message.x_grok_agent_id = Some(cf_telemetry::id::agent_id());
+                tracing::info!(
+                    compact_model = % sampling_config.model, num_messages = num_messages,
+                    "Sending compact request (streaming)"
+                );
+                let stream_result = client.chat_completion_stream(message).await;
+                let mut stream = match stream_result {
+                    Ok((s, _metadata)) => s,
                     Err(e) => return Err(classify_sampling_error(e)),
-                }
-            }
-            CompactOutput {
-                content,
-                stop_reason,
-                truncated,
-                ttft_ms: timing.ttft_ms(),
-                stream_ms: timing.stream_ms(),
-                delta_count: timing.count,
-                itl_max_ms: timing.itl_max_ms(),
-            }
-        }
-        ApiBackend::Responses => {
-            let request = ConversationRequest {
-                items: chat_history,
-                tool_choice: (!tools.is_empty()).then_some(ConversationToolChoice::None),
-                tools,
-                hosted_tools,
-                model: Some(sampling_config.model.to_owned()),
-                temperature: Some(1.0),
-                x_grok_conv_id: Some(session_id.to_string()),
-                x_grok_req_id: Some(format!("xai-compact-{}", uuid::Uuid::new_v4())),
-                x_grok_session_id: Some(session_id.to_string()),
-                x_grok_agent_id: Some(cf_telemetry::id::agent_id()),
-                ..Default::default()
-            };
-            let stream_result = client.conversation_stream_responses(request).await;
-            let mut stream = match stream_result {
-                Ok((s, _metadata, _doom_loop)) => s,
-                Err(e) => return Err(classify_sampling_error(e)),
-            };
-            let mut timing = StreamTiming::new();
-            let mut truncated = false;
-            let mut stop_reason: Option<String> = None;
-            let mut content = String::new();
-            let mut last_progress_at = std::time::Instant::now();
-            loop {
-                let idle_remaining = idle_timeout.saturating_sub(last_progress_at.elapsed());
-                let chunk_result = match next_stream_step(&mut stream, idle_remaining).await {
-                    StreamStep::Item(item) => item,
-                    StreamStep::Ended => break,
-                    StreamStep::IdleTimeout => {
+                };
+                let mut timing = StreamTiming::new();
+                let mut truncated = false;
+                let mut stop_reason: Option<String> = None;
+                let mut content = String::new();
+                let mut last_progress_at = std::time::Instant::now();
+                loop {
+                    let idle_remaining = idle_timeout.saturating_sub(last_progress_at.elapsed());
+                    let chunk_result = match next_stream_step(&mut stream, idle_remaining).await {
+                        StreamStep::Item(item) => item,
+                        StreamStep::Ended => break,
+                        StreamStep::IdleTimeout => {
+                            return Err(
+                                CompactFailure::Transient(
+                                    acp::Error::internal_error()
+                                        .data(
+                                            format!(
+                                                "compact failed: stream idle timeout after {idle_timeout:?} ({} chars received)",
+                                                content.chars().count()
+                                            ),
+                                        ),
+                                ),
+                            );
+                        }
+                    };
+                    if wall_clock_budget_secs > 0 && timing.elapsed_secs() >= wall_clock_budget_secs {
                         return Err(
                             CompactFailure::Transient(
                                 acp::Error::internal_error()
                                     .data(
                                         format!(
-                                            "compact failed: stream idle timeout after {idle_timeout:?} ({} chars received)",
-                                            content.chars().count()
+                                            "compact failed: exceeded wall-clock budget {wall_clock_budget_secs}s (runaway generation)"
                                         ),
                                     ),
                             ),
                         );
                     }
-                };
-                if wall_clock_budget_secs > 0 && timing.elapsed_secs() >= wall_clock_budget_secs {
-                    return Err(
-                        CompactFailure::Transient(
-                            acp::Error::internal_error()
-                                .data(
-                                    format!(
-                                        "compact failed: exceeded wall-clock budget {wall_clock_budget_secs}s (runaway generation)"
-                                    ),
-                                ),
-                        ),
-                    );
-                }
-                match chunk_result {
-                    Ok(chunk) => {
-                        if !matches!(
-                            &chunk,
-                            ResponseStreamEvent::ResponseCreated(_)
-                                | ResponseStreamEvent::ResponseInProgress(_)
-                                | ResponseStreamEvent::ResponseQueued(_)
-                        ) {
-                            last_progress_at = std::time::Instant::now();
-                        }
-                        match &chunk {
-                            ResponseStreamEvent::ResponseOutputTextDelta(text_delta_event) => {
-                                timing.record_delta();
-                                content.push_str(&text_delta_event.delta);
-                            }
-                            ResponseStreamEvent::ResponseFailed(failed_event) => {
-                                let event_error = failed_event.response.error.as_ref();
-                                let code = event_error.map(|e| e.code.as_str());
-                                let message = event_error
-                                    .map(|e| e.message.as_str())
-                                    .unwrap_or("unknown error");
-                                tracing::warn!(
-                                    code = code.unwrap_or("none"), message = % message, status =
-                                    ? failed_event.response.status,
-                                    "compact: response.failed event"
-                                );
-                                return Err(classify_response_event_error(code, message));
-                            }
-                            ResponseStreamEvent::ResponseError(error_event) => {
-                                let code = error_event.code.as_deref();
-                                tracing::warn!(
-                                    code = code.unwrap_or("none"), message = % error_event
-                                    .message, "compact: stream error event"
-                                );
-                                return Err(classify_response_event_error(
-                                    code,
-                                    &error_event.message,
-                                ));
-                            }
-                            ResponseStreamEvent::ResponseIncomplete(incomplete_event) => {
-                                let reason = incomplete_event
-                                    .response
-                                    .incomplete_details
-                                    .as_ref()
-                                    .map(|d| d.reason.clone())
-                                    .unwrap_or_else(|| "unknown".to_string());
-                                tracing::warn!(
-                                    reason = % reason, "compact: response.incomplete event"
-                                );
-                                stop_reason = Some(reason);
-                                truncated = true;
-                            }
-                            _ => {}
-                        }
-                    }
-                    Err(e) => return Err(classify_sampling_error(e)),
-                }
-            }
-            CompactOutput {
-                content,
-                stop_reason: stop_reason.or_else(|| Some("stop".to_string())),
-                truncated,
-                ttft_ms: timing.ttft_ms(),
-                stream_ms: timing.stream_ms(),
-                delta_count: timing.count,
-                itl_max_ms: timing.itl_max_ms(),
-            }
-        }
-        ApiBackend::Messages => {
-            let request = ConversationRequest {
-                items: chat_history,
-                tools,
-                hosted_tools,
-                model: Some(sampling_config.model.to_owned()),
-                temperature: Some(1.0),
-                x_grok_conv_id: Some(session_id.to_string()),
-                x_grok_req_id: Some(format!("xai-compact-{}", uuid::Uuid::new_v4())),
-                x_grok_session_id: Some(session_id.to_string()),
-                x_grok_agent_id: Some(cf_telemetry::id::agent_id()),
-                ..Default::default()
-            };
-            let stream_result = client.conversation_stream_messages(request).await;
-            let mut stream = match stream_result {
-                Ok((s, _metadata)) => s,
-                Err(e) => return Err(classify_sampling_error(e)),
-            };
-            let mut timing = StreamTiming::new();
-            let mut truncated = false;
-            let mut stop_reason: Option<String> = None;
-            let mut content = String::new();
-            let mut last_progress_at = std::time::Instant::now();
-            loop {
-                let idle_remaining = idle_timeout.saturating_sub(last_progress_at.elapsed());
-                let chunk_result = match next_stream_step(&mut stream, idle_remaining).await {
-                    StreamStep::Item(item) => item,
-                    StreamStep::Ended => break,
-                    StreamStep::IdleTimeout => {
-                        return Err(
-                            CompactFailure::Transient(
-                                acp::Error::internal_error()
-                                    .data(
-                                        format!(
-                                            "compact failed: stream idle timeout after {idle_timeout:?} ({} chars received)",
-                                            content.chars().count()
-                                        ),
-                                    ),
-                            ),
-                        );
-                    }
-                };
-                if wall_clock_budget_secs > 0 && timing.elapsed_secs() >= wall_clock_budget_secs {
-                    return Err(
-                        CompactFailure::Transient(
-                            acp::Error::internal_error()
-                                .data(
-                                    format!(
-                                        "compact failed: exceeded wall-clock budget {wall_clock_budget_secs}s (runaway generation)"
-                                    ),
-                                ),
-                        ),
-                    );
-                }
-                match chunk_result {
-                    Ok(event) => {
-                        if !matches!(
-                            &event,
-                            cf_sampling_types::messages::MessageStreamEvent::Ping
-                        ) {
-                            last_progress_at = std::time::Instant::now();
-                        }
-                        match event {
-                            cf_sampling_types::messages::MessageStreamEvent::ContentBlockDelta {
-                                delta: cf_sampling_types::messages::StreamDelta::TextDelta {
-                                    text,
-                                },
-                                ..
-                            } => {
-                                timing.record_delta();
-                                content.push_str(&text);
-                            }
-                            cf_sampling_types::messages::MessageStreamEvent::MessageDelta {
-                                delta,
-                                ..
-                            } => {
-                                if let Some(sr) = delta.stop_reason {
-                                    truncated = matches!(
-                                        sr, cf_sampling_types::messages::StopReason::MaxTokens
-                                        |
-                                        cf_sampling_types::messages::StopReason::ModelContextWindowExceeded
-                                    );
-                                    stop_reason = Some(
-                                        match sr {
-                                            cf_sampling_types::messages::StopReason::EndTurn => {
-                                                "end_turn".to_string()
-                                            }
-                                            cf_sampling_types::messages::StopReason::MaxTokens => {
-                                                "max_tokens".to_string()
-                                            }
-                                            cf_sampling_types::messages::StopReason::ToolUse => {
-                                                "tool_use".to_string()
-                                            }
-                                            cf_sampling_types::messages::StopReason::StopSequence => {
-                                                "stop_sequence".to_string()
-                                            }
-                                            cf_sampling_types::messages::StopReason::Refusal => {
-                                                "refusal".to_string()
-                                            }
-                                            cf_sampling_types::messages::StopReason::PauseTurn => {
-                                                "pause_turn".to_string()
-                                            }
-                                            cf_sampling_types::messages::StopReason::ModelContextWindowExceeded => {
-                                                "model_context_window_exceeded".to_string()
-                                            }
-                                            cf_sampling_types::messages::StopReason::Unknown(
-                                                s,
-                                            ) => s,
-                                        },
-                                    );
+                    match chunk_result {
+                        Ok(chunk) => {
+                            if let Some(choice) = chunk.choices.first() {
+                                let delta = &choice.delta;
+                                if choice.finish_reason.is_some()
+                                    || delta.content.as_deref().is_some_and(|s| !s.is_empty())
+                                    || delta
+                                        .reasoning_content
+                                        .as_deref()
+                                        .is_some_and(|s| !s.is_empty())
+                                    || !delta.tool_calls.is_empty()
+                                {
+                                    last_progress_at = std::time::Instant::now();
+                                }
+                                if let Some(delta_content) = &choice.delta.content {
+                                    timing.record_delta();
+                                    content.push_str(delta_content);
+                                }
+                                if let Some(fr) = choice.finish_reason {
+                                    let sr = cf_sampling_types::StopReason::from(fr);
+                                    truncated =
+                                        matches!(sr, cf_sampling_types::StopReason::Length);
+                                    stop_reason = Some(sr.as_str().to_string());
                                 }
                             }
-                            _ => {}
                         }
+                        Err(e) => return Err(classify_sampling_error(e)),
                     }
-                    Err(e) => return Err(classify_sampling_error(e)),
+                }
+                CompactOutput {
+                    content,
+                    stop_reason,
+                    truncated,
+                    ttft_ms: timing.ttft_ms(),
+                    stream_ms: timing.stream_ms(),
+                    delta_count: timing.count,
+                    itl_max_ms: timing.itl_max_ms(),
                 }
             }
-            CompactOutput {
-                content,
-                stop_reason,
-                truncated,
-                ttft_ms: timing.ttft_ms(),
-                stream_ms: timing.stream_ms(),
-                delta_count: timing.count,
-                itl_max_ms: timing.itl_max_ms(),
+            ApiBackend::Responses => {
+                let request = ConversationRequest {
+                    items: chat_history,
+                    tool_choice: (!tools.is_empty()).then_some(ConversationToolChoice::None),
+                    tools,
+                    hosted_tools,
+                    model: Some(sampling_config.model.to_owned()),
+                    temperature: Some(1.0),
+                    x_grok_conv_id: Some(session_id.to_string()),
+                    x_grok_req_id: Some(format!("xai-compact-{}", uuid::Uuid::new_v4())),
+                    x_grok_session_id: Some(session_id.to_string()),
+                    x_grok_agent_id: Some(cf_telemetry::id::agent_id()),
+                    ..Default::default()
+                };
+                let stream_result = client.conversation_stream_responses(request).await;
+                let mut stream = match stream_result {
+                    Ok((s, _metadata, _doom_loop)) => s,
+                    Err(e) => return Err(classify_sampling_error(e)),
+                };
+                let mut timing = StreamTiming::new();
+                let mut truncated = false;
+                let mut stop_reason: Option<String> = None;
+                let mut content = String::new();
+                let mut last_progress_at = std::time::Instant::now();
+                loop {
+                    let idle_remaining = idle_timeout.saturating_sub(last_progress_at.elapsed());
+                    let chunk_result = match next_stream_step(&mut stream, idle_remaining).await {
+                        StreamStep::Item(item) => item,
+                        StreamStep::Ended => break,
+                        StreamStep::IdleTimeout => {
+                            return Err(
+                                CompactFailure::Transient(
+                                    acp::Error::internal_error()
+                                        .data(
+                                            format!(
+                                                "compact failed: stream idle timeout after {idle_timeout:?} ({} chars received)",
+                                                content.chars().count()
+                                            ),
+                                        ),
+                                ),
+                            );
+                        }
+                    };
+                    if wall_clock_budget_secs > 0 && timing.elapsed_secs() >= wall_clock_budget_secs {
+                        return Err(
+                            CompactFailure::Transient(
+                                acp::Error::internal_error()
+                                    .data(
+                                        format!(
+                                            "compact failed: exceeded wall-clock budget {wall_clock_budget_secs}s (runaway generation)"
+                                        ),
+                                    ),
+                            ),
+                        );
+                    }
+                    match chunk_result {
+                        Ok(chunk) => {
+                            if !matches!(
+                                &chunk,
+                                ResponseStreamEvent::ResponseCreated(_)
+                                    | ResponseStreamEvent::ResponseInProgress(_)
+                                    | ResponseStreamEvent::ResponseQueued(_)
+                            ) {
+                                last_progress_at = std::time::Instant::now();
+                            }
+                            match &chunk {
+                                ResponseStreamEvent::ResponseOutputTextDelta(text_delta_event) => {
+                                    timing.record_delta();
+                                    content.push_str(&text_delta_event.delta);
+                                }
+                                ResponseStreamEvent::ResponseFailed(failed_event) => {
+                                    let event_error = failed_event.response.error.as_ref();
+                                    let code = event_error.map(|e| e.code.as_str());
+                                    let message = event_error
+                                        .map(|e| e.message.as_str())
+                                        .unwrap_or("unknown error");
+                                    tracing::warn!(
+                                        code = code.unwrap_or("none"), message = % message, status =
+                                        ? failed_event.response.status,
+                                        "compact: response.failed event"
+                                    );
+                                    return Err(classify_response_event_error(code, message));
+                                }
+                                ResponseStreamEvent::ResponseError(error_event) => {
+                                    let code = error_event.code.as_deref();
+                                    tracing::warn!(
+                                        code = code.unwrap_or("none"), message = % error_event
+                                        .message, "compact: stream error event"
+                                    );
+                                    return Err(classify_response_event_error(
+                                        code,
+                                        &error_event.message,
+                                    ));
+                                }
+                                ResponseStreamEvent::ResponseIncomplete(incomplete_event) => {
+                                    let reason = incomplete_event
+                                        .response
+                                        .incomplete_details
+                                        .as_ref()
+                                        .map(|d| d.reason.clone())
+                                        .unwrap_or_else(|| "unknown".to_string());
+                                    tracing::warn!(
+                                        reason = % reason, "compact: response.incomplete event"
+                                    );
+                                    stop_reason = Some(reason);
+                                    truncated = true;
+                                }
+                                _ => {}
+                            }
+                        }
+                        Err(e) => return Err(classify_sampling_error(e)),
+                    }
+                }
+                CompactOutput {
+                    content,
+                    stop_reason: stop_reason.or_else(|| Some("stop".to_string())),
+                    truncated,
+                    ttft_ms: timing.ttft_ms(),
+                    stream_ms: timing.stream_ms(),
+                    delta_count: timing.count,
+                    itl_max_ms: timing.itl_max_ms(),
+                }
             }
+            ApiBackend::Messages => {
+                let request = ConversationRequest {
+                    items: chat_history,
+                    tools,
+                    hosted_tools,
+                    model: Some(sampling_config.model.to_owned()),
+                    temperature: Some(1.0),
+                    x_grok_conv_id: Some(session_id.to_string()),
+                    x_grok_req_id: Some(format!("xai-compact-{}", uuid::Uuid::new_v4())),
+                    x_grok_session_id: Some(session_id.to_string()),
+                    x_grok_agent_id: Some(cf_telemetry::id::agent_id()),
+                    ..Default::default()
+                };
+                let stream_result = client.conversation_stream_messages(request).await;
+                let mut stream = match stream_result {
+                    Ok((s, _metadata)) => s,
+                    Err(e) => return Err(classify_sampling_error(e)),
+                };
+                let mut timing = StreamTiming::new();
+                let mut truncated = false;
+                let mut stop_reason: Option<String> = None;
+                let mut content = String::new();
+                let mut last_progress_at = std::time::Instant::now();
+                loop {
+                    let idle_remaining = idle_timeout.saturating_sub(last_progress_at.elapsed());
+                    let chunk_result = match next_stream_step(&mut stream, idle_remaining).await {
+                        StreamStep::Item(item) => item,
+                        StreamStep::Ended => break,
+                        StreamStep::IdleTimeout => {
+                            return Err(
+                                CompactFailure::Transient(
+                                    acp::Error::internal_error()
+                                        .data(
+                                            format!(
+                                                "compact failed: stream idle timeout after {idle_timeout:?} ({} chars received)",
+                                                content.chars().count()
+                                            ),
+                                        ),
+                                ),
+                            );
+                        }
+                    };
+                    if wall_clock_budget_secs > 0 && timing.elapsed_secs() >= wall_clock_budget_secs {
+                        return Err(
+                            CompactFailure::Transient(
+                                acp::Error::internal_error()
+                                    .data(
+                                        format!(
+                                            "compact failed: exceeded wall-clock budget {wall_clock_budget_secs}s (runaway generation)"
+                                        ),
+                                    ),
+                            ),
+                        );
+                    }
+                    match chunk_result {
+                        Ok(event) => {
+                            if !matches!(
+                                &event,
+                                cf_sampling_types::messages::MessageStreamEvent::Ping
+                            ) {
+                                last_progress_at = std::time::Instant::now();
+                            }
+                            match event {
+                                cf_sampling_types::messages::MessageStreamEvent::ContentBlockDelta {
+                                    delta: cf_sampling_types::messages::StreamDelta::TextDelta {
+                                        text,
+                                    },
+                                    ..
+                                } => {
+                                    timing.record_delta();
+                                    content.push_str(&text);
+                                }
+                                cf_sampling_types::messages::MessageStreamEvent::MessageDelta {
+                                    delta,
+                                    ..
+                                } => {
+                                    if let Some(sr) = delta.stop_reason {
+                                        truncated = matches!(
+                                            sr, cf_sampling_types::messages::StopReason::MaxTokens
+                                            |
+                                            cf_sampling_types::messages::StopReason::ModelContextWindowExceeded
+                                        );
+                                        stop_reason = Some(
+                                            match sr {
+                                                cf_sampling_types::messages::StopReason::EndTurn => {
+                                                    "end_turn".to_string()
+                                                }
+                                                cf_sampling_types::messages::StopReason::MaxTokens => {
+                                                    "max_tokens".to_string()
+                                                }
+                                                cf_sampling_types::messages::StopReason::ToolUse => {
+                                                    "tool_use".to_string()
+                                                }
+                                                cf_sampling_types::messages::StopReason::StopSequence => {
+                                                    "stop_sequence".to_string()
+                                                }
+                                                cf_sampling_types::messages::StopReason::Refusal => {
+                                                    "refusal".to_string()
+                                                }
+                                                cf_sampling_types::messages::StopReason::PauseTurn => {
+                                                    "pause_turn".to_string()
+                                                }
+                                                cf_sampling_types::messages::StopReason::ModelContextWindowExceeded => {
+                                                    "model_context_window_exceeded".to_string()
+                                                }
+                                                cf_sampling_types::messages::StopReason::Unknown(
+                                                    s,
+                                                ) => s,
+                                            },
+                                        );
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        Err(e) => return Err(classify_sampling_error(e)),
+                    }
+                }
+                CompactOutput {
+                    content,
+                    stop_reason,
+                    truncated,
+                    ttft_ms: timing.ttft_ms(),
+                    stream_ms: timing.stream_ms(),
+                    delta_count: timing.count,
+                    itl_max_ms: timing.itl_max_ms(),
+                }
+            }
+        };
+        if output.content.is_empty() {
+            Err(CompactFailure::Transient(
+                acp::Error::internal_error()
+                    .data("compact failed: model returned empty response"),
+            ))
+        } else {
+            Ok(output)
         }
-    };
-    if output.content.is_empty() {
-        Err(CompactFailure::Transient(
-            acp::Error::internal_error().data("compact failed: model returned empty response"),
-        ))
-    } else {
-        Ok(output)
     }
+    .await;
+    let duration_ms = started.elapsed().as_millis() as u64;
+    // 终态成本事件：outcome 取真实成败，receipt 只以 sha256 进事件
+    // （emit_compaction_result → emit_compaction 内置哈希），原文绝不落盘。
+    // 失败请求同样计入成本——token 已经花了。
+    let outcome = match &result {
+        Ok(_) => CompactionCostOutcome::Ok,
+        Err(_) => CompactionCostOutcome::Error,
+    };
+    let receipt: Vec<u8> = match &result {
+        Ok(output) => output.content.as_bytes().to_vec(),
+        Err(err) => err.receipt_text().into_bytes(),
+    };
+    crate::session::acp_session::payload_accounting::emit_compaction_result(
+        &session_id.to_string(),
+        context.task_id.as_deref(),
+        &req_id,
+        &observation_id,
+        context.parent_request_id.as_deref(),
+        estimated_tokens,
+        outcome,
+        duration_ms,
+        &receipt,
+    );
+    result
 }
 /// Tests for `classify_sampling_error` and `classify_response_event_error`.
 /// Pin the deterministic-vs-transient mapping for every `SamplingError`

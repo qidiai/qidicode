@@ -14,9 +14,18 @@
 //! payload tap (`QIDI_PAYLOAD_TAP`, default off) this event is never
 //! sampling-gated: the cost ledger must see every compaction request.
 //!
-//! Privacy: the event carries ids, the phase/outcome vocabulary and an
-//! estimated token count only — no prompt text, no summary, no error message
-//! and no secrets.
+//! Terminal state, never a pre-request guess: the event is emitted once the
+//! request has settled (the three backend arms plus the empty-response check
+//! inside `generate_session_compact`). `outcome` is the real terminal outcome
+//! — `ok` only when the summarizer produced a non-empty summary, `error` for
+//! any failure — and `duration_ms` is the measured request duration. An event
+//! written before the request ran could only fabricate `outcome=ok`; that is
+//! exactly what this module no longer does.
+//!
+//! Privacy: the event carries ids, the phase/outcome vocabulary, a duration,
+//! an estimated token count and a receipt hash only — no prompt text, no
+//! summary, no error message and no secrets. The receipt (summary bytes on
+//! `ok`, failure text on `error`) enters the event exclusively as `sha256`.
 //!
 //! Limits (declared, not closed here):
 //! - `parent_request_id` is `None` for prefire/manual paths; the reactive
@@ -26,17 +35,26 @@
 //!   joins provider usage, so no provider-accounted usage is claimed.
 
 use super::*;
+use sha2::{Digest, Sha256};
 
-/// Build one `phase="compaction"` detail event for a summarization request.
+/// Build one `phase="compaction"` detail event for a summarization request at
+/// its terminal state.
 ///
 /// `None` (caller must skip, never synthesize) when the current task id is
 /// unavailable or when either identity string is empty — an event without a
 /// task or without a usable request/observation identity would corrupt the
 /// ledger rather than enrich it.
 ///
+/// `outcome` / `duration_ms` / `receipt` describe the settled request: `ok`
+/// only when the summarizer produced a non-empty summary, `error` for any
+/// failure; `duration_ms` is the measured request duration; `receipt` is the
+/// summary bytes (`ok`) or the failure text (`error`) and is retained as
+/// `sha256` only.
+///
 /// `pub(super)`: the contract-projection tests (`cost_events_contract_tests`)
 /// build this payload directly to assert the shell→cf-log contract; the
 /// production surface stays `emit_compaction`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compaction_detail_event(
     session_id: &str,
     task_id: Option<&str>,
@@ -44,6 +62,9 @@ pub(super) fn compaction_detail_event(
     observation_id: &str,
     parent_request_id: Option<&str>,
     estimated_tokens: u64,
+    outcome: CostOutcome,
+    duration_ms: u64,
+    receipt: &[u8],
     sequence: u64,
 ) -> Option<serde_json::Value> {
     let task_id = task_id?;
@@ -65,13 +86,13 @@ pub(super) fn compaction_detail_event(
         "retry_index": null,
         "attempt_index": null,
         "phase": "compaction",
-        "outcome": CostOutcome::Ok.as_str(),
+        "outcome": outcome.as_str(),
         "retry_of": null,
-        "duration_ms": null,
+        "duration_ms": duration_ms,
         "usage_source": "estimate",
         "request_usage": estimate_request_usage(estimated_tokens),
         "tool_name": null,
-        "receipt_hash": null,
+        "receipt_hash": format!("{:x}", Sha256::digest(receipt)),
     }))
 }
 
@@ -88,14 +109,19 @@ fn estimate_request_usage(est_total_tokens: u64) -> serde_json::Value {
     usage
 }
 
-/// Emit one compaction summarization request's cost detail.
+/// Emit one compaction summarization request's cost detail at its terminal
+/// state.
 ///
-/// `outcome` is `ok` because the request was issued — it is not a judgement
-/// that the compaction succeeded. `estimated_tokens` is the payload-tap
-/// section estimate (`Σ` partition rows) of the exact request payload.
+/// `outcome` is the real terminal outcome of the request (`ok` / `error`) —
+/// never a pre-request guess. `estimated_tokens` is the payload-tap section
+/// estimate (`Σ` partition rows) of the exact request payload; a failed
+/// request still counts, because the tokens were spent. `duration_ms` is the
+/// measured request duration; `receipt` is the summary bytes (`ok`) or the
+/// failure text (`error`), retained as `sha256` only.
 ///
 /// Fail-closed: a missing task id or an empty request/observation identity is
 /// warned and skipped, never synthesized.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_compaction(
     session_id: &str,
     task_id: Option<&str>,
@@ -103,6 +129,9 @@ pub(crate) fn emit_compaction(
     observation_id: &str,
     parent_request_id: Option<&str>,
     estimated_tokens: u64,
+    outcome: CostOutcome,
+    duration_ms: u64,
+    receipt: &[u8],
 ) {
     let Some(event) = compaction_detail_event(
         session_id,
@@ -111,6 +140,9 @@ pub(crate) fn emit_compaction(
         observation_id,
         parent_request_id,
         estimated_tokens,
+        outcome,
+        duration_ms,
+        receipt,
         next_sequence(),
     ) else {
         tracing::warn!(

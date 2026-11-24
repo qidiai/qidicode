@@ -18,6 +18,7 @@ use super::cost_events_tool::{tool_denied_event, tool_detail_event, tool_propose
 // …) lives in the parent module and is reachable from this child module.
 use super::*;
 use cf_log::{IssueSeverity, LogEvent, LogLevel, LogOutcome, LogPhase, LogSource};
+use sha2::{Digest, Sha256};
 
 /// Fixed wrapper values: the projection only ever varies the envelope fields
 /// and the ctx, so these must be legal once and for every family.
@@ -261,9 +262,11 @@ fn fallback_rework_projects_into_the_cf_log_contract() {
 }
 
 /// A compaction summarization request: `phase="compaction"`, named by its
-/// observation id, estimated usage only.
+/// observation id, estimated usage only, real terminal outcome and hashed
+/// receipt.
 #[test]
 fn compaction_projects_into_the_cf_log_contract() {
+    let receipt = b"<summary>the summary</summary>";
     let ctx = compaction_detail_event(
         "sess-contract",
         Some("task-contract"),
@@ -271,6 +274,9 @@ fn compaction_projects_into_the_cf_log_contract() {
         "obs-1",
         Some("req-1"),
         1234,
+        CostOutcome::Ok,
+        17,
+        receipt,
         6,
     )
     .expect("full attribution must build an event");
@@ -278,6 +284,7 @@ fn compaction_projects_into_the_cf_log_contract() {
     let event = assert_projection_valid(&ctx);
     assert_eq!(event.phase, LogPhase::Compaction);
     assert_eq!(event.event, "harness.task.cost.detail");
+    assert_eq!(event.outcome, Some(LogOutcome::Ok));
     assert_eq!(event.observation_id.as_deref(), Some("obs-1"));
     assert_eq!(
         event.interaction_round_id.as_deref(),
@@ -286,6 +293,44 @@ fn compaction_projects_into_the_cf_log_contract() {
     );
     assert_eq!(event.ctx["usage_source"], "estimate");
     assert_eq!(event.ctx["request_usage"]["total_tokens"], 1234);
+    assert_eq!(event.ctx["duration_ms"], 17);
+    assert_eq!(
+        event.ctx["receipt_hash"],
+        serde_json::json!(format!("{:x}", Sha256::digest(receipt))),
+        "only the sha256 of the summary enters the event"
+    );
+}
+
+/// A failed compaction projects the same way with `outcome=error`: the
+/// terminal state is real, so the cf-log contract must accept it.
+#[test]
+fn error_compaction_projects_into_the_cf_log_contract() {
+    let failure = b"compact failed: model returned empty response";
+    let ctx = compaction_detail_event(
+        "sess-contract",
+        Some("task-contract"),
+        "compact-1",
+        "obs-1",
+        Some("req-1"),
+        1234,
+        CostOutcome::Error,
+        4,
+        failure,
+        6,
+    )
+    .expect("full attribution must build an event");
+
+    let event = assert_projection_valid(&ctx);
+    assert_eq!(event.phase, LogPhase::Compaction);
+    assert_eq!(event.event, "harness.task.cost.detail");
+    assert_eq!(event.outcome, Some(LogOutcome::Error));
+    assert_eq!(event.ctx["usage_source"], "estimate");
+    assert_eq!(event.ctx["duration_ms"], 4);
+    assert_eq!(
+        event.ctx["receipt_hash"],
+        serde_json::json!(format!("{:x}", Sha256::digest(failure))),
+        "the failure text is retained as sha256 only"
+    );
 }
 
 /// Verified round progress: `phase="progress"` with the closed dotted event
