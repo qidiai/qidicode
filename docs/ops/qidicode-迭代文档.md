@@ -222,6 +222,21 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - Collector 回归 56 项通过。
 - SPEC GAP：parent request 与 provider usage 尚未闭环。
 
+### 2.12 Verified Progress Round 事件
+
+- 生产提交：`2d1bfed3`。
+- 成功工具结果按三级进展信号分类：
+  - `verification_passed`：测试/检查命令退出 0；
+  - `artifact_write`：写入类工具成功；
+  - `novel_receipt`：首次出现的新工具回执。
+- evidence hash 使用长度前缀，按 session 去重，容量 8192。
+- 事件只存 ID、封闭 kind、verification level 与 SHA256，不存 command/path/content/receipt 原文。
+- collector 新增 `progress_event_count/progress_kinds/verification_progress_count/rounds_with_progress`，`rounds_without_progress` 可使用真实 progress 事件计算。
+- 非法 progress 只作废 progress 会计，不污染 provider usage。
+- 旧证据回归：progress 字段 null/unavailable。
+- Collector 回归 67 项通过。
+- 待验证：真实新 exe E0 run 的 progress 事件链。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则
