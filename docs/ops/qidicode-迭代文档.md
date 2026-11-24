@@ -240,6 +240,7 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 ### 2.13 GLM-5.4 独立审计
 
 - 结论：**RETURN FOR REVISION**。
+- 指挥官复核（2026-11-25）：5 项中 4 项完整成立、1 项部分成立；失败 usage 属上游 `SamplingError` 无字段的 SPEC GAP，其余证据均确认。
 - 高优先级：
   - cf-log 契约尚未约束 unified_log 实际写入方，progress 缺 `phase`，事件名校验不闭合；
   - `cargo test | tail` / `cargo test || true` 可造成 `verification_passed` 假阳性。
