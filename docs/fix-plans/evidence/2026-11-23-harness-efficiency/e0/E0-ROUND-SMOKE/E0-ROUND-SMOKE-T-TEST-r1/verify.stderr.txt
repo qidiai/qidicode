@@ -1,0 +1,4 @@
+   Compiling e0-test-fix v0.0.0 (G:\qidicode\target\tmp\harness-efficiency-plan\e0\runs\E0-ROUND-SMOKE-T-TEST-r1\crate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.17s
+     Running unittests src\lib.rs (target\debug\deps\e0_test_fix-d2111748c625d35e.exe)
+error: test failed, to rerun pass `--lib`

@@ -1,0 +1,4 @@
+--- G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-ROUND-SMOKE/E0-ROUND-SMOKE-T-TEST-r1/allowed.paths	2026-11-24 13:07:20.033053500 +0800
++++ G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-ROUND-SMOKE/E0-ROUND-SMOKE-T-TEST-r1/changed.paths	2026-11-24 13:07:20.010082200 +0800
+@@ -1 +0,0 @@
+-./src/lib.rs

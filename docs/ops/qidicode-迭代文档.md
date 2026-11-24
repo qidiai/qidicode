@@ -167,6 +167,23 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
   - `cargo check --workspace` 0 errors
   - K3.1-Pro 独立复审 PASS
 
+### 2.8 Interaction Round 真实 Smoke
+
+- 新 exe：`qidi 0.1.220-alpha.4 (7a37ecde) [alpha]`
+- SHA256：`f033cd824b93e368f54524e4c93c2c119c191db45cfb12e744b690d9c30002fd`
+- r1：DeepSeek actor 额度 429，保留为 invalid；
+- r2：`step-5-preview-222`，业务测试通过，repo guard 通过；
+- 真实事件：
+  - sampler detail 5
+  - sampler metrics 5
+  - tool dispatch 5
+  - distinct rounds 5
+  - 含工具 round 4，最终纯文本 round 1
+- round/parent 关联断言全部通过，无 null round tool 事件；
+- collector：`model_requests=5`、`tool_callback_count=5`、`post_tool_input_tokens=59332`、`http_attempts=5`、`retry_count=0`；
+- 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-ROUND-SMOKE/`
+- 剩余：collector 尚未输出 `interaction_rounds/tools_per_round/tokens_per_round` 聚合字段。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则
