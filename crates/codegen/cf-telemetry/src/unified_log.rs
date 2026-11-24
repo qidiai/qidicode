@@ -1,13 +1,37 @@
-﻿//! Centralized unified log for cross-component session observability.
+//! Centralized unified log for cross-component session observability.
 //!
 //! Shell writes directly via [`emit()`]. Pager and desktop forward entries
 //! over ACP (`x.ai/log` notifications); shell receives them in
 //! [`ingest_client_entries()`] and writes on their behalf.
+//!
+//! # Async bounded writer
+//!
+//! Hot-path calls (`emit`/`info`/`warn`/`error`/`debug`/
+//! `ingest_client_entries`) never touch the filesystem and never take a
+//! global lock: each call serializes + secret-scrubs its bytes and
+//! `try_send`s them over a bounded channel ([`CHANNEL_CAPACITY`] slots). When
+//! the channel is full the message is dropped and counted in
+//! [`WriterHealthSnapshot::dropped_messages`] — producers are never blocked,
+//! because this is a best-effort diagnostic log.
+//!
+//! A dedicated OS thread (`unified-log-writer`) owns the [`File`]. It drains
+//! up to [`MAX_BATCH`] queued messages, coalesces them into a single
+//! `write_all` + `flush`, and performs size trimming itself (never under a
+//! producer-visible lock). [`flush()`] enqueues a `Flush` command with a
+//! oneshot ack and waits until the writer thread confirms the bytes hit disk
+//! (or a ~2s deadline expires); [`snapshot_log()`]/[`snapshot_session_log()`]
+//! go through it so readers observe everything queued so far.
+//! [`writer_health()`] exposes the counters for diagnostics.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, LazyLock, OnceLock};
+#[cfg(test)]
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -32,7 +56,7 @@ pub const MAX_SIZE: u64 = 5 * 1024 * 1024; // 5 MB
 pub const LOG_METHOD: &str = "x.ai/log";
 
 // ---------------------------------------------------------------------------
-// Log entry types
+// Log entry types (wire format — do not change without a compatibility plan)
 // ---------------------------------------------------------------------------
 
 /// Log level for a unified log entry.
@@ -127,88 +151,412 @@ pub struct ClientLogEntry {
 }
 
 // ---------------------------------------------------------------------------
-// Writer
+// Async writer
 // ---------------------------------------------------------------------------
 
-struct LogWriter {
-    file: File,
-    path: PathBuf,
-    written: u64,
+/// Bounded channel depth between producers and the writer thread. When full,
+/// new messages are dropped (and counted) rather than blocking producers.
+const CHANNEL_CAPACITY: usize = 1024;
+
+/// Max messages coalesced into a single `write_all` + `flush` per wakeup.
+const MAX_BATCH: usize = 64;
+
+/// How long [`flush()`] waits for the writer thread before giving up.
+const FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Observability counters shared between producers and the writer thread.
+/// All fields are independent monotonic gauges read with `Relaxed` ordering:
+/// they exist for diagnostics, not synchronization.
+#[derive(Default)]
+struct HealthCounters {
+    /// Cumulative bytes handed to the log file.
+    written_bytes: AtomicU64,
+    /// Messages dropped because the bounded channel was full.
+    dropped_messages: AtomicU64,
+    /// Failed `write_all`/`flush` calls, or a writer that is unavailable.
+    write_errors: AtomicU64,
+    /// Failed trim attempts (temp write / rename / reopen).
+    trim_errors: AtomicU64,
+    /// Flush commands completed by the writer thread.
+    flushes: AtomicU64,
 }
 
-static WRITER: LazyLock<Mutex<Option<LogWriter>>> = LazyLock::new(|| Mutex::new(open_writer()));
+impl HealthCounters {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn snapshot(&self, capacity: usize) -> WriterHealthSnapshot {
+        WriterHealthSnapshot {
+            written_bytes: self.written_bytes.load(Ordering::Relaxed),
+            dropped_messages: self.dropped_messages.load(Ordering::Relaxed),
+            write_errors: self.write_errors.load(Ordering::Relaxed),
+            trim_errors: self.trim_errors.load(Ordering::Relaxed),
+            flushes: self.flushes.load(Ordering::Relaxed),
+            capacity,
+        }
+    }
+}
+
+/// Point-in-time view of the unified log writer's health.
+///
+/// Returned by [`writer_health()`]; intended for diagnostics and shutdown
+/// reporting (e.g. "did the process exit with a healthy log writer?").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriterHealthSnapshot {
+    /// Cumulative bytes written to the log file.
+    pub written_bytes: u64,
+    /// Messages dropped because the bounded channel was full.
+    pub dropped_messages: u64,
+    /// Write/flush failures observed by the writer thread.
+    pub write_errors: u64,
+    /// Trim failures observed by the writer thread.
+    pub trim_errors: u64,
+    /// Flush commands completed by the writer thread.
+    pub flushes: u64,
+    /// Bounded channel capacity, in messages.
+    pub capacity: usize,
+}
+
+/// One unit of work for the writer thread. `Append` carries already
+/// serialized + secret-scrubbed bytes (one or more complete JSONL lines);
+/// `Flush` carries a oneshot-style ack channel.
+enum WriterMsg {
+    Append(Vec<u8>),
+    Flush(SyncSender<bool>),
+}
+
+/// The writer thread's private state: the open file plus trim bookkeeping.
+struct LogWriterCore {
+    file: File,
+    path: PathBuf,
+    /// Bytes appended since the last trim (drives the trim threshold).
+    written: u64,
+    /// Trim once `written` reaches this. Advanced after every trim attempt
+    /// (success or failure) so a persistently failing trim backs off instead
+    /// of spinning on every batch.
+    next_trim_at: u64,
+    max_size: u64,
+    health: Arc<HealthCounters>,
+}
+
+impl LogWriterCore {
+    fn open(path: &Path, max_size: u64, health: Arc<HealthCounters>) -> Option<Self> {
+        if let Some(parent) = path.parent()
+            && let Err(e) = fs::create_dir_all(parent)
+        {
+            tracing::warn!("[unified_log] failed to create log dir: {e}");
+            return None;
+        }
+
+        let mut size = file_size(path);
+        if size >= max_size {
+            if !trim_file(path) {
+                health.trim_errors.fetch_add(1, Ordering::Relaxed);
+            }
+            size = file_size(path);
+        }
+
+        match OpenOptions::new().create(true).append(true).open(path) {
+            Ok(file) => Some(LogWriterCore {
+                file,
+                path: path.to_path_buf(),
+                written: size,
+                next_trim_at: size + max_size,
+                max_size,
+                health,
+            }),
+            Err(e) => {
+                tracing::warn!("[unified_log] failed to open log file: {e}");
+                None
+            }
+        }
+    }
+
+    /// Write one coalesced batch to the file, flushing to disk when the batch
+    /// carried a `Flush` command. Trims afterwards if the size budget was
+    /// crossed. Returns whether the explicit flush (if any) succeeded.
+    fn write_batch(&mut self, buf: &[u8], need_flush: bool) -> bool {
+        if !buf.is_empty() {
+            if let Err(e) = self.file.write_all(buf) {
+                self.health.write_errors.fetch_add(1, Ordering::Relaxed);
+                tracing::warn!("[unified_log] write failed: {e}");
+                return false;
+            }
+            self.written += buf.len() as u64;
+            self.health
+                .written_bytes
+                .fetch_add(buf.len() as u64, Ordering::Relaxed);
+        }
+
+        let mut ok = true;
+        if need_flush && self.file.flush().is_err() {
+            self.health.write_errors.fetch_add(1, Ordering::Relaxed);
+            ok = false;
+        }
+
+        if self.written >= self.next_trim_at {
+            self.trim_now();
+        }
+        ok
+    }
+
+    /// Trim on the writer thread -- never while any producer-visible lock is
+    /// held, and never on a caller's stack.
+    fn trim_now(&mut self) {
+        let _ = self.file.flush();
+        if !trim_file(&self.path) {
+            self.health.trim_errors.fetch_add(1, Ordering::Relaxed);
+        }
+        match OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+        {
+            Ok(file) => {
+                self.file = file;
+                self.written = file_size(&self.path);
+            }
+            Err(e) => {
+                self.health.trim_errors.fetch_add(1, Ordering::Relaxed);
+                tracing::warn!("[unified_log] reopen after trim failed: {e}");
+                self.written = file_size(&self.path);
+            }
+        }
+        self.next_trim_at = self.written + self.max_size;
+    }
+}
+
+/// The process-wide writer: producers only ever see the channel sender and
+/// the health counters. The `File` lives exclusively on the writer thread.
+struct WriterHandle {
+    tx: SyncSender<WriterMsg>,
+    health: Arc<HealthCounters>,
+    capacity: usize,
+}
+
+static WRITER: LazyLock<WriterHandle> = LazyLock::new(|| {
+    let (tx, rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
+    let health = Arc::new(HealthCounters::new());
+    let handle_health = Arc::clone(&health);
+    let core = LogWriterCore::open(&log_path(), MAX_SIZE, Arc::clone(&health));
+    // Spawn failure is non-fatal: the closure (and with it `rx`) is dropped,
+    // the channel reports Disconnected, and producers count write_errors
+    // instead of panicking on a hot path.
+    if std::thread::Builder::new()
+        .name("unified-log-writer".to_string())
+        .spawn(move || writer_loop(rx, health, core))
+        .is_err()
+    {
+        tracing::warn!("[unified_log] failed to spawn writer thread; entries will be dropped");
+    }
+    WriterHandle {
+        tx,
+        health: handle_health,
+        capacity: CHANNEL_CAPACITY,
+    }
+});
+
+/// Spawn a writer thread owning `path` for isolated tests (which point it at
+/// a tempdir with a small trim budget).
+#[cfg(test)]
+fn spawn_writer_thread(
+    rx: Receiver<WriterMsg>,
+    path: PathBuf,
+    health: Arc<HealthCounters>,
+    max_size: u64,
+) -> JoinHandle<()> {
+    let core = LogWriterCore::open(&path, max_size, Arc::clone(&health));
+    std::thread::Builder::new()
+        .name("unified-log-writer".to_string())
+        .spawn(move || writer_loop(rx, health, core))
+        .expect("failed to spawn unified log writer thread")
+}
+
+/// Writer thread body: batch-drain the channel, coalesce appends into one
+/// `write_all` + `flush`, trim when over budget, and ack `Flush` commands
+/// only after everything queued ahead of them is on disk.
+fn writer_loop(
+    rx: Receiver<WriterMsg>,
+    health: Arc<HealthCounters>,
+    mut core: Option<LogWriterCore>,
+) {
+    while let Ok(first) = rx.recv() {
+        let mut batch = Vec::with_capacity(MAX_BATCH);
+        batch.push(first);
+        while batch.len() < MAX_BATCH {
+            match rx.try_recv() {
+                Ok(msg) => batch.push(msg),
+                Err(_) => break,
+            }
+        }
+
+        let mut buf: Vec<u8> = Vec::new();
+        let mut acks: Vec<SyncSender<bool>> = Vec::new();
+        for msg in batch {
+            match msg {
+                WriterMsg::Append(bytes) => buf.extend_from_slice(&bytes),
+                WriterMsg::Flush(ack) => acks.push(ack),
+            }
+        }
+
+        let ok = match core.as_mut() {
+            Some(core) => core.write_batch(&buf, !acks.is_empty()),
+            None => {
+                if !buf.is_empty() {
+                    health.write_errors.fetch_add(1, Ordering::Relaxed);
+                    tracing::warn!(
+                        "[unified_log] writer unavailable; dropped {} queued bytes",
+                        buf.len()
+                    );
+                }
+                false
+            }
+        };
+
+        if !acks.is_empty() {
+            health
+                .flushes
+                .fetch_add(acks.len() as u64, Ordering::Relaxed);
+            for ack in acks {
+                let _ = ack.send(ok);
+            }
+        }
+    }
+}
+
+/// Enqueue already-serialized bytes. Never blocks: a full channel or a dead
+/// writer costs one dropped message (counted), never a producer stall.
+fn send_or_drop(tx: &SyncSender<WriterMsg>, health: &HealthCounters, bytes: Vec<u8>) {
+    match tx.try_send(WriterMsg::Append(bytes)) {
+        Ok(()) => {}
+        Err(TrySendError::Full(_)) => {
+            health.dropped_messages.fetch_add(1, Ordering::Relaxed);
+        }
+        Err(TrySendError::Disconnected(_)) => {
+            health.write_errors.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Enqueue a `Flush` command and wait for the writer thread's ack. Retries
+/// for up to `timeout` while the channel is momentarily full; returns false
+/// if the deadline expires or the writer thread is gone.
+fn request_flush(tx: &SyncSender<WriterMsg>, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+    let mut msg = WriterMsg::Flush(ack_tx);
+    loop {
+        match tx.try_send(msg) {
+            Ok(()) => break,
+            Err(TrySendError::Full(back)) => {
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+                msg = back;
+            }
+            Err(TrySendError::Disconnected(_)) => return false,
+        }
+    }
+    let remaining = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(50));
+    matches!(ack_rx.recv_timeout(remaining), Ok(true))
+}
 
 fn log_path() -> PathBuf {
     grok_home().join(LOG_DIR).join(LOG_FILE)
 }
 
-pub fn file_size(path: &std::path::Path) -> u64 {
+pub fn file_size(path: &Path) -> u64 {
     fs::metadata(path).map(|m| m.len()).unwrap_or(0)
 }
 
-fn open_writer() -> Option<LogWriter> {
-    let path = log_path();
-    if let Some(parent) = path.parent()
-        && let Err(e) = fs::create_dir_all(parent)
-    {
-        tracing::warn!("[unified_log] failed to create log dir: {e}");
-        return None;
-    }
-
-    if file_size(&path) >= MAX_SIZE {
-        trim_file(&path);
-    }
-
-    match OpenOptions::new().create(true).append(true).open(&path) {
-        Ok(file) => Some(LogWriter {
-            written: file_size(&path),
-            file,
-            path,
-        }),
-        Err(e) => {
-            tracing::warn!("[unified_log] failed to open log file: {e}");
-            None
-        }
-    }
-}
-
-fn write_lines(lines: &[u8]) {
-    let Ok(mut guard) = WRITER.lock() else { return };
-    let writer = match guard.as_mut() {
-        Some(w) => w,
-        None => return,
+/// Drop the oldest lines from the file, keeping roughly the last half.
+///
+/// Uses write-to-temp + rename so a crash mid-trim cannot lose the entire
+/// log. Returns `false` only when an I/O error occurred; a missing file or
+/// "no newline in the second half" are successful no-ops.
+pub fn trim_file(path: &Path) -> bool {
+    let Ok(data) = fs::read(path) else {
+        return true;
     };
-
-    let len = lines.len() as u64;
-    if let Err(e) = writer.file.write_all(lines) {
-        tracing::warn!("[unified_log] write failed: {e}");
-        return;
+    let half = data.len() / 2;
+    // Find the first newline after the halfway point so we don't split a line.
+    let start = match data[half..].iter().position(|&b| b == b'\n') {
+        Some(pos) => half + pos + 1,
+        None => return true,
+    };
+    let tmp = path.with_extension("jsonl.tmp");
+    if fs::write(&tmp, &data[start..]).is_err() {
+        return false;
     }
-    writer.written += len;
+    replace_path(&tmp, path)
+}
 
-    // Trim under the lock to avoid a race where concurrent writers see stale
-    // state between drop + re-acquire. Trim is fast (~2.5 MB read+write) and
-    // this is a low-volume diagnostic log.
-    if writer.written >= MAX_SIZE {
-        let _ = writer.file.flush();
-        trim_file(&writer.path);
-        if let Ok(new_file) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&writer.path)
-        {
-            writer.file = new_file;
-            writer.written = file_size(&writer.path);
+/// Move `tmp` onto `path`, replacing whatever is there.
+///
+/// Unix `rename` already overwrites the destination. Windows
+/// `std::fs::rename` *fails* when the destination exists, so on Windows the
+/// current file is first moved to a `.bak` sidecar and restored if the final
+/// rename fails -- a failed trim must never leave the log truncated or
+/// missing. A crash between the two renames leaves at most a stale `.bak`,
+/// which the next trim reclaims.
+#[cfg(windows)]
+fn replace_path(tmp: &Path, path: &Path) -> bool {
+    let backup = path.with_extension("jsonl.bak");
+    let had_existing = path.exists();
+    if had_existing {
+        // A stale `.bak` from a previously crashed trim would itself block
+        // the rename; it is disposable.
+        if backup.exists() {
+            let _ = fs::remove_file(&backup);
+        }
+        if fs::rename(path, &backup).is_err() {
+            return false;
+        }
+    }
+    match fs::rename(tmp, path) {
+        Ok(()) => {
+            if had_existing {
+                let _ = fs::remove_file(&backup);
+            }
+            true
+        }
+        Err(_) => {
+            if had_existing {
+                let _ = fs::rename(&backup, path);
+            }
+            false
         }
     }
 }
 
-/// Serialize `entry` to a JSONL line with secrets scrubbed, then append.
+#[cfg(not(windows))]
+fn replace_path(tmp: &Path, path: &Path) -> bool {
+    fs::rename(tmp, path).is_ok()
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+/// Return a new timestamp string in the unified log format.
+fn now_ts() -> String {
+    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// Serialize `entry` to a JSONL line with secrets scrubbed, then enqueue it.
 ///
 /// Both `msg` and every string inside `ctx` pass through
 /// `cf_secrets::redact_secrets` before hitting disk: `unified.jsonl` is a
 /// shared diagnostic log that outlives the session and is read by tooling we
 /// don't control (e.g. the pager's log viewer).
+///
+/// No file I/O and no global lock happen here -- the line is handed to the
+/// writer thread's bounded channel (dropped and counted if the channel is
+/// full).
 fn write_entry(entry: &LogEntry) {
     let mut sanitized = entry.clone();
     sanitized.msg = cf_secrets::redact_secrets(&entry.msg).into_owned();
@@ -221,33 +569,8 @@ fn write_entry(entry: &LogEntry) {
         return;
     };
     line.push(b'\n');
-    write_lines(&line);
-}
-
-/// Drop the oldest lines from the file, keeping roughly the last half.
-///
-/// Uses write-to-temp + rename so a crash mid-trim cannot lose the entire log.
-pub fn trim_file(path: &std::path::Path) {
-    let Ok(data) = fs::read(path) else { return };
-    let half = data.len() / 2;
-    // Find the first newline after the halfway point so we don't split a line.
-    let start = match data[half..].iter().position(|&b| b == b'\n') {
-        Some(pos) => half + pos + 1,
-        None => return,
-    };
-    let tmp = path.with_extension("jsonl.tmp");
-    if fs::write(&tmp, &data[start..]).is_ok() {
-        let _ = fs::rename(&tmp, path);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
-/// Return a new timestamp string in the unified log format.
-fn now_ts() -> String {
-    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    let writer = &*WRITER;
+    send_or_drop(&writer.tx, &writer.health, line);
 }
 
 /// Emit a log entry from shell itself.
@@ -273,7 +596,7 @@ pub fn ingest_client_entries(src: LogSource, entries: &[ClientLogEntry]) {
     if matches!(src, LogSource::Shell) || entries.is_empty() {
         return;
     }
-    // Serialize all entries up front, then write in a single lock acquisition.
+    // Serialize all entries up front, then enqueue them as a single message.
     let mut buf = Vec::new();
     for client_entry in entries {
         // Scrub secrets from client-supplied content before it reaches disk
@@ -301,7 +624,8 @@ pub fn ingest_client_entries(src: LogSource, entries: &[ClientLogEntry]) {
         }
     }
     if !buf.is_empty() {
-        write_lines(&buf);
+        let writer = &*WRITER;
+        send_or_drop(&writer.tx, &writer.health, buf);
     }
 }
 
@@ -325,19 +649,33 @@ pub fn debug(msg: &str, sid: Option<&str>, ctx: Option<serde_json::Value>) {
     emit(LogLevel::Debug, msg, sid, ctx);
 }
 
+/// Flush all queued log entries to disk.
+///
+/// Sends a flush command to the writer thread and waits (up to ~2s) for it
+/// to confirm that everything queued ahead of the command is on disk.
+/// Returns `false` on timeout or if the writer thread is unavailable; use
+/// [`writer_health()`] to tell the two apart (timeouts leave
+/// [`WriterHealthSnapshot::flushes`] unchanged). Safe to call from any
+/// thread; never panics. Intended for shutdown paths and for snapshot
+/// consistency -- this slice does not wire it into any process lifecycle.
+pub fn flush() -> bool {
+    request_flush(&WRITER.tx, FLUSH_TIMEOUT)
+}
+
+/// Snapshot of the writer's health counters for diagnostics.
+pub fn writer_health() -> WriterHealthSnapshot {
+    WRITER.health.snapshot(WRITER.capacity)
+}
+
 /// Read the current unified log file and return its contents.
 ///
+/// Waits for queued writes to reach disk via [`flush()`] first. If the flush
+/// times out the read is approximate (but `writer_health()` reports why).
 /// Returns `None` if the log file doesn't exist or can't be read.
 /// Used by diagnostic uploads to capture the log state at a point in time.
 pub fn snapshot_log() -> Option<Vec<u8>> {
+    let _ = flush();
     let path = log_path();
-    // Flush pending writes before reading.
-    if let Ok(mut guard) = WRITER.lock()
-        && let Some(ref mut w) = *guard
-    {
-        let _ = w.file.flush();
-    }
-    // Lock released intentionally — snapshot is approximate.
     match fs::read(&path) {
         Ok(data) if !data.is_empty() => Some(data),
         _ => None,
@@ -346,16 +684,13 @@ pub fn snapshot_log() -> Option<Vec<u8>> {
 
 /// Read the unified log and return only entries belonging to the given session.
 ///
+/// Waits for queued writes via [`flush()`] first (see [`snapshot_log()`]).
 /// Parses each JSONL line, keeps entries where `"sid"` matches `session_id`,
 /// and returns the filtered lines as JSONL bytes. Returns `None` if the log
 /// is empty or contains no entries for this session.
 pub fn snapshot_session_log(session_id: &str) -> Option<Vec<u8>> {
+    let _ = flush();
     let path = log_path();
-    if let Ok(mut guard) = WRITER.lock()
-        && let Some(ref mut w) = *guard
-    {
-        let _ = w.file.flush();
-    }
     let data = match fs::read(&path) {
         Ok(d) if !d.is_empty() => d,
         _ => return None,
@@ -376,152 +711,5 @@ pub fn snapshot_session_log(session_id: &str) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn log_entry_serializes_minimal() {
-        let entry = LogEntry {
-            ts: "2025-07-14T10:30:00.123Z".into(),
-            src: LogSource::Shell,
-            pid: None,
-            ver: None,
-            lvl: LogLevel::Info,
-            sid: None,
-            msg: "test".into(),
-            ctx: None,
-        };
-        let json = serde_json::to_string(&entry).unwrap();
-        assert!(!json.contains("sid"));
-        assert!(!json.contains("ctx"));
-        assert!(!json.contains("pid"));
-        assert!(!json.contains("ver"));
-        assert!(json.contains("\"src\":\"shell\""));
-    }
-
-    #[test]
-    fn log_entry_serializes_full() {
-        let entry = LogEntry {
-            ts: "2025-07-14T10:30:00.123Z".into(),
-            src: LogSource::GrokPager,
-            pid: Some(4242),
-            ver: Some("0.1.211".into()),
-            lvl: LogLevel::Warn,
-            sid: Some("abc123".into()),
-            msg: "connection lost".into(),
-            ctx: Some(serde_json::json!({"retry": 3})),
-        };
-        let json = serde_json::to_string(&entry).unwrap();
-        assert!(json.contains("\"sid\":\"abc123\""));
-        assert!(json.contains("\"retry\":3"));
-        assert!(json.contains("\"pid\":4242"));
-        assert!(json.contains("\"ver\":\"0.1.211\""));
-    }
-
-    #[test]
-    fn client_entry_round_trip() {
-        let wire = r#"{"ts":"2025-07-14T10:30:00.123Z","lvl":"info","msg":"hello"}"#;
-        let entry: ClientLogEntry = serde_json::from_str(wire).unwrap();
-        assert_eq!(entry.msg, "hello");
-        assert!(entry.sid.is_none());
-        assert!(entry.ctx.is_none());
-    }
-
-    #[test]
-    fn trim_file_keeps_recent_half() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("test.jsonl");
-        let mut content = String::new();
-        for i in 0..10 {
-            content.push_str(&format!("line {i}\n"));
-        }
-        fs::write(&path, &content).unwrap();
-        trim_file(&path);
-        let result = fs::read_to_string(&path).unwrap();
-        // Should keep roughly the second half, starting at a line boundary.
-        assert!(!result.contains("line 0"));
-        assert!(result.contains("line 9"));
-        assert!(result.len() < content.len());
-        // Every line should be complete (no partial lines).
-        for line in result.lines() {
-            assert!(line.starts_with("line "));
-        }
-    }
-
-    #[test]
-    fn trim_file_no_newline_in_second_half_is_noop() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("test.jsonl");
-        let content = "single-line-no-newline";
-        fs::write(&path, content).unwrap();
-        trim_file(&path);
-        assert_eq!(fs::read_to_string(&path).unwrap(), content);
-    }
-
-    #[test]
-    fn trim_file_missing_file_is_noop() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nonexistent.jsonl");
-        trim_file(&path);
-        assert!(!path.exists());
-    }
-
-    #[test]
-    fn ingest_rejects_shell_src() {
-        ingest_client_entries(
-            LogSource::Shell,
-            &[ClientLogEntry {
-                ts: "2025-01-01T00:00:00.000Z".into(),
-                pid: None,
-                ver: None,
-                lvl: LogLevel::Info,
-                sid: None,
-                msg: "sneaky".into(),
-                ctx: None,
-            }],
-        );
-    }
-
-    #[test]
-    fn unknown_src_rejected_at_deserialization() {
-        for bad in &[
-            r#"{"src":"evil","entries":[]}"#,
-            r#"{"src":"","entries":[]}"#,
-            r#"{"src":"GROK-PAGER","entries":[]}"#,
-        ] {
-            assert!(serde_json::from_str::<LogNotificationParams>(bad).is_err());
-        }
-    }
-
-    #[test]
-    fn notification_params_round_trip() {
-        let params = LogNotificationParams {
-            src: LogSource::GrokPager,
-            entries: vec![
-                ClientLogEntry {
-                    ts: "2025-07-14T10:30:00.123Z".into(),
-                    pid: Some(1234),
-                    ver: None,
-                    lvl: LogLevel::Info,
-                    sid: Some("s1".into()),
-                    msg: "first".into(),
-                    ctx: None,
-                },
-                ClientLogEntry {
-                    ts: "2025-07-14T10:30:00.456Z".into(),
-                    pid: Some(1234),
-                    ver: Some("0.1.211".into()),
-                    lvl: LogLevel::Error,
-                    sid: None,
-                    msg: "second".into(),
-                    ctx: Some(serde_json::json!({"code": 42})),
-                },
-            ],
-        };
-        let json = serde_json::to_string(&params).unwrap();
-        let parsed: LogNotificationParams = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed.entries.len(), 2);
-        assert_eq!(parsed.entries[0].msg, "first");
-        assert_eq!(parsed.entries[1].msg, "second");
-    }
-}
+#[path = "unified_log_tests.rs"]
+mod tests;
