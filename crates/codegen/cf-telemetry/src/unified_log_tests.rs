@@ -1,6 +1,7 @@
 //! Tests for the asynchronous unified log writer.
 
 use super::*;
+use std::sync::Mutex;
 
 #[test]
 fn log_entry_serializes_minimal() {
@@ -175,6 +176,188 @@ fn append_line(tx: &SyncSender<WriterMsg>, health: &HealthCounters, line: &str) 
     let mut bytes = line.as_bytes().to_vec();
     bytes.push(b'\n');
     send_or_drop(tx, health, bytes);
+}
+
+// Test-only opener seam. Gates are keyed by the temp path so tests running in
+// parallel cannot release or fail each other's writer thread.
+struct GatedOpen {
+    entered: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+static OPEN_GATES: OnceLock<Mutex<std::collections::HashMap<PathBuf, Arc<GatedOpen>>>> =
+    OnceLock::new();
+
+fn install_open_gate(path: &Path) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    OPEN_GATES
+        .get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap()
+        .insert(
+            path.to_path_buf(),
+            Arc::new(GatedOpen {
+                entered: entered_tx,
+                release: Mutex::new(release_rx),
+            }),
+        );
+    (entered_rx, release_tx)
+}
+
+fn gated_open(path: &Path, max_size: u64, health: Arc<HealthCounters>) -> Option<LogWriterCore> {
+    let gate = OPEN_GATES
+        .get()
+        .and_then(|gates| gates.lock().unwrap().get(path).cloned());
+    if let Some(gate) = gate {
+        let _ = gate.entered.send(());
+        let _ = gate.release.lock().unwrap().recv();
+    }
+    LogWriterCore::open(path, max_size, health)
+}
+
+fn failing_open(
+    _path: &Path,
+    _max_size: u64,
+    _health: Arc<HealthCounters>,
+) -> Option<LogWriterCore> {
+    None
+}
+
+#[test]
+fn writer_handle_returns_before_path_resolution_and_open_and_flush_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let (opener_entered_rx, opener_release_tx) = install_open_gate(&path);
+    let (path_entered_tx, path_entered_rx) = mpsc::channel();
+    let (path_release_tx, path_release_rx) = mpsc::channel();
+    let (handle_tx, handle_rx) = mpsc::channel();
+    let make_path = path.clone();
+    let maker = std::thread::spawn(move || {
+        let handle = make_writer_handle(
+            move || {
+                let _ = path_entered_tx.send(());
+                let _ = path_release_rx.recv();
+                make_path
+            },
+            MAX_SIZE,
+            gated_open,
+        );
+        let _ = handle_tx.send(handle);
+    });
+
+    path_entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("writer thread never entered the deferred path factory");
+    let handle = match handle_rx.recv_timeout(Duration::from_secs(2)) {
+        Ok(handle) => handle,
+        Err(err) => {
+            // Do not strand the maker/writer threads when this assertion is
+            // the regression being detected.
+            let _ = path_release_tx.send(());
+            let _ = opener_release_tx.send(());
+            panic!("make_writer_handle blocked until path resolution completed: {err}");
+        }
+    };
+
+    // The path factory is still blocked, but the producer-side handle already
+    // exists. Release path resolution and wait until the opener is blocked too.
+    path_release_tx
+        .send(())
+        .expect("release deferred path factory");
+    opener_entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("writer thread never entered the gated opener");
+    append_line(&handle.tx, &handle.health, "after-delayed-open");
+    let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+    handle
+        .tx
+        .try_send(WriterMsg::Flush(ack_tx))
+        .expect("queue first flush");
+    assert!(
+        matches!(
+            ack_rx.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ),
+        "first flush completed before the delayed open was released"
+    );
+
+    opener_release_tx.send(()).expect("release gated opener");
+    assert!(
+        matches!(ack_rx.recv_timeout(Duration::from_secs(2)), Ok(true)),
+        "flush must succeed once the delayed open completes"
+    );
+    assert!(request_flush(&handle.tx, Duration::from_secs(2)));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "after-delayed-open\n");
+
+    maker.join().unwrap();
+    drop(handle);
+}
+
+#[test]
+fn failing_delayed_open_counts_error_without_panicking() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let writer_path = path.clone();
+    let handle = make_writer_handle(move || writer_path, MAX_SIZE, failing_open);
+
+    append_line(&handle.tx, &handle.health, "lost");
+    assert!(
+        !request_flush(&handle.tx, Duration::from_secs(2)),
+        "flush must report failure when the delayed open fails"
+    );
+    assert!(
+        handle.health.write_errors.load(Ordering::Relaxed) > 0,
+        "failed open must be visible in writer health"
+    );
+    assert!(!path.exists(), "failed open must not create a log file");
+    drop(handle);
+}
+
+#[test]
+fn failing_delayed_open_counts_flush_only_error_without_panicking() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let writer_path = path.clone();
+    let handle = make_writer_handle(move || writer_path, MAX_SIZE, failing_open);
+
+    assert!(
+        !request_flush(&handle.tx, Duration::from_secs(2)),
+        "flush-only request must fail when the delayed open fails"
+    );
+    assert!(
+        handle.health.write_errors.load(Ordering::Relaxed) > 0,
+        "a failed Flush-only batch must count a write error"
+    );
+    assert!(!path.exists(), "failed open must not create a log file");
+    drop(handle);
+}
+
+#[test]
+fn delayed_open_timeout_returns_false_then_recovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let (entered_rx, release_tx) = install_open_gate(&path);
+    let writer_path = path.clone();
+    let handle = make_writer_handle(move || writer_path, MAX_SIZE, gated_open);
+    entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("writer thread never entered the gated opener");
+
+    let first_flush = request_flush(&handle.tx, Duration::from_millis(100));
+    // Release before asserting so a regression cannot strand the writer.
+    let released = release_tx.send(());
+    assert!(
+        !first_flush,
+        "flush must time out while open is still gated"
+    );
+    released.expect("release gated opener after timeout");
+    assert!(
+        request_flush(&handle.tx, Duration::from_secs(2)),
+        "flush must succeed after the delayed open is released"
+    );
+    assert_eq!(handle.health.write_errors.load(Ordering::Relaxed), 0);
+    drop(handle);
 }
 
 #[test]

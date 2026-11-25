@@ -954,15 +954,91 @@ pub(crate) fn observe_compaction_request(
     observation.est_total_tokens()
 }
 
-/// 终态下 compaction 请求的成本结果词汇：明细事件的 outcome 只有 ok/error
-/// 这一对封闭值——失败是确定性还是瞬时属重试分类（compact 循环的
-/// `CompactFailure`），绝不进账本；账本只记录"这次请求把 token 花了"。
+/// 终态下 compaction 请求的成本结果词汇：明细事件的 outcome 只记录真实终态；
+/// 失败是确定性还是瞬时属重试分类（compact 循环的 `CompactFailure`），绝不进账本。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CompactionCostOutcome {
     /// 摘要器产出了非空 summary。
     Ok,
     /// 请求失败（任一 `CompactFailure` 分类）。
     Error,
+    /// 外层 future 在请求收敛前被 drop。
+    Cancelled,
+}
+
+/// RAII owner of one compaction request's terminal cost event.
+///
+/// The guard is created before the request's first await. It starts without
+/// usage because a payload estimate is not provider spend until the backend
+/// has returned an established stream. Dropping an unsettled request emits
+/// exactly one `cancelled` event synchronously through the unified log's
+/// best-effort, non-blocking path.
+pub(crate) struct CompactionCostGuard {
+    session_id: String,
+    task_id: Option<String>,
+    request_id: String,
+    observation_id: String,
+    parent_request_id: Option<String>,
+    started: std::time::Instant,
+    estimated_tokens: Option<u64>,
+    disarmed: bool,
+}
+
+impl CompactionCostGuard {
+    pub(crate) fn new(
+        session_id: &str,
+        context: &CompactionCostContext,
+        request_id: &str,
+        observation_id: &str,
+        started: std::time::Instant,
+    ) -> Self {
+        Self {
+            session_id: session_id.to_owned(),
+            task_id: context.task_id.clone(),
+            request_id: request_id.to_owned(),
+            observation_id: observation_id.to_owned(),
+            parent_request_id: context.parent_request_id.clone(),
+            started,
+            estimated_tokens: None,
+            disarmed: false,
+        }
+    }
+
+    /// Record the send boundary without recomputing the payload estimate.
+    pub(crate) fn stream_established(&mut self, estimated_tokens: u64) {
+        self.estimated_tokens = Some(estimated_tokens);
+    }
+
+    /// Emit the settled request's real terminal state and disarm drop handling.
+    pub(crate) fn finish(mut self, outcome: CompactionCostOutcome, receipt: &[u8]) {
+        // Disarm first: if best-effort logging unwinds, drop must not append a
+        // contradictory cancelled event after the real terminal event.
+        self.disarmed = true;
+        self.emit(outcome, receipt);
+    }
+
+    fn emit(&self, outcome: CompactionCostOutcome, receipt: &[u8]) {
+        emit_compaction_result(
+            &self.session_id,
+            self.task_id.as_deref(),
+            &self.request_id,
+            &self.observation_id,
+            self.parent_request_id.as_deref(),
+            self.estimated_tokens,
+            outcome,
+            self.started.elapsed().as_millis() as u64,
+            receipt,
+        );
+    }
+}
+
+impl Drop for CompactionCostGuard {
+    fn drop(&mut self) {
+        if !self.disarmed {
+            self.disarmed = true;
+            self.emit(CompactionCostOutcome::Cancelled, b"cancelled");
+        }
+    }
 }
 
 /// 在请求终态发一条 compaction 成本明细（`harness.task.cost.detail` /
@@ -971,10 +1047,11 @@ pub(crate) enum CompactionCostOutcome {
 /// 由 `helpers/session_compact::generate_session_compact` 在请求收敛后调用
 /// （三后端臂 + 空响应检查之后），事件的 `outcome` / `duration_ms` /
 /// `receipt_hash` 因此描述真实终态，而不是请求前的虚构。`estimated_tokens`
-/// 是 [`observe_compaction_request`] 对同一请求载荷的估算；`receipt` 是
-/// summary 原文（ok）或失败消息原文（error），只以 sha256 进事件，原文绝不
-/// 落盘。task 缺失 / 身份为空由底层的 `emit_compaction` fail-closed 跳过并
-/// warn，绝不伪造关联。
+/// 是 [`observe_compaction_request`] 对同一请求载荷的估算；只有后端 stream
+/// 建立后才为 `Some`，否则保持 `None`，避免把未发送请求记成已花费 token。
+/// `receipt` 是 summary 原文（ok）、失败消息原文（error）或取消标记，只以
+/// sha256 进事件，原文绝不落盘。task 缺失 / 身份为空由底层的
+/// `emit_compaction` fail-closed 跳过并 warn，绝不伪造关联。
 ///
 /// 本函数是发射器的 crate 可见门：`cost_events` 是 `acp_session` 的私有子
 /// 模块，`helpers` 在其模块树之外，故唯一入口 `cost_events::emit_compaction`
@@ -986,7 +1063,7 @@ pub(crate) fn emit_compaction_result(
     request_id: &str,
     observation_id: &str,
     parent_request_id: Option<&str>,
-    estimated_tokens: u64,
+    estimated_tokens: Option<u64>,
     outcome: CompactionCostOutcome,
     duration_ms: u64,
     receipt: &[u8],
@@ -1001,6 +1078,7 @@ pub(crate) fn emit_compaction_result(
         match outcome {
             CompactionCostOutcome::Ok => super::cost_events::CostOutcome::Ok,
             CompactionCostOutcome::Error => super::cost_events::CostOutcome::Error,
+            CompactionCostOutcome::Cancelled => super::cost_events::CostOutcome::Cancelled,
         },
         duration_ms,
         receipt,

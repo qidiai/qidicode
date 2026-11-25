@@ -240,6 +240,8 @@ fn events_contain_only_cost_metadata() {
             "event_id",
             "interaction_round_id",
             "metrics_source",
+            "outcome",
+            "phase",
             "provenance",
             "request_id",
             "retry_index",

@@ -25,12 +25,12 @@ use std::collections::HashSet;
 use cf_tools::types::output::{ToolOutput, ToolRunResult};
 
 /// Unified-log message key for the verified-progress event.
-const PROGRESS_EVENT: &str = "harness.task.progress";
+pub(super) const PROGRESS_EVENT: &str = "harness.task.progress";
 /// Ctx discriminator: this event reports verified round progress, not cost.
-/// The name is closed to the same dotted shape as the message key
-/// (`harness.task.progress`), so `msg` and the ctx `event` field agree and
-/// the pair parses under the cf-log event-name contract.
-const PROGRESS_EVENT_KIND: &str = "harness.task.progress";
+/// The name is closed to the same vocabulary entry as the message key, so
+/// `msg` and the ctx `event` field agree and the pair parses under the cf-log
+/// event-name contract.
+pub(super) const PROGRESS_EVENT_KIND: &str = "harness.task.progress";
 /// Upper bound on remembered `(session_id, evidence_hash)` pairs. At capacity
 /// the set is cleared rather than grown without bound (see
 /// [`ProgressTracker::insert_if_new`]).

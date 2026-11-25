@@ -14,25 +14,25 @@
 //! payload tap (`QIDI_PAYLOAD_TAP`, default off) this event is never
 //! sampling-gated: the cost ledger must see every compaction request.
 //!
-//! Terminal state, never a pre-request guess: the event is emitted once the
-//! request has settled (the three backend arms plus the empty-response check
-//! inside `generate_session_compact`). `outcome` is the real terminal outcome
-//! — `ok` only when the summarizer produced a non-empty summary, `error` for
-//! any failure — and `duration_ms` is the measured request duration. An event
-//! written before the request ran could only fabricate `outcome=ok`; that is
-//! exactly what this module no longer does.
+//! Terminal state, never a pre-request guess: a RAII guard owns the event
+//! before the request's first await. Settled requests emit their real `ok` or
+//! `error` outcome; dropping the outer future emits `cancelled` exactly once.
+//! `duration_ms` is measured, and usage is present only after a backend stream
+//! has been established.
 //!
 //! Privacy: the event carries ids, the phase/outcome vocabulary, a duration,
-//! an estimated token count and a receipt hash only — no prompt text, no
-//! summary, no error message and no secrets. The receipt (summary bytes on
-//! `ok`, failure text on `error`) enters the event exclusively as `sha256`.
+//! an optional estimated token count and a receipt hash only — no prompt text,
+//! no summary, no error message and no secrets. The receipt (summary bytes on
+//! `ok`, failure text on `error`, `cancelled` on drop) enters the event
+//! exclusively as `sha256`.
 //!
 //! Limits (declared, not closed here):
 //! - `parent_request_id` is `None` for prefire/manual paths; the reactive
 //!   context-length path attaches the failed sampler request id so the
 //!   compaction event joins that request's round.
-//! - `usage_source` is `"estimate"` — the compaction raw-stream path never
-//!   joins provider usage, so no provider-accounted usage is claimed.
+//! - `usage_source` is `"estimate"` only after stream establishment. Before
+//!   that boundary both `usage_source` and every `request_usage` field are
+//!   null, keeping unsent requests separate from provider token usage.
 
 use super::*;
 use sha2::{Digest, Sha256};
@@ -45,11 +45,13 @@ use sha2::{Digest, Sha256};
 /// task or without a usable request/observation identity would corrupt the
 /// ledger rather than enrich it.
 ///
-/// `outcome` / `duration_ms` / `receipt` describe the settled request: `ok`
-/// only when the summarizer produced a non-empty summary, `error` for any
-/// failure; `duration_ms` is the measured request duration; `receipt` is the
-/// summary bytes (`ok`) or the failure text (`error`) and is retained as
-/// `sha256` only.
+/// `outcome` / `duration_ms` / `receipt` describe the terminal request:
+/// `ok` only when the summarizer produced a non-empty summary, `error` for a
+/// settled failure, and `cancelled` when the outer future was dropped.
+/// `duration_ms` is the measured request duration; `receipt` is the summary
+/// bytes (`ok`), failure text (`error`) or cancellation marker (`cancelled`)
+/// and is retained as `sha256` only. `estimated_tokens` is `Some` only after
+/// stream establishment; `None` projects the existing all-null usage shape.
 ///
 /// `pub(super)`: the contract-projection tests (`cost_events_contract_tests`)
 /// build this payload directly to assert the shell→cf-log contract; the
@@ -61,7 +63,7 @@ pub(super) fn compaction_detail_event(
     request_id: &str,
     observation_id: &str,
     parent_request_id: Option<&str>,
-    estimated_tokens: u64,
+    estimated_tokens: Option<u64>,
     outcome: CostOutcome,
     duration_ms: u64,
     receipt: &[u8],
@@ -89,8 +91,9 @@ pub(super) fn compaction_detail_event(
         "outcome": outcome.as_str(),
         "retry_of": null,
         "duration_ms": duration_ms,
-        "usage_source": "estimate",
-        "request_usage": estimate_request_usage(estimated_tokens),
+        "usage_source": estimated_tokens.map(|_| "estimate"),
+        "request_usage": estimated_tokens
+            .map_or_else(|| request_usage(None), estimate_request_usage),
         "tool_name": null,
         "receipt_hash": format!("{:x}", Sha256::digest(receipt)),
     }))
@@ -112,12 +115,12 @@ fn estimate_request_usage(est_total_tokens: u64) -> serde_json::Value {
 /// Emit one compaction summarization request's cost detail at its terminal
 /// state.
 ///
-/// `outcome` is the real terminal outcome of the request (`ok` / `error`) —
-/// never a pre-request guess. `estimated_tokens` is the payload-tap section
-/// estimate (`Σ` partition rows) of the exact request payload; a failed
-/// request still counts, because the tokens were spent. `duration_ms` is the
-/// measured request duration; `receipt` is the summary bytes (`ok`) or the
-/// failure text (`error`), retained as `sha256` only.
+/// `outcome` is the real terminal outcome of the request (`ok` / `error` /
+/// `cancelled`) — never a pre-request guess. `estimated_tokens` is `Some`
+/// only after the backend stream was established; before that boundary it is
+/// `None`, so construction, serialization and connection failures do not
+/// claim token spend. `duration_ms` is the measured request duration;
+/// `receipt` is retained as `sha256` only.
 ///
 /// Fail-closed: a missing task id or an empty request/observation identity is
 /// warned and skipped, never synthesized.
@@ -128,7 +131,7 @@ pub(crate) fn emit_compaction(
     request_id: &str,
     observation_id: &str,
     parent_request_id: Option<&str>,
-    estimated_tokens: u64,
+    estimated_tokens: Option<u64>,
     outcome: CostOutcome,
     duration_ms: u64,
     receipt: &[u8],

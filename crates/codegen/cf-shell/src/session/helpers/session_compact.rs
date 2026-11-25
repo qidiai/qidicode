@@ -5,16 +5,16 @@ use crate::sampling::{
     ConversationItem, ConversationRequest, ConversationToolChoice, HostedTool, SamplingError,
     ToolChoice, ToolDefinition, ToolSpec, conversation_to_chat_messages,
 };
+use crate::session::acp_session::payload_accounting::{CompactionCostGuard, CompactionCostOutcome};
 use agent_client_protocol as acp;
 use async_openai::types::responses::ResponseStreamEvent;
-use futures_util::StreamExt;
-use reqwest::StatusCode;
 pub use cf_chat_state::compaction_utils::{
     AUTO_CONTINUE_PROMPT, extract_last_real_user_query, extract_last_user_query,
     extract_messages_since_last_user, extract_real_user_queries, is_synthetic_extracted_query,
 };
 use cf_sampler::SamplerConfig as SamplingConfig;
-use crate::session::acp_session::payload_accounting::CompactionCostOutcome;
+use futures_util::StreamExt;
+use reqwest::StatusCode;
 /// Short, self-narrating compaction prompt used by the short-prompt harness only.
 /// Frames the call as "summarize for a successor assistant who only sees
 /// the user's original query plus this summary." Wrapped in
@@ -386,18 +386,29 @@ pub(crate) async fn generate_session_compact(
     // 静态串，cf-agent/src/agent.rs:117-119）。tap 事件受采样门控制；估算值
     // （est_total_tokens）在门之外计算，供终态成本事件入账——outcome 取真实
     // 成败，绝不请求前虚构 ok。
-    let estimated_tokens = crate::session::acp_session::payload_accounting::observe_compaction_request(
-        &chat_history,
-        &tools,
-        &hosted_tools,
-        &session_id.to_string(),
-        Some(sampling_config.model.as_str()),
-        &req_id,
-    );
+    let estimated_tokens =
+        crate::session::acp_session::payload_accounting::observe_compaction_request(
+            &chat_history,
+            &tools,
+            &hosted_tools,
+            &session_id.to_string(),
+            Some(sampling_config.model.as_str()),
+            &req_id,
+        );
     // 请求执行收进内部 async block：三个后端臂与空响应检查里的所有
     // `return Err` 只退出本 block，函数继续走到终态成本事件发报点，再原样
     // 返回 result——重试、错误分类、取消/超时控制流一概不变。
     let started = std::time::Instant::now();
+    // Own the terminal cost event before the first await. If the outer future
+    // is dropped, the guard emits one cancelled row with usage only when a
+    // backend stream had already been established.
+    let mut cost_guard = CompactionCostGuard::new(
+        &session_id.to_string(),
+        context,
+        &req_id,
+        &observation_id,
+        started,
+    );
     let result: Result<CompactOutput, CompactFailure> = async {
         let output = match sampling_config.api_backend {
             ApiBackend::ChatCompletions => {
@@ -430,6 +441,7 @@ pub(crate) async fn generate_session_compact(
                     Ok((s, _metadata)) => s,
                     Err(e) => return Err(classify_sampling_error(e)),
                 };
+                cost_guard.stream_established(estimated_tokens);
                 let mut timing = StreamTiming::new();
                 let mut truncated = false;
                 let mut stop_reason: Option<String> = None;
@@ -524,6 +536,7 @@ pub(crate) async fn generate_session_compact(
                     Ok((s, _metadata, _doom_loop)) => s,
                     Err(e) => return Err(classify_sampling_error(e)),
                 };
+                cost_guard.stream_established(estimated_tokens);
                 let mut timing = StreamTiming::new();
                 let mut truncated = false;
                 let mut stop_reason: Option<String> = None;
@@ -646,6 +659,7 @@ pub(crate) async fn generate_session_compact(
                     Ok((s, _metadata)) => s,
                     Err(e) => return Err(classify_sampling_error(e)),
                 };
+                cost_guard.stream_established(estimated_tokens);
                 let mut timing = StreamTiming::new();
                 let mut truncated = false;
                 let mut stop_reason: Option<String> = None;
@@ -767,10 +781,9 @@ pub(crate) async fn generate_session_compact(
         }
     }
     .await;
-    let duration_ms = started.elapsed().as_millis() as u64;
     // 终态成本事件：outcome 取真实成败，receipt 只以 sha256 进事件
     // （emit_compaction_result → emit_compaction 内置哈希），原文绝不落盘。
-    // 失败请求同样计入成本——token 已经花了。
+    // guard 只在 stream 建立后携带 estimate；发送前失败保持 null usage。
     let outcome = match &result {
         Ok(_) => CompactionCostOutcome::Ok,
         Err(_) => CompactionCostOutcome::Error,
@@ -779,17 +792,7 @@ pub(crate) async fn generate_session_compact(
         Ok(output) => output.content.as_bytes().to_vec(),
         Err(err) => err.receipt_text().into_bytes(),
     };
-    crate::session::acp_session::payload_accounting::emit_compaction_result(
-        &session_id.to_string(),
-        context.task_id.as_deref(),
-        &req_id,
-        &observation_id,
-        context.parent_request_id.as_deref(),
-        estimated_tokens,
-        outcome,
-        duration_ms,
-        &receipt,
-    );
+    cost_guard.finish(outcome, &receipt);
     result
 }
 /// Tests for `classify_sampling_error` and `classify_response_event_error`.
@@ -996,10 +999,10 @@ mod compacted_history_shape_tests {
         BackgroundTaskSummary, CompactionInputs, CompactionStateContext, RunningSubagentSummary,
         SubagentToolNames, to_system_reminder_sync,
     };
-    use std::collections::BTreeSet;
     use cf_chat_state::compaction_utils::{
         CompactedHistoryInput, build_compacted_history as build_compacted_history_shared,
     };
+    use std::collections::BTreeSet;
     /// Thin wrapper around the shared `build_compacted_history` from
     /// `xai-chat-state`, rendering the system-reminder synchronously (no
     /// memory backend) to match the old test-local helper signature.

@@ -500,25 +500,38 @@ impl LogWriterCore {
     }
 }
 
-/// The process-wide writer: producers only ever see the channel sender and
-/// the health counters. The `File` lives exclusively on the writer thread.
+/// Producers only hold the channel sender and health counters; the file and
+/// all filesystem work belong to the writer thread.
 struct WriterHandle {
     tx: SyncSender<WriterMsg>,
     health: Arc<HealthCounters>,
     capacity: usize,
 }
 
-static WRITER: LazyLock<WriterHandle> = LazyLock::new(|| {
+static WRITER: LazyLock<WriterHandle> =
+    LazyLock::new(|| make_writer_handle(log_path, MAX_SIZE, LogWriterCore::open));
+
+/// Test seam: production and tests share the same writer-thread open path.
+type OpenFn = fn(&Path, u64, Arc<HealthCounters>) -> Option<LogWriterCore>;
+
+/// Build the bounded channel, health counters, and writer thread. Path
+/// resolution and open both happen on the writer thread, so the first
+/// producer performs no filesystem work. Spawn failure drops `rx`, making
+/// producers count `write_errors` instead of panicking.
+fn make_writer_handle(
+    path: impl FnOnce() -> PathBuf + Send + 'static,
+    max_size: u64,
+    open: OpenFn,
+) -> WriterHandle {
     let (tx, rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
     let health = Arc::new(HealthCounters::new());
     let handle_health = Arc::clone(&health);
-    let core = LogWriterCore::open(&log_path(), MAX_SIZE, Arc::clone(&health));
-    // Spawn failure is non-fatal: the closure (and with it `rx`) is dropped,
-    // the channel reports Disconnected, and producers count write_errors
-    // instead of panicking on a hot path.
     if std::thread::Builder::new()
         .name("unified-log-writer".to_string())
-        .spawn(move || writer_loop(rx, health, core))
+        .spawn(move || {
+            let path = path();
+            writer_loop(rx, health, path, max_size, open)
+        })
         .is_err()
     {
         tracing::warn!("[unified_log] failed to spawn writer thread; entries will be dropped");
@@ -528,10 +541,9 @@ static WRITER: LazyLock<WriterHandle> = LazyLock::new(|| {
         health: handle_health,
         capacity: CHANNEL_CAPACITY,
     }
-});
+}
 
-/// Spawn a writer thread owning `path` for isolated tests (which point it at
-/// a tempdir with a small trim budget).
+/// Test helper with the same writer-thread open semantics as production.
 #[cfg(test)]
 fn spawn_writer_thread(
     rx: Receiver<WriterMsg>,
@@ -539,21 +551,23 @@ fn spawn_writer_thread(
     health: Arc<HealthCounters>,
     max_size: u64,
 ) -> JoinHandle<()> {
-    let core = LogWriterCore::open(&path, max_size, Arc::clone(&health));
     std::thread::Builder::new()
         .name("unified-log-writer".to_string())
-        .spawn(move || writer_loop(rx, health, core))
+        .spawn(move || writer_loop(rx, health, path, max_size, LogWriterCore::open))
         .expect("failed to spawn unified log writer thread")
 }
 
-/// Writer thread body: batch-drain the channel, coalesce appends into one
-/// `write_all` + `flush`, trim when over budget, and ack `Flush` commands
-/// only after everything queued ahead of them is on disk.
+/// Open on the writer thread, then batch-drain, write, trim, and ack flushes.
+/// A failed open leaves `core == None`; every failed batch, including a
+/// Flush-only batch, counts one `write_errors` and acks `false`.
 fn writer_loop(
     rx: Receiver<WriterMsg>,
     health: Arc<HealthCounters>,
-    mut core: Option<LogWriterCore>,
+    path: PathBuf,
+    max_size: u64,
+    open: OpenFn,
 ) {
+    let mut core = open(&path, max_size, Arc::clone(&health));
     while let Ok(first) = rx.recv() {
         let mut batch = Vec::with_capacity(MAX_BATCH);
         batch.push(first);
@@ -576,8 +590,8 @@ fn writer_loop(
         let ok = match core.as_mut() {
             Some(core) => core.write_batch(&buf, !acks.is_empty()),
             None => {
+                health.write_errors.fetch_add(1, Ordering::Relaxed);
                 if !buf.is_empty() {
-                    health.write_errors.fetch_add(1, Ordering::Relaxed);
                     tracing::warn!(
                         "[unified_log] writer unavailable; dropped {} queued bytes",
                         buf.len()

@@ -150,6 +150,8 @@ fn sampler_metrics_event(
         "request_id": request_id,
         "interaction_round_id": interaction_round_id(request_id),
         "sequence": sequence,
+        "phase": "sampler",
+        "outcome": "ok",
         "attempts_total": metrics.attempts,
         "time_to_first_token_ms": metrics.time_to_first_token_ms,
         "metrics_source": METRICS_SOURCE,

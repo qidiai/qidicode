@@ -8,7 +8,9 @@ use chrono::DateTime;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::event::{CURRENT_SCHEMA_VERSION, LogEvent, LogPhase, RESERVED_FIELDS};
+use crate::event::{
+    CURRENT_SCHEMA_VERSION, KNOWN_EVENT_NAMES, LogEvent, LogPhase, RESERVED_FIELDS,
+};
 
 /// How severe a [`ValidationIssue`] is for readers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -132,6 +134,17 @@ impl LogEvent {
                 "event must be a dotted name of at least two segments, each \
                  starting with a lowercase letter followed by lowercase \
                  letters, digits or underscores (e.g. `harness.task.progress`)",
+                Some(Value::String(self.event.clone())),
+            ));
+        } else if !KNOWN_EVENT_NAMES.contains(&self.event.as_str()) {
+            issues.push(ValidationIssue::error(
+                ValidationIssueKind::InvalidEventName,
+                "event",
+                format!(
+                    "unknown event name `{}`; expected one of {}",
+                    self.event,
+                    KNOWN_EVENT_NAMES.join(", ")
+                ),
                 Some(Value::String(self.event.clone())),
             ));
         }
@@ -292,9 +305,10 @@ fn phase_name(phase: LogPhase) -> &'static str {
     }
 }
 
-/// A closed event name: two or more dot-separated segments, each starting with
-/// a lowercase ASCII letter followed by lowercase letters, digits or
-/// underscores (e.g. `harness.task.progress`).
+/// A dotted event-name shape: two or more dot-separated segments, each starting
+/// with a lowercase ASCII letter followed by lowercase letters, digits or
+/// underscores (e.g. `harness.task.progress`). Exact vocabulary membership is
+/// checked separately against [`KNOWN_EVENT_NAMES`].
 ///
 /// Empty names, uppercase, whitespace, a missing dot (a single segment), an
 /// empty segment (`a..b`, `.a`, `a.`) and any other spelling shape are

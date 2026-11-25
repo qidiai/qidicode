@@ -11,13 +11,18 @@
 //! `cf_telemetry::unified_log`.
 
 use super::cost_events_compaction::compaction_detail_event;
-use super::cost_events_progress::{ProgressKind, progress_event};
+use super::cost_events_progress::{
+    PROGRESS_EVENT, PROGRESS_EVENT_KIND, ProgressKind, progress_event,
+};
 use super::cost_events_recovery::rework_detail_event;
 use super::cost_events_tool::{tool_denied_event, tool_detail_event, tool_proposed_event};
 // The shared vocabulary (`CostOutcome`, `ReworkKind`, `sampler_detail_event`,
 // …) lives in the parent module and is reachable from this child module.
 use super::*;
-use cf_log::{IssueSeverity, LogEvent, LogLevel, LogOutcome, LogPhase, LogSource};
+use cf_log::{
+    COST_DETAIL_EVENT, IssueSeverity, KNOWN_EVENT_NAMES, LogEvent, LogLevel, LogOutcome, LogPhase,
+    LogSource, PROGRESS_EVENT as CF_LOG_PROGRESS_EVENT, SAMPLER_METRICS_EVENT,
+};
 use sha2::{Digest, Sha256};
 
 /// Fixed wrapper values: the projection only ever varies the envelope fields
@@ -170,6 +175,54 @@ fn sampler_detail_projects_into_the_cf_log_contract() {
     );
 }
 
+#[test]
+fn sampler_metrics_projects_into_the_cf_log_contract() {
+    let metrics = cf_sampler::InferenceLatencyStats {
+        attempts: 2,
+        time_to_first_token_ms: Some(17),
+        ..Default::default()
+    };
+    let ctx = sampler_metrics_event(
+        "sess-contract",
+        Some("task-contract"),
+        "req-1",
+        &metrics,
+        Some("req-0"),
+        Some(1),
+        2,
+    )
+    .expect("full attribution must build an event");
+
+    let event = assert_projection_valid(&ctx);
+    assert_eq!(event.phase, LogPhase::Sampler);
+    assert_eq!(event.event, SAMPLER_METRICS_EVENT);
+    assert_eq!(event.outcome, Some(LogOutcome::Ok));
+    assert_eq!(event.request_id.as_deref(), Some("req-1"));
+    assert_eq!(event.ctx["attempts_total"], 2);
+    assert_eq!(event.ctx["time_to_first_token_ms"], 17);
+    assert_eq!(event.ctx["retry_of"], "req-0");
+    assert_eq!(event.ctx["retry_index"], 1);
+}
+
+#[test]
+fn shell_event_names_are_bound_to_the_cf_log_vocabulary() {
+    assert_eq!(DETAIL_EVENT, COST_DETAIL_EVENT);
+    assert_eq!(METRICS_EVENT, SAMPLER_METRICS_EVENT);
+    assert_eq!(PROGRESS_EVENT, CF_LOG_PROGRESS_EVENT);
+    assert_eq!(PROGRESS_EVENT_KIND, CF_LOG_PROGRESS_EVENT);
+    for name in [
+        DETAIL_EVENT,
+        METRICS_EVENT,
+        PROGRESS_EVENT,
+        PROGRESS_EVENT_KIND,
+    ] {
+        assert!(
+            KNOWN_EVENT_NAMES.contains(&name),
+            "shell event `{name}` must be in the cf-log vocabulary"
+        );
+    }
+}
+
 /// The three tool lifecycle stages share one key set; `tool_stage` selects
 /// the stage. All three project into `phase="tool"` with the round and parent
 /// request they were built with.
@@ -273,7 +326,7 @@ fn compaction_projects_into_the_cf_log_contract() {
         "compact-1",
         "obs-1",
         Some("req-1"),
-        1234,
+        Some(1234),
         CostOutcome::Ok,
         17,
         receipt,
@@ -312,7 +365,7 @@ fn error_compaction_projects_into_the_cf_log_contract() {
         "compact-1",
         "obs-1",
         Some("req-1"),
-        1234,
+        Some(1234),
         CostOutcome::Error,
         4,
         failure,
@@ -330,6 +383,41 @@ fn error_compaction_projects_into_the_cf_log_contract() {
         event.ctx["receipt_hash"],
         serde_json::json!(format!("{:x}", Sha256::digest(failure))),
         "the failure text is retained as sha256 only"
+    );
+}
+
+/// A cancelled compaction before stream establishment has no usage. The
+/// cancelled outcome is already in the cf-log vocabulary, and null usage must
+/// project without being mistaken for provider token truth.
+#[test]
+fn cost_events_contract_cancelled_compaction_without_usage_projects_into_the_cf_log_contract() {
+    let ctx = compaction_detail_event(
+        "sess-contract",
+        Some("task-contract"),
+        "compact-1",
+        "obs-1",
+        Some("req-1"),
+        None,
+        CostOutcome::Cancelled,
+        0,
+        b"cancelled",
+        6,
+    )
+    .expect("full attribution must build an event");
+
+    let event = assert_projection_valid(&ctx);
+    assert_eq!(event.phase, LogPhase::Compaction);
+    assert_eq!(event.event, "harness.task.cost.detail");
+    assert_eq!(event.outcome, Some(LogOutcome::Cancelled));
+    assert_eq!(event.ctx["usage_source"], serde_json::Value::Null);
+    assert_eq!(
+        event.ctx["request_usage"],
+        serde_json::json!({
+            "input_tokens": null,
+            "cached_input_tokens": null,
+            "output_tokens": null,
+            "total_tokens": null,
+        })
     );
 }
 

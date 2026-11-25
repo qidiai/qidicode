@@ -24,7 +24,8 @@ pub use dedup::{
     canonical_payload, deduplicate,
 };
 pub use event::{
-    CURRENT_SCHEMA_VERSION, LogEvent, LogLevel, LogOutcome, LogPhase, LogSource, RESERVED_FIELDS,
+    COST_DETAIL_EVENT, CURRENT_SCHEMA_VERSION, KNOWN_EVENT_NAMES, LogEvent, LogLevel, LogOutcome,
+    LogPhase, LogSource, PROGRESS_EVENT, RESERVED_FIELDS, SAMPLER_METRICS_EVENT,
 };
 pub use reader::{ParseIssue, ParseIssueKind, parse_line, read_jsonl};
 pub use validate::{IssueSeverity, ValidationIssue, ValidationIssueKind};

@@ -3,9 +3,9 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use cf_log::{
-    DedupErrorCode, EventKey, InvalidEventRecord, IssueSeverity, LogEvent, LogLevel, LogOutcome,
-    LogPhase, LogSource, ParseIssueKind, ValidationIssue, ValidationIssueKind, canonical_payload,
-    deduplicate, parse_line, read_jsonl,
+    DedupErrorCode, EventKey, InvalidEventRecord, IssueSeverity, KNOWN_EVENT_NAMES, LogEvent,
+    LogLevel, LogOutcome, LogPhase, LogSource, ParseIssueKind, ValidationIssue,
+    ValidationIssueKind, canonical_payload, deduplicate, parse_line, read_jsonl,
 };
 use serde_json::{Map, Value, json};
 
@@ -27,7 +27,7 @@ fn base_event() -> LogEvent {
         parent_request_id: None,
         interaction_round_id: Some("round-1".to_owned()),
         sequence: 1,
-        event: "request.started".to_owned(),
+        event: "harness.task.cost.detail".to_owned(),
         phase: LogPhase::Sampler,
         outcome: Some(LogOutcome::Ok),
         ctx: json!({"model": "test", "usage": {"input_tokens": 10}}),
@@ -844,20 +844,47 @@ fn progress_phase_requires_the_tool_call_it_reports() {
 }
 
 #[test]
-fn closed_dotted_event_names_pass_validation() {
-    for name in [
-        "request.started",
-        "harness.task.progress",
-        "harness.task.cost.detail",
-        "harness.task.cost.sampler_metrics",
-        "sampler_metrics.attempt_2",
-        "a.b",
-    ] {
+fn known_event_names_are_the_closed_production_vocabulary() {
+    assert_eq!(
+        KNOWN_EVENT_NAMES,
+        [
+            "harness.task.cost.detail",
+            "harness.task.cost.sampler_metrics",
+            "harness.task.progress",
+        ]
+    );
+}
+
+#[test]
+fn known_event_names_pass_validation() {
+    for name in KNOWN_EVENT_NAMES {
         let mut event = base_event();
-        event.event = name.to_owned();
+        event.event = (*name).to_owned();
         assert!(
             event.validate().is_empty(),
-            "`{name}` is a legal dotted event name"
+            "`{name}` is a known event name"
+        );
+    }
+}
+
+#[test]
+fn unknown_but_well_formed_event_names_are_rejected() {
+    for name in ["request.started", "sampler_metrics.attempt_2", "a.b"] {
+        let mut event = base_event();
+        event.event = name.to_owned();
+        let issues = issues_of(&event, ValidationIssueKind::InvalidEventName);
+        assert_eq!(
+            issues.len(),
+            1,
+            "`{name}` must produce exactly one InvalidEventName issue"
+        );
+        assert_eq!(issues[0].path, "event");
+        assert_eq!(issues[0].severity, IssueSeverity::Error);
+        assert_eq!(issues[0].value, Some(Value::String(name.to_owned())));
+        assert!(
+            issues[0].message.contains("unknown event name"),
+            "unknown names must be distinguishable from malformed names: {}",
+            issues[0].message
         );
     }
 }
@@ -887,11 +914,19 @@ fn malformed_event_names_are_rejected() {
             1,
             "`{name}` must produce exactly one InvalidEventName issue"
         );
-        assert_eq!(issues[0].path, "event", "issues[0].path must equal \"event\"");
+        assert_eq!(
+            issues[0].path, "event",
+            "issues[0].path must equal \"event\""
+        );
         assert_eq!(
             issues[0].severity,
             IssueSeverity::Error,
             "issues[0].severity must equal IssueSeverity::Error"
+        );
+        assert!(
+            issues[0].message.contains("dotted name"),
+            "malformed names must be distinguishable from unknown names: {}",
+            issues[0].message
         );
         assert_eq!(
             issues[0].value,

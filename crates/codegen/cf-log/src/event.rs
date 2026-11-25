@@ -11,6 +11,20 @@ use serde_json::{Map, Value};
 /// Writers must emit this version and readers reject anything else.
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
+/// Closed vocabulary of event names projected into the v1 evidence schema.
+///
+/// Adding a name is a contract change: older readers reject unknown names, so
+/// additions must be coordinated with the schema/version rather than silently
+/// broadening this list.
+pub const KNOWN_EVENT_NAMES: &[&str] = &[COST_DETAIL_EVENT, SAMPLER_METRICS_EVENT, PROGRESS_EVENT];
+
+/// Sampler/tool/compaction cost-detail projection event.
+pub const COST_DETAIL_EVENT: &str = "harness.task.cost.detail";
+/// Aggregate sampler-attempt metrics projection event.
+pub const SAMPLER_METRICS_EVENT: &str = "harness.task.cost.sampler_metrics";
+/// Verified round-progress projection event.
+pub const PROGRESS_EVENT: &str = "harness.task.progress";
+
 /// Severity of a log event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,7 +106,7 @@ pub struct LogEvent {
     pub interaction_round_id: Option<String>,
     /// Monotonic per-process sequence number; must be greater than zero.
     pub sequence: u64,
-    /// Dotted event name, e.g. `request.started`.
+    /// Closed-vocabulary dotted event name; see [`KNOWN_EVENT_NAMES`].
     pub event: String,
     pub phase: LogPhase,
     #[serde(default, skip_serializing_if = "Option::is_none")]
