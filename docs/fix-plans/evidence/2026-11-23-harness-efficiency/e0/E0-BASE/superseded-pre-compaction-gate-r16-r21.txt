@@ -1,0 +1,7 @@
+Superseded E0 attempts — valid product behavior, incomplete harness declaration
+
+- E0-BASE-T-{TEST,SYMBOL,FEATURE}-r16..r20 and T-TEST-r21 used the u2-flash-backed seat-coder model and are preserved as product-behavior evidence.
+- They predate `compaction_instrumentation=complete-v1`, so the collector correctly kept compaction fields null instead of relabelling them as observed zero.
+- T-TEST-r17 additionally recorded a repository-guard false positive caused by concurrent commander edits to the main repository during the actor window; it is not counted.
+- T-SYMBOL-r16 had a correct answer but failed the literal `path:line` definition check because the model formatted file and line separately; it is not counted in the final 15.
+- The final complete baseline is r22..r26 for all three task classes, using the final harness with all instrumentation gates.

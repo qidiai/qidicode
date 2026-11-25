@@ -1,0 +1,5 @@
+--- G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-FEATURE-r14/allowed.paths	2026-11-26 00:23:23.027542300 +0800
++++ G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-FEATURE-r14/changed.paths	2026-11-26 00:23:23.011444800 +0800
+@@ -1,2 +0,0 @@
+-./src/lib.rs
+-./src/parser.rs

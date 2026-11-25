@@ -1,0 +1,1 @@
+Error: Rate limited (HTTP 429) by the current model's provider. The line's quota or rate limit was reached — wait and retry, or switch to another model line.

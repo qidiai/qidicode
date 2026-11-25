@@ -1,0 +1,5 @@
+fixture_cwd=G:/qidicode/target/tmp/harness-efficiency-plan/e0/runs/E0-BASE-T-SYMBOL-r18/crate
+git_root=G:/qidicode/target/tmp/harness-efficiency-plan/e0/runs/E0-BASE-T-SYMBOL-r18/crate
+git_prefix=
+fixture_git_root=exact_cwd
+fixture_git_committed=false

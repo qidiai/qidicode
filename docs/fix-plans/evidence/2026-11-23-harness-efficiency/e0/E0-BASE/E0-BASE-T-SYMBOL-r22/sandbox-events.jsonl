@@ -1,0 +1,2 @@
+{"timestamp":"2026-11-25T16:50:52.132368200Z","event_type":"FsViolation","profile":"workspace","operation":"path_boundary_check","target":"G:\\qidicode\\crates\\codegen\\cf-chat-state\\src\\actor\\state.rs"}
+{"timestamp":"2026-11-25T16:50:52.132867500Z","event_type":"FsViolation","profile":"workspace","operation":"path_boundary_check","target":"G:\\qidicode\\crates\\codegen\\cf-token-estimation\\src\\lib.rs"}

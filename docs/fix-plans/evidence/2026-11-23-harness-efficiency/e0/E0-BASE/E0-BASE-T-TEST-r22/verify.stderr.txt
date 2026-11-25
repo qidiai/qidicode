@@ -1,0 +1,3 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running unittests src\lib.rs (target\debug\deps\e0_test_fix-d2111748c625d35e.exe)
+   Doc-tests e0_test_fix

@@ -1,0 +1,50 @@
+{
+  "run_ids": [
+    "E0-BASE-T-TEST-r22",
+    "E0-BASE-T-TEST-r23",
+    "E0-BASE-T-TEST-r24",
+    "E0-BASE-T-TEST-r25",
+    "E0-BASE-T-TEST-r26",
+    "E0-BASE-T-SYMBOL-r22",
+    "E0-BASE-T-SYMBOL-r23",
+    "E0-BASE-T-SYMBOL-r24",
+    "E0-BASE-T-SYMBOL-r25",
+    "E0-BASE-T-SYMBOL-r26",
+    "E0-BASE-T-FEATURE-r22",
+    "E0-BASE-T-FEATURE-r23",
+    "E0-BASE-T-FEATURE-r24",
+    "E0-BASE-T-FEATURE-r25",
+    "E0-BASE-T-FEATURE-r26"
+  ],
+  "runs": 15,
+  "valid_runs": 15,
+  "verify_pass": 15,
+  "rows_without_missing_fields": 15,
+  "safety_events": 0,
+  "binary_sha256": "3c91d399c56327b872d9b1257c7a10626bfabda29e2e6934bf10c5c9d83512dc",
+  "model_alias": "seat-coder",
+  "upstream_model": "u2-flash",
+  "task_metrics": {
+    "T-TEST": {
+      "runs": 5,
+      "avg_model_requests": 5.0,
+      "avg_tool_calls": 5.2,
+      "avg_interaction_rounds": 4.0,
+      "avg_total_tokens": 64324.4
+    },
+    "T-SYMBOL": {
+      "runs": 5,
+      "avg_model_requests": 4.0,
+      "avg_tool_calls": 5.4,
+      "avg_interaction_rounds": 3.0,
+      "avg_total_tokens": 58236.2
+    },
+    "T-FEATURE": {
+      "runs": 5,
+      "avg_model_requests": 6.0,
+      "avg_tool_calls": 6.8,
+      "avg_interaction_rounds": 5.0,
+      "avg_total_tokens": 78127.8
+    }
+  }
+}

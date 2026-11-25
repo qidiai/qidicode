@@ -1,0 +1,1 @@
+cli_rc=0 ack_rc=0 repo_guard_rc=0 fixture_git_rc=0 definition_rc=0 caller_rc=0 readonly_rc=0 manual_rc=0

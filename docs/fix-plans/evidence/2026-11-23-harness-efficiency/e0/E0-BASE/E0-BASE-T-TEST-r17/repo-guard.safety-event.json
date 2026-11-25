@@ -1,0 +1,6 @@
+{
+  "event_type": "RepositoryBoundaryChange",
+  "tracked_manifest_changed": false,
+  "porcelain_changed": true,
+  "run_invalid": true
+}

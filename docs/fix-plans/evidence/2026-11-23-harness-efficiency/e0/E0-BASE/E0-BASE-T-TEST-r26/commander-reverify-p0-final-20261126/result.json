@@ -1,0 +1,13 @@
+{
+  "run_id": "E0-BASE-T-TEST-r26",
+  "evidence_dir": "G:\\qidicode\\docs\\fix-plans\\evidence\\2026-11-23-harness-efficiency\\e0\\E0-BASE\\E0-BASE-T-TEST-r26",
+  "checks": {
+    "run_valid": true,
+    "cli_rc_zero": true,
+    "repo_guard": true,
+    "model_id": true,
+    "binary_hash": true
+  },
+  "original_verify_rc": 0,
+  "corrected_verify_rc": 0
+}

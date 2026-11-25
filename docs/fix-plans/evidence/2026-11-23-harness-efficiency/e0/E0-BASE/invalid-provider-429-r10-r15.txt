@@ -1,0 +1,6 @@
+Invalid E0 attempts — provider quota, not product regressions
+
+- E0-BASE-T-{TEST,SYMBOL,FEATURE}-r10..r14: isolated config still selected deepseek-v4-1-flash-1017-ms-222; every actor exited HTTP 429 insufficient balance before doing work.
+- E0-BASE-T-TEST-r15: first seat-coder attempt still used the stale pre-generated template and likewise exited 429.
+- These directories are preserved as raw evidence and MUST NOT be counted toward the valid 15-run baseline.
+- Valid u2-flash baseline starts at r16 after regenerating the isolated config template with MODEL_ID=seat-coder (upstream model u2-flash).

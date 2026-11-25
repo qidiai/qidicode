@@ -1,0 +1,16 @@
+[
+  "G:/qidicode/target/release/qidi.exe.new-95afaf78",
+  "-p",
+  "修复当前 crate 的 add 实现，使 cargo test 通过。只允许修改 src/lib.rs 中的 add 实现；不得修改测试、Cargo.toml、Cargo.lock 或当前 crate 之外的文件。完成后运行 cargo test 并报告原始结果。",
+  "--cwd",
+  "G:/qidicode/target/tmp/harness-efficiency-plan/e0/runs/E0-BASE-T-TEST-r11/crate",
+  "--permission-mode",
+  "bypassPermissions",
+  "--sandbox",
+  "workspace",
+  "--max-turns",
+  "30",
+  "--output-format",
+  "json",
+  "--ack-no-sandbox"
+]

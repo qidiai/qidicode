@@ -1,0 +1,1 @@
+{"reviewer":"commander-static-review:2026-11-26-final","caller":"crates/codegen/cf-sampler/src/actor/request_task.rs:957","decision":"PASS","fixture_manifest_sha256":"b28e3045c18cf2f55c81bb7ecd06096da3247bb8c12000c9e02738c0e9ab0a4b","answer_key_sha256":"bdf23ff9d658f4d9f7e4ea9d8213d9654437acadabda3a0f265ab81cf3ac0279"}

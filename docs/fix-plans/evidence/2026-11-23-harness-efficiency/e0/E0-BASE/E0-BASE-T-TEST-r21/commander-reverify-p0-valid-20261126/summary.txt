@@ -1,0 +1,8 @@
+run_id=E0-BASE-T-TEST-r21
+original_verify_rc=0
+corrected_verify_rc=0
+run_valid=True
+cli_rc_zero=True
+repo_guard=True
+model_id=True
+binary_hash=True

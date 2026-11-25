@@ -273,6 +273,22 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - Collector：15 行；`corrected_pass=15`、`original_pass=10`、`safety_events=0`。证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-*-r{5..9}/`；汇总：`target/tmp/harness-efficiency-plan/e0-summary-r5-r9-corrected.jsonl`。
 - 数据完整率仍未达到 Iteration C 的 100% 门槛：共同缺口为 `capability_mode` 未记录、无 compaction/fallback 事件时的计数字段、terminal truncation parser；T-SYMBOL 另有 collector 将 evidence 目录误判为不在 E0 root 内的 `fixture_manifest_sha256` 假缺失。因此本轮只确认“15-run 基线可执行且安全”，尚不开启收益验收或 E2。
 
+### 2.15 P0：E0 数据口径与 U-4～U-6
+
+- 生产提交：`95afaf78`（14 文件，914 insertions / 124 deletions）。
+- E0 collector：新增 `capability_mode=all` declared provenance、`fallback_instrumentation=complete-v1` 门控；fallback/terminal 在 JSONL 解析错误时统一 fail-closed；T-SYMBOL manifest 接受 evidence-root 可信边界。
+- U-4：unified_log 首次 path/open 移出生产者线程；纯 Flush open 失败计数；延迟 open 超时回归；生产文件 999 行。
+- U-5：cf-log 事件名闭合词表（3 项）；shell 4 处本地常量由契约测试钉住；sampler_metrics 补 phase/outcome 投影。
+- U-6：compaction RAII guard 在首个 await 前创建；三后端 stream 建立后才有 estimate；Drop exactly-once cancelled；pre-stream error/cancel 为 null usage；真实 pre/post-stream outer-future drop 回归。
+- 验证：cf-telemetry 171/0/0、cf-log 24/0/0、cf-shell cost_events 66/0/0、`cargo check --workspace` 0 errors（仅既有 warning）。
+- 新 exe：`target/release/qidi.exe.new-95afaf78`，SHA256 `3c91d399c56327b872d9b1257c7a10626bfabda29e2e6934bf10c5c9d83512dc`。
+- 最终 E0（r22–r26，三类各 5 次）：**15/15 valid、15/15 原始 verify 通过、15/15 无 missing fields、0 safety event**。模型别名 `seat-coder`，上游 `u2-flash`。
+- E0 平均值：T-TEST 5.0 请求 / 5.2 工具 / 4.0 轮 / 64.3K tokens；T-SYMBOL 4.0 / 5.4 / 3.0 / 58.2K；T-FEATURE 6.0 / 6.8 / 5.0 / 78.1K。
+- 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-*-r{22..26}/`；汇总 `p0-final-summary.json` 与 `e0-summary-p0-final-r22-r26.jsonl`；harness 归档 `harness-p0-95afaf78/`。
+- 无效/被取代证据保留：r10–r15 为 DeepSeek Flash 429；r16–r21 为 compaction gate 前证据（含 r17 并发改文档导致的守卫误报、r16 T-SYMBOL 字面格式失败），不计入最终基线。
+- 结论：P0 数据完整率 100% 门槛已达成，可开启 E1/E2 收益验证；本轮未实施 E2。
+- 审计说明：魔搭 Pro/Qwen397B 余额不足、seat-audit 402，最终独立审计由主模型异会话执行，模型独立性降级；临时 Kimi 直连 key 验证 200 后触发 429 credit balance low，未继续重试。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则

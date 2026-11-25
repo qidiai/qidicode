@@ -1,0 +1,12 @@
+   Compiling e0-feature v0.0.0 (G:\qidicode\target\tmp\harness-efficiency-plan\e0\runs\E0-BASE-T-FEATURE-r10\crate)
+error[E0432]: unresolved import `e0_feature::split_csv`
+ --> tests\feature.rs:1:5
+  |
+1 | use e0_feature::split_csv;
+  |     ^^^^^^^^^^^^---------
+  |                 |
+  |                 no `split_csv` in the root
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `e0-feature` (test "feature") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...

@@ -1,0 +1,123 @@
+QIDI Code — AI coding assistant
+
+Usage: qidi [OPTIONS] [PROMPT] [COMMAND]
+
+Arguments:
+  [PROMPT]  Initial prompt for the interactive session, e.g. `qidi "fix the bug"` or `qidi --worktree=feat "create this feature"`
+
+Options:
+      --ack-no-sandbox
+          B5: Explicitly accept unrestricted `--yolo` without an active OS sandbox. Without this, unrestricted YOLO + no sandbox refuses to start (see `cf_workspace::permission::yolo_startup_check`)
+      --agent <NAME>
+          Agent name or definition file path. With `--resume`, it must match the session's persisted agent type
+      --agents <JSON>
+          Inline subagent definitions as JSON
+      --allow <RULE>
+          Permission allow rule (compat alias: --allowedTools)
+      --always-approve
+          Auto-approve all tool executions
+      --best-of-n <N>
+          Run the task N ways in parallel and pick the best (headless only)
+  -c, --continue
+          Continue the most recent session for the current working directory
+      --check
+          Append a self-verification loop to the prompt (headless only)
+      --cwd <CWD>
+          Working directory
+      --debug
+          Enable debug logging
+      --debug-file <FILE>
+          Write debug logs to FILE
+      --deny <RULE>
+          Permission deny rule (compat alias: --disallowedTools)
+      --disable-web-search
+          Disable web search and web fetch tools
+      --disallowed-tools <TOOLS>
+          Built-in tools to remove (comma-separated)
+      --experimental-memory
+          Enable cross-session memory
+      --fork-session
+          When resuming (`--resume` / `--continue`), create a new session ID instead of reusing the original (optionally set via `--session-id`)
+      --fullscreen
+          Open in the standard fullscreen TUI, overriding a sticky minimal preference. Sticky counterpart of --minimal: records `[ui] screen_mode = "fullscreen"` in ~/.qidi/config.toml so future plain `qidi` invocations open fullscreen again. Fullscreen-vs-inline still follows the alt-screen policy (--no-alt-screen, [terminal] alt_screen, terminal auto-detection)
+  -h, --help
+          Print help
+      --json-schema <SCHEMA>
+          JSON Schema for structured output. When set, the model is constrained to produce JSON matching this schema. Implies --output-format json. Example: --json-schema '{"type":"object","properties":{"name":{"type":"string"}}}'
+      --leader-socket <PATH>
+          Use a custom leader socket path instead of the default `~/.qidi/leader.sock`
+  -m, --model <MODEL>
+          Model ID to use
+      --max-turns <N>
+          Maximum number of agent turns
+      --minimal
+          Experimental: scrollback-native rendering. Finalized blocks are printed into the terminal's native scrollback (use the terminal's own scroll / selection); a small pinned region holds the prompt + running turn. Sticky: records `[ui] screen_mode = "minimal"` in ~/.qidi/config.toml so future plain `qidi` invocations open in minimal mode too
+      --no-alt-screen
+          Run inline instead of using the terminal alternate screen
+      --no-memory
+          Disable cross-session memory for this session
+      --no-plan
+          Disable plan mode
+      --no-subagents
+          Disable subagent spawning
+      --oauth
+          Use OAuth when the welcome screen starts authentication
+      --output-format <OUTPUT_FORMAT>
+          Output format for headless mode [default: plain] [possible values: plain, json, streaming-json]
+  -p, --single <PROMPT>
+          Single-turn prompt. Prints the response to stdout and exits
+      --permission-mode <MODE>
+          Permission mode [possible values: default, acceptEdits, auto, dontAsk, bypassPermissions, plan]
+      --prompt-file <PATH>
+          Single-turn prompt from a file
+      --prompt-json <JSON>
+          Single-turn prompt as JSON content blocks
+  -r, --resume [<SESSION_ID>]
+          Resume a session by ID, or the most recent if omitted. The session's persisted agent type is restored — `--agent` must match it or be omitted
+      --reasoning-effort <EFFORT>
+          Reasoning effort for reasoning models [alias: --effort]
+      --restore-code
+          Check out the original session's commit when resuming
+      --rules <RULES>
+          Extra rules to append to the system prompt
+  -s, --session-id <SESSION_ID>
+          Use a specific session UUID for a **new** conversation (must be a valid UUID and must not already exist under the target session directory). With `--resume`/`--continue`, only valid together with `--fork-session` (names the forked session). Does not resume existing sessions — use `--resume` / `--continue` instead
+      --sandbox <PROFILE>
+          Sandbox profile for filesystem and network access [env: QIDI_SANDBOX=]
+      --session-kind <KIND>
+          Session kind stamped into `summary.json` for a **new** session (headless runs). Headless one-shot runs default to `subagent_headless` so dispatched tasks stay out of history browsing while remaining searchable. Pass `user` (or `normal`/`none`) to keep the session in the normal history list [env: QIDI_SESSION_KIND=]
+      --system-prompt-override <PROMPT>
+          Override the agent's system prompt (compat alias: --system-prompt)
+      --tools <TOOLS>
+          Built-in tools to allow (comma-separated)
+  -v, --version
+          Print version
+      --verbatim
+          Send the prompt exactly as given
+  -w, --worktree [<WORKTREE>]
+          Start the session in a new git worktree, optionally named
+      --worktree-ref <WORKTREE_REF>
+          Branch, tag, or commit to base the worktree on (with `--worktree`). Defaults to the current HEAD of the source checkout when omitted [alias: --ref]
+      --yolo-tools <TOOLS>
+          B5: Confine `--yolo` auto-approval to a comma-separated tool allowlist (e.g. `--yolo-tools read_file,grep`). Has no effect without `--yolo`; with it, only the listed tools auto-approve and every other tool still prompts. Parsed into `cf_workspace::permission::YoloMode`
+
+Commands:
+  agent        Run QIDI Code without the interactive UI
+  completions  Generate shell completion scripts (bash, zsh, fish, powershell, ...)
+  dashboard    Open the Agent Dashboard view at startup
+  export       Export a session transcript as Markdown
+  help         Print this message or the help of the given subcommand(s)
+  inspect      Show the configuration QIDI Code discovers for this directory
+  login        Sign in to QIDI Code
+  logout       Sign out and clear cached credentials
+  mcp          Manage MCP server configurations
+  memory       Manage cross-session memory
+  models       List available models and exit
+  plugin       Manage plugins and marketplace sources
+  sessions     List, search, or restore sessions
+  setup        Fetch and install managed configuration
+  trace        Export or upload session trace data
+  update       Check for updates or install a specific version
+  version      Print version information [alias: v]
+  worktree     Manage git worktrees
+  wrap         Run any command with local clipboard support (OSC 52 → system clipboard)
