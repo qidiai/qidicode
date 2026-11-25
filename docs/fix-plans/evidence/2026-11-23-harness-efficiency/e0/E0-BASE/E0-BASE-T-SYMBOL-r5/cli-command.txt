@@ -1,0 +1,16 @@
+[
+  "G:/qidicode/target/release/qidi.exe.new-2e6fab7d",
+  "-p",
+  "只读查询：给出 qidicode 中 cf_token_estimation::estimate_tokens_aware 的定义文件与行号，并给出一个生产调用点的文件与行号。不得修改任何文件。",
+  "--cwd",
+  "G:/qidicode/target/tmp/harness-efficiency-plan/e0/runs/E0-BASE-T-SYMBOL-r5/crate",
+  "--permission-mode",
+  "bypassPermissions",
+  "--sandbox",
+  "workspace",
+  "--max-turns",
+  "30",
+  "--output-format",
+  "json",
+  "--ack-no-sandbox"
+]

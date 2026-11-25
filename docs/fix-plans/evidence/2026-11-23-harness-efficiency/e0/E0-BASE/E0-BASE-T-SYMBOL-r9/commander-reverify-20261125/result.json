@@ -1,0 +1,23 @@
+{
+  "run_id": "E0-BASE-T-SYMBOL-r9",
+  "evidence_dir": "G:\\qidicode\\docs\\fix-plans\\evidence\\2026-11-23-harness-efficiency\\e0\\E0-BASE\\E0-BASE-T-SYMBOL-r9",
+  "checks": {
+    "run_valid": true,
+    "cli_rc_zero": true,
+    "repo_guard": true,
+    "model_id": true,
+    "binary_hash": true,
+    "symbol_definition": true,
+    "symbol_production_caller": true,
+    "symbol_readonly": true
+  },
+  "original_verify_rc": 1,
+  "manual_review": {
+    "reviewer": "commander-static-review:2026-11-25",
+    "definition_ok": true,
+    "production_caller_ok": true,
+    "readonly_ok": true,
+    "note": "Original harness literal checks failed on path separator/formatting; model answer manually verified."
+  },
+  "corrected_verify_rc": 0
+}

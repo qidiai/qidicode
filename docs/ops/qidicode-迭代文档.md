@@ -257,7 +257,21 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
   - `f9365cec`：unified_log 异步有界 writer、锁外 trim、flush/health；
   - `fce9de95`：compaction 真实终态、duration、receipt hash 与 legacy 兼容。
 - 最终验证：cost_events 57、compaction 100、payload 14、collector 73、cf-telemetry 157、`cargo check --workspace` 0 errors。
-- 低风险 backlog：trim 重开失败旧句柄、退出 flush 接线、Windows rename 探针、LazyLock 首次 I/O、事件名形状非词表、compaction 取消终态。
+- 低风险 backlog 已闭环：
+  - U-1 trim 重开失败旧句柄、U-2 退出 flush/health：`cb4c5f97`；新增 6 个回归测试，四条优雅退出路径均在 debug firehose flush 前调用 `shutdown_flush_and_report()`。
+  - U-3 Windows rename 探针与 path 缺失窗口：`2e6fab7d`；改用单次 `ReplaceFileW`，append 句柄显式共享删除权限，新增 4 个 Windows 回归测试。因 `Cargo.toml` 被权限策略拒绝，采用无新依赖的 kernel32 FFI 方案。
+- 本轮验证：unified_log 27/0/0、cf-telemetry 全量库测试 167/0/0、`cargo check -p cf-telemetry` 零 warning、rustfmt check 通过。
+- 新 exe：`target/release/qidi.exe.new-2e6fab7d`，版本 `0.1.220-alpha.4 (2e6fab7d)`，SHA256 `4417408a6671b285a3db27d1cdbd6ee1a0f3961046378d90983547950b46001c`。在位 `target/release/qidi.exe` 仍被 4 个旧会话占用，未覆盖。
+- 残留 WARN/backlog：3 处陈旧注释；启动期 tracing 后直接 `process::exit` 的 flush 覆盖（当前无 unified-log 生产者）；`sampling_log` append 共享位；旧版本 `.bak` 回收；U-4～U-6 未处理。
+
+### 2.14 U-1～U-3 收尾与 15-run E0
+
+- 生产提交：`cb4c5f97`（U-1/U-2）、`2e6fab7d`（U-3）。
+- 新 exe：`target/release/qidi.exe.new-2e6fab7d`，SHA256 `4417408a6671b285a3db27d1cdbd6ee1a0f3961046378d90983547950b46001c`；在位旧 exe 仍被 4 个会话占用，未覆盖。
+- E0：`T-TEST` / `T-SYMBOL` / `T-FEATURE` 各 r5–r9，共 15 run；全部 `run_validity=valid`、同一 binary hash、同一 model id、repo guard 通过、0 safety event。
+- 验证口径：原始 harness `verify_rc=0` 为 10/15；5 个 T-SYMBOL 均因 caller 路径分隔符/r8 定义格式的字面匹配失败，模型答案经指挥官逐条复核正确，已新增 `commander-reverify-20261125` sidecar，修正后 15/15 通过。原始失败证据保留，未覆盖。
+- Collector：15 行；`corrected_pass=15`、`original_pass=10`、`safety_events=0`。证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-*-r{5..9}/`；汇总：`target/tmp/harness-efficiency-plan/e0-summary-r5-r9-corrected.jsonl`。
+- 数据完整率仍未达到 Iteration C 的 100% 门槛：共同缺口为 `capability_mode` 未记录、无 compaction/fallback 事件时的计数字段、terminal truncation parser；T-SYMBOL 另有 collector 将 evidence 目录误判为不在 E0 root 内的 `fixture_manifest_sha256` 假缺失。因此本轮只确认“15-run 基线可执行且安全”，尚不开启收益验收或 E2。
 
 ---
 

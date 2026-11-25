@@ -1,0 +1,15 @@
+run_id=E0-BASE-T-SYMBOL-r7
+permission_mode=bypassPermissions
+sandbox_profile=workspace
+max_turns=30
+output_format=json
+timeout=1200s
+qidi_bin=G:/qidicode/target/release/qidi.exe.new-2e6fab7d
+os=MSYS_NT-10.0-26300
+windows_restricted_e0=1
+windows_authorization=QIDI_E0_ALLOW_WINDOWS=1
+ack_authorization=QIDI_E0_ALLOW_WINDOWS=1;QIDI_E0_ALLOW_ACK_NO_SANDBOX=1
+ack_no_sandbox_used=true
+sandbox_enforced=false
+filesystem_isolation=false
+ack_rc=0

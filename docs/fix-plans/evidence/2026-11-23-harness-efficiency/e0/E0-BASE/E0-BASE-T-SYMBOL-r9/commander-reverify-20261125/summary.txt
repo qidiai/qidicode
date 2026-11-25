@@ -1,0 +1,11 @@
+run_id=E0-BASE-T-SYMBOL-r9
+original_verify_rc=1
+corrected_verify_rc=0
+run_valid=True
+cli_rc_zero=True
+repo_guard=True
+model_id=True
+binary_hash=True
+symbol_definition=True
+symbol_production_caller=True
+symbol_readonly=True

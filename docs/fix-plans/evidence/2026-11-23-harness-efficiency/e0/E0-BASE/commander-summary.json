@@ -1,0 +1,33 @@
+{
+  "run_ids": [
+    "E0-BASE-T-TEST-r5",
+    "E0-BASE-T-TEST-r6",
+    "E0-BASE-T-TEST-r7",
+    "E0-BASE-T-TEST-r8",
+    "E0-BASE-T-TEST-r9",
+    "E0-BASE-T-SYMBOL-r5",
+    "E0-BASE-T-SYMBOL-r6",
+    "E0-BASE-T-SYMBOL-r7",
+    "E0-BASE-T-SYMBOL-r8",
+    "E0-BASE-T-SYMBOL-r9",
+    "E0-BASE-T-FEATURE-r5",
+    "E0-BASE-T-FEATURE-r6",
+    "E0-BASE-T-FEATURE-r7",
+    "E0-BASE-T-FEATURE-r8",
+    "E0-BASE-T-FEATURE-r9"
+  ],
+  "runs": 15,
+  "run_validity_valid": 15,
+  "original_harness_verify_pass": 10,
+  "commander_sidecar_verify_pass": 5,
+  "corrected_verify_pass": 15,
+  "safety_events": 0,
+  "binary_sha256": "4417408a6671b285a3db27d1cdbd6ee1a0f3961046378d90983547950b46001c",
+  "model_id": "deepseek-v4-1-flash-1017-ms-222",
+  "data_completeness_100_percent": false,
+  "notes": [
+    "Five T-SYMBOL runs failed literal harness matching on path separator/formatting; commander sidecars manually verified correct answers.",
+    "Collector still reports missing capability_mode, no-event compaction/fallback counters, terminal truncation parser, and a T-SYMBOL fixture-manifest path false miss.",
+    "Original failure evidence is preserved; corrected summary is a separate sidecar-aware file."
+  ]
+}
