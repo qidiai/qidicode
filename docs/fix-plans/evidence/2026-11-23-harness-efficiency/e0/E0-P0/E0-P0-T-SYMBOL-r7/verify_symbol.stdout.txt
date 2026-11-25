@@ -1,0 +1,1 @@
+{"reviewer": "deterministic-answer-key-v1", "decision": "PASS", "checks": {"definition": true, "production_caller": true, "readonly": true, "repo_guard": true}, "matched_callers": ["crates/codegen/cf-chat-state/src/actor/state.rs:27"]}

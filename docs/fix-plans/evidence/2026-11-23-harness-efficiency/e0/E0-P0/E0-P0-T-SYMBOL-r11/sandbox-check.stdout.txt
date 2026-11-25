@@ -1,0 +1,1 @@
+{"sandbox_enforced": false, "filesystem_isolation": false, "ack_no_sandbox_used": true, "sandbox_event_required": false, "reason": "Windows E0 explicit ack; no OS sandbox enforcement claimed"}

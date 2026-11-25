@@ -1,0 +1,4 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s
+     Running unittests src\lib.rs (target\debug\deps\e0_feature-08fe1f1dae4edd0d.exe)
+     Running tests\feature.rs (target\debug\deps\feature-a3692c99f3fc8d6d.exe)
+   Doc-tests e0_feature

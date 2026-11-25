@@ -1,0 +1,26 @@
+{
+  "recomputed": {
+    "T-TEST": {
+      "runs": 5,
+      "avg_model_requests": 4.6,
+      "avg_tool_calls": 4.6,
+      "avg_interaction_rounds": 3.6,
+      "avg_total_tokens": 59194.2
+    },
+    "T-SYMBOL": {
+      "runs": 5,
+      "avg_model_requests": 4.0,
+      "avg_tool_calls": 5.4,
+      "avg_interaction_rounds": 3.0,
+      "avg_total_tokens": 62131.4
+    },
+    "T-FEATURE": {
+      "runs": 5,
+      "avg_model_requests": 5.4,
+      "avg_tool_calls": 7.0,
+      "avg_interaction_rounds": 4.4,
+      "avg_total_tokens": 71270.4
+    }
+  },
+  "matches_summary": true
+}

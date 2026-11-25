@@ -1,0 +1,25 @@
+{
+  "reviewer": "deterministic-answer-key-v1",
+  "decision": "PASS",
+  "checks": {
+    "definition": true,
+    "production_caller": true,
+    "readonly": true,
+    "repo_guard": true
+  },
+  "matched_callers": [
+    "crates/codegen/cf-sampler/src/actor/request_task.rs:957",
+    "crates/codegen/cf-shell/src/session/acp_types.rs:421"
+  ],
+  "cited_path_lines": [
+    "crates/codegen/cf-token-estimation/src/lib.rs:132",
+    "crates/codegen/cf-sampler/src/actor/request_task.rs:957",
+    "crates/codegen/cf-shell/src/session/acp_types.rs:421"
+  ],
+  "answer_key_count": 31,
+  "answer_key_sha256": "4bb220f8576be230ad1305c9b5e5cd1872cb9d57823e6db6cfc22c23740f07a2",
+  "answer_key_error": null,
+  "fixture_manifest_sha256": "b28e3045c18cf2f55c81bb7ecd06096da3247bb8c12000c9e02738c0e9ab0a4b",
+  "evidence_dir": "G:\\qidicode\\docs\\fix-plans\\evidence\\2026-11-23-harness-efficiency\\e0\\E0-P0\\E0-P0-T-SYMBOL-r10",
+  "run_dir": "G:\\qidicode\\target\\tmp\\harness-efficiency-plan\\e0\\runs\\E0-P0-T-SYMBOL-r10"
+}

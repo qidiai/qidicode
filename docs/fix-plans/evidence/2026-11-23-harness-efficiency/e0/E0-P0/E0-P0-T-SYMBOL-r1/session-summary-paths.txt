@@ -1,0 +1,2 @@
+qidi_home=G:/qidicode/target/tmp/harness-efficiency-plan/e0/runs/E0-P0-T-SYMBOL-r1/qidi-home
+G:/qidicode/target/tmp/harness-efficiency-plan/e0/runs/E0-P0-T-SYMBOL-r1/qidi-home/sessions/G%3A%5Cqidicode%5Ctarget%5Ctmp%5Charness-efficiency-plan%5Ce0%5Cruns%5CE0-P0-T-SYMBOL-r1%5Ccrate/01a2140d-96a3-7a93-8a7e-91ae366823db/summary.json

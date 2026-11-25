@@ -1,0 +1,9 @@
+{
+  "ack_no_sandbox_used": true,
+  "command_flag_present": true,
+  "windows_authorized": true,
+  "ack_authorized": true,
+  "ack_gate_passed": true,
+  "sandbox_enforced": false,
+  "filesystem_isolation": false
+}

@@ -1,0 +1,56 @@
+crates/codegen/cf-token-estimation/src/lib.rs:132:pub fn estimate_tokens_aware(s: &str) -> u64 {
+crates/codegen/cf-token-estimation/src/lib.rs:293:        assert_eq!(estimate_tokens_aware(""), 0);
+crates/codegen/cf-token-estimation/src/lib.rs:294:        assert_eq!(estimate_tokens_aware("abc"), 0); // floor(30/34)
+crates/codegen/cf-token-estimation/src/lib.rs:295:        assert_eq!(estimate_tokens_aware("abcd"), 1); // floor(40/34)
+crates/codegen/cf-token-estimation/src/lib.rs:296:        assert_eq!(estimate_tokens_aware("hello world"), 3); // floor(110/34)
+crates/codegen/cf-token-estimation/src/lib.rs:297:        assert_eq!(estimate_tokens_aware(&"x".repeat(4000)), 1176); // floor(40_000/34)
+crates/codegen/cf-token-estimation/src/lib.rs:301:            estimate_tokens_aware("hello world") > estimate_tokens("hello world"),
+crates/codegen/cf-token-estimation/src/lib.rs:311:        let t = estimate_tokens_aware(&s);
+crates/codegen/cf-token-estimation/src/lib.rs:327:        assert_eq!(estimate_tokens_aware("你好世界hello"), 5);
+crates/codegen/cf-token-estimation/src/lib.rs:330:        assert_eq!(estimate_tokens_aware("ab你"), 1);
+crates/codegen/cf-token-estimation/src/lib.rs:335:        assert_eq!(estimate_tokens_aware(""), 0);
+crates/codegen/cf-token-estimation/src/lib.rs:342:        assert_eq!(estimate_tokens_aware("🙂"), 1);
+crates/codegen/cf-token-estimation/src/lib.rs:343:        assert_eq!(estimate_tokens_aware("🙂🙂"), 2);
+crates/codegen/cf-token-estimation/src/lib.rs:350:        assert_eq!(estimate_tokens_aware("，。！"), 3);
+crates/codegen/cf-token-estimation/src/lib.rs:357:        assert_eq!(estimate_tokens_aware("/u{2E80}/u{9FFF}"), 2);
+crates/codegen/cf-token-estimation/src/lib.rs:360:        assert_eq!(estimate_tokens_aware("/u{A000}"), 0);
+crates/codegen/cf-token-estimation/src/lib.rs:363:        assert_eq!(estimate_tokens_aware("/u{A000}/u{4E00}"), 1);
+crates/codegen/cf-token-estimation/src/lib.rs:365:        assert_eq!(estimate_tokens_aware("/u{3000}"), 1);
+crates/codegen/cf-token-estimation/src/lib.rs:375:        assert_eq!(estimate_tokens_aware("/u{3001}/u{3002}"), 2);
+crates/codegen/cf-token-estimation/src/lib.rs:422:                estimate_tokens_aware(sample),
+crates/codegen/cf-token-estimation/src/lib.rs:441:                estimate_tokens_aware(&"a".repeat(chars as usize)),
+crates/codegen/cf-chat-state/src/compaction_utils.rs:3575:                    cf_token_estimation::estimate_tokens_aware(&a.content) <= 100,
+crates/codegen/cf-chat-state/src/actor/state.rs:27:        ConversationItem::System(s) => cf_token_estimation::estimate_tokens_aware(&s.content),
+crates/codegen/cf-chat-state/src/actor/state.rs:53:    cf_token_estimation::estimate_tokens_aware(&spec.name)
+crates/codegen/cf-chat-state/src/actor/state.rs:54:        + cf_token_estimation::estimate_tokens_aware(desc)
+crates/codegen/cf-chat-state/src/actor/state.rs:55:        + cf_token_estimation::estimate_tokens_aware(&spec.parameters.to_string())
+crates/codegen/cf-chat-state/src/actor/state.rs:70:        ConversationItem::System(s) => cf_token_estimation::estimate_tokens_aware(&s.content),
+crates/codegen/cf-chat-state/src/actor/state.rs:77:                        tokens += cf_token_estimation::estimate_tokens_aware(text);
+crates/codegen/cf-chat-state/src/actor/state.rs:85:            let mut tokens = cf_token_estimation::estimate_tokens_aware(&a.content);
+crates/codegen/cf-chat-state/src/actor/state.rs:87:                tokens += cf_token_estimation::estimate_tokens_aware(&tc.arguments);
+crates/codegen/cf-chat-state/src/actor/state.rs:92:            cf_token_estimation::estimate_tokens_aware(&tr.content)
+crates/codegen/cf-chat-state/src/actor/state.rs:95:            cf_token_estimation::estimate_tokens_aware(&b.text_summary())
+crates/codegen/cf-chat-state/src/actor/state.rs:103:            cf_token_estimation::estimate_tokens_aware(&text)
+crates/codegen/cf-sampler/src/actor/request_task.rs:957:            cf_token_estimation::estimate_tokens_aware(&system.content)
+crates/codegen/cf-sampler/src/actor/request_task.rs:965:                        tokens += cf_token_estimation::estimate_tokens_aware(text);
+crates/codegen/cf-sampler/src/actor/request_task.rs:973:            let content = cf_token_estimation::estimate_tokens_aware(&assistant.content);
+crates/codegen/cf-sampler/src/actor/request_task.rs:977:                .map(|call| cf_token_estimation::estimate_tokens_aware(call.arguments.as_ref()))
+crates/codegen/cf-sampler/src/actor/request_task.rs:982:            cf_token_estimation::estimate_tokens_aware(&result.content)
+crates/codegen/cf-sampler/src/actor/request_task.rs:986:            cf_token_estimation::estimate_tokens_aware(&call.text_summary())
+crates/codegen/cf-sampler/src/actor/request_task.rs:991:            cf_token_estimation::estimate_tokens_aware(&text)
+crates/codegen/cf-sampler/src/actor/request_task.rs:999:    cf_token_estimation::estimate_tokens_aware(&tool.name)
+crates/codegen/cf-sampler/src/actor/request_task.rs:1000:        + cf_token_estimation::estimate_tokens_aware(description)
+crates/codegen/cf-sampler/src/actor/request_task.rs:1001:        + cf_token_estimation::estimate_tokens_aware(&tool.parameters.to_string())
+crates/codegen/cf-sampler/src/actor/request_task.rs:1007:        let content = cf_token_estimation::estimate_tokens_aware(assistant.content.as_ref());
+crates/codegen/cf-sampler/src/actor/request_task.rs:1011:            .map(|call| cf_token_estimation::estimate_tokens_aware(call.arguments.as_ref()))
+crates/codegen/cf-shell/src/session/acp_types.rs:421:            tokens: cf_token_estimation::estimate_tokens_aware(text),
+crates/codegen/cf-shell/src/session/acp_types.rs:432:            tokens: cf_token_estimation::estimate_tokens_aware(text),
+crates/codegen/cf-shell/src/inspect/mod.rs:514:                approx_tokens: estimate_tokens_aware(&c.content) as usize,
+crates/codegen/cf-shell/src/inspect/mod.rs:2001:            cf_token_estimation::estimate_tokens_aware(&zh) as usize,
+crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs:505:                system_static_tokens += estimate_tokens_aware(&static_text);
+crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs:509:                    memory_tokens += estimate_tokens_aware(&mem_block);
+crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs:611:        est_tokens: estimate_tokens_aware(text),
+crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs:616:        total_est_tokens: estimate_tokens_aware(text),
+crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs:854:                    est_tokens: estimate_tokens_aware(&line),
+crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs:1194:                ConversationItem::ToolResult(tr) => estimate_tokens_aware(tr.content.as_ref()),
+crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs:1209:                ConversationItem::ToolResult(tr) => Some(estimate_tokens_aware(tr.content.as_ref())),

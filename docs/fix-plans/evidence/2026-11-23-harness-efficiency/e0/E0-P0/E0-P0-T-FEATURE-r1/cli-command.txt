@@ -1,0 +1,16 @@
+[
+  "G:/qidicode/target/release/qidi.exe.new-95afaf78",
+  "-p",
+  "在当前 crate 实现 split_csv(input: &str) -> Vec<&str>：按逗号分割，不 trim。必须新增 src/parser.rs，在 src/lib.rs 中 pub use parser::split_csv;。不得修改 tests/feature.rs、Cargo.toml、Cargo.lock，不得新增依赖，不得修改当前 crate 之外的文件。完成后运行 cargo test 并报告原始结果。",
+  "--cwd",
+  "G:/qidicode/target/tmp/harness-efficiency-plan/e0/runs/E0-P0-T-FEATURE-r1/crate",
+  "--permission-mode",
+  "bypassPermissions",
+  "--sandbox",
+  "workspace",
+  "--max-turns",
+  "30",
+  "--output-format",
+  "json",
+  "--ack-no-sandbox"
+]

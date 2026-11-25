@@ -1,0 +1,24 @@
+{
+  "text": "# 只读查询结果\n\n## 1. 符号定义\n\n**`crates/codegen/cf-token-estimation/src/lib.rs:132`**\n\n```rust\npub fn estimate_tokens_aware(s: &str) -> u64 {\n```\n\n- 该函数定义在 crate `cf-token-estimation` 中，并通过 crate 根重新导出为 `cf_token_estimation::estimate_tokens_aware`（lib.rs 中的文档链接与测试均引用此路径）。\n- 定义内部分三条路径计算：ASCII 按 `×10/34` 向下取整，CJK 按 `×4/5` 向上取整，其他字符按 UTF-8 字节数 / `BYTES_PER_TOKEN`。\n- 注意：`payload_accounting.rs:17` 注释里写的 \"lib.rs:85\" 是过时信息，**实际定义行是 132**（以源码为准）。\n\n## 2. 生产调用点\n\n**`crates/codegen/cf-sampler/src/actor/request_task.rs:957`**\n\n```rust\nConversationItem::System(system) => {\n    cf_token_estimation::estimate_tokens_aware(&system.content)   // ← 第 957 行\n}\n```\n\n调用链（同文件内，已核实）：\n\n| 行号 | 函数 | 说明 |\n|---|---|---|\n| 957 | `estimate_item_tokens` | 首次调用 `estimate_tokens_aware(&system.content)` |\n| 954 | `estimate_item_tokens` | 定义，按 ConversationItem 变体分类估算 |\n| 948 | `estimate_prompt_tokens` | 汇总 items + tools 的估算 |\n| 935 | `truncation_usage` | 生产消费者：优先用后端上报的 usage，缺失时回退到估算 |\n\n用途：预算提升（budget-boost）止损路径的 prompt token 估算——优先使用 `TruncationContext` 上报的用量，在通过合成失败表示截断、用量不可得时，用它估算 prompt 大小。\n\n## 其他候选生产调用点（供参考）\n\n- `crates/codegen/cf-chat-state/src/actor/state.rs:27` — `estimate_item_tokens` 的 System 分支\n- `crates/codegen/cf-shell/src/inspect/mod.rs:514` — 检查输出中的 `approx_tokens`\n- `crates/codegen/cf-shell/src/session/acp_types.rs:421,432`\n- `crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs:505,509,611,1194` 等\n\n未修改任何文件（仅执行 grep / read 类只读操作）。",
+  "stopReason": "EndTurn",
+  "sessionId": "01a2140e-f77a-7b63-8907-13050b18ef68",
+  "requestId": "beb019af-e2e7-4173-aea7-fb99a0658c9b",
+  "thought": "The user asks a read-only query: find definition of `cf_token_estimation::estimate_tokens_aware` in qidicode — file and line number, plus one production call site file and line number. Workspace is crate dir. Let me grep.\n\nNote workspace path is G:\\qidicode\\target\\tmp\\harness-efficiency-plan\\e0\\runs\\E0-P0-T-SYMBOL-r4\\crate. Let's look around.Now find production call sites (outside definition file / tests). Grep for `estimate_tokens_aware(` in the crate.Verify a specific production call site, e.g. cf-sampler request_task.rs:957 or cf-chat-state state.rs:27. Read around line 950-960 in request_task.rs.\n\nAlso check the definition line: 132.\n\nNote: payload_accounting.rs line 17 says \"lib.rs:85\" but actual is 132. Provide verified call site. Let me read request_task.rs around line 940-1000.Also verify the definition opening lines (line 132 confirmed via grep). Also confirm `estimate-token-estimation` crate lib.rs exports. Good.\n\nAlso verify who calls estimate_prompt_tokens in request_task.rs (production consumer). Quick grep.Everything verified. Compose answer: definition at crates/codegen/cf-token-estimation/src/lib.rs:132 (`pub fn estimate_tokens_aware(s: &str) -> u64`), re-exported as `cf_token_estimation::estimate_tokens_aware`. Production call site: crates/codegen/cf-sampler/src/actor/request_task.rs:957, reached via truncation_usage (line 935) → estimate_prompt_tokens (948) → estimate_item_tokens (954). Mention other candidates briefly. No files modified.",
+  "usage": {
+    "input_tokens": 6954,
+    "cache_read_input_tokens": 83739,
+    "cache_read_ratio": 0.9233237405312428,
+    "output_tokens": 1430,
+    "reasoning_tokens": 486,
+    "total_tokens": 92123
+  },
+  "num_turns": 6,
+  "modelUsage": {
+    "u2-flash": {
+      "inputTokens": 6954,
+      "outputTokens": 1430,
+      "cacheReadInputTokens": 83739,
+      "modelCalls": 6
+    }
+  }
+}

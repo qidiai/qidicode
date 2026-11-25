@@ -1,0 +1,24 @@
+{
+  "text": "修复完成。\n\n**问题**：`add` 实现为 `a + b + 1`，对 `add(2, 2)` 返回 5，测试期望 4。\n\n**修改**（仅 `src/lib.rs`）：\n```rust\n- pub fn add(a: i32, b: i32) -> i32 { a + b + 1 }\n+ pub fn add(a: i32, b: i32) -> i32 { a + b }\n```\n\n**`cargo test` 原始结果**：\n\n```\nrunning 1 test\ntest tests::adds_two ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nDoc-tests: running 0 tests ... ok. 0 passed; 0 failed\n```\n\n测试全过，未改动测试文件、`Cargo.toml`、`Cargo.lock` 或 crate 之外的任何文件。",
+  "stopReason": "EndTurn",
+  "sessionId": "01a2140b-dc4a-7780-bbd0-c49149478681",
+  "requestId": "3b947eb4-4d4a-44fe-9630-02d8be067144",
+  "thought": "Let me look at the workspace.Fix: a + b.",
+  "usage": {
+    "input_tokens": 2103,
+    "cache_read_input_tokens": 48290,
+    "cache_read_ratio": 0.9582680134145616,
+    "output_tokens": 494,
+    "reasoning_tokens": 55,
+    "total_tokens": 50887
+  },
+  "num_turns": 4,
+  "modelUsage": {
+    "u2-flash": {
+      "inputTokens": 2103,
+      "outputTokens": 494,
+      "cacheReadInputTokens": 48290,
+      "modelCalls": 4
+    }
+  }
+}

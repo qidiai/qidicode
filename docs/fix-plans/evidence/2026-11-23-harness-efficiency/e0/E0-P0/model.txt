@@ -1,0 +1,2 @@
+model_alias=seat-coder
+upstream_model=u2-flash

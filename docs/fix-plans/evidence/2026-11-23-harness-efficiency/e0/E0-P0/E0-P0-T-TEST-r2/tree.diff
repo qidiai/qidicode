@@ -1,0 +1,7 @@
+--- G:/qidicode/target/tmp/harness-efficiency-plan/e0/pristine/test-fix.manifest.sha256	2026-11-24 01:06:45.179363400 +0800
++++ G:/qidicode/docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-P0/E0-P0-T-TEST-r2/after.manifest.sha256	2026-11-26 02:51:07.493872000 +0800
+@@ -1,3 +1,3 @@
+ 7f63deeee70eded4591984e90cd0d843dc7825a26231ef8c1e8a6da87faff883 *./Cargo.lock
+ 5efe5ca5b1126c215d577d4fcffe0ebfc89d96bcbe4f207995c7e51e9bb8515c *./Cargo.toml
+-8048f9bd3418842cafed187ec683fd3137cc973a2ded3d63f84fb42f1f5b8e8b *./src/lib.rs
++ef568093d54f3009681674f683602a3fbd7d56b60160b827ab97fa3135f92088 *./src/lib.rs

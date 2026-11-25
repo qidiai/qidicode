@@ -287,6 +287,16 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-BASE/E0-BASE-T-*-r{22..26}/`；汇总 `p0-final-summary.json` 与 `e0-summary-p0-final-r22-r26.jsonl`；harness 归档 `harness-p0-95afaf78/`。
 - 无效/被取代证据保留：r10–r15 为 DeepSeek Flash 429；r16–r21 为 compaction gate 前证据（含 r17 并发改文档导致的守卫误报、r16 T-SYMBOL 字面格式失败），不计入最终基线。
 - 结论：P0 数据完整率 100% 门槛已达成，可开启 E1/E2 收益验证；本轮未实施 E2。
+
+### 2.16 DeepSeek Flash 审计返工与最终 E0-P0
+
+- DeepSeek Flash 首轮审计 REJECT：生产 U-4～U-6 通过，但旧 `E0-BASE` arm 与新 binary 不一致导致 `binary_drift`；手写 summary 与 collector 矛盾；compaction null/cancelled 未闭环；T-SYMBOL 依赖人工 PASS；repo guard 有 harness 自写误报。
+- 返工：新增 `E0-P0` arm 与正确 baseline；finalizer 自动生成 summary 并拒绝 invalid；T-SYMBOL 改确定性 answer-key verifier；collector 接受 null/cancelled usage；repo porcelain 排除 harness evidence/target。
+- 最终 E0-P0：T-TEST r1–r5、T-SYMBOL r6–r9+r12、T-FEATURE r1–r5；**15/15 valid、15/15 verify、15/15 无 missing fields、0 safety event**。
+- 最终指标：T-TEST 4.6 请求 / 4.6 工具 / 3.6 轮 / 59.2K tokens；T-SYMBOL 4.0 / 5.4 / 3.0 / 62.1K；T-FEATURE 5.4 / 7.0 / 4.4 / 71.3K。
+- DeepSeek Flash 最终复审：**PASS**，7 项 REJECT 全部闭环。审计报告：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-P0/deepseek-flash-final-audit.md`。
+- Closure：finalizer 重放 diff=0、151 tests OK、task metrics 独立复算一致、生产 diff SHA256 `ce4843fd…ef570e`。
+- 旧 `E0-BASE` r22–r26 与被取代 run 保留为无效/误判证据，不进入最终基线。
 - 审计说明：魔搭 Pro/Qwen397B 余额不足、seat-audit 402，最终独立审计由主模型异会话执行，模型独立性降级；临时 Kimi 直连 key 验证 200 后触发 429 credit balance low，未继续重试。
 
 ---

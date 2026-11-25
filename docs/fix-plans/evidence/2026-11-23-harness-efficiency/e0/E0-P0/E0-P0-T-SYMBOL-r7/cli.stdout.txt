@@ -1,0 +1,24 @@
+{
+  "text": "**定义**\n\n- `crates/codegen/cf-token-estimation/src/lib.rs:132` — `pub fn estimate_tokens_aware(s: &str) -> u64`\n\n**生产调用点（示例）**\n\n- `crates/codegen/cf-chat-state/src/actor/state.rs:27` — `ConversationItem::System(s) => cf_token_estimation::estimate_tokens_aware(&s.content)`\n\n其他生产调用点还包括 `cf-sampler/src/actor/request_task.rs:957`、`cf-shell/src/inspect/mod.rs:514`、`cf-shell/src/session/acp_session_impl/payload_accounting.rs:505` 等（其余多为同一 crate 的测试用例）。",
+  "stopReason": "EndTurn",
+  "sessionId": "01a2141e-829a-77b0-96a7-71ec9c506fd0",
+  "requestId": "844d73ed-1703-4917-9817-8fcc587ce5dc",
+  "thought": "Let me search the codebase.Definition: crates/codegen/cf-token-estimation/src/lib.rs:132. Production call point: choose cf-chat-state/src/actor/state.rs:27 (non-test file in src).",
+  "usage": {
+    "input_tokens": 3350,
+    "cache_read_input_tokens": 23467,
+    "cache_read_ratio": 0.8750792407801021,
+    "output_tokens": 387,
+    "reasoning_tokens": 74,
+    "total_tokens": 27204
+  },
+  "num_turns": 2,
+  "modelUsage": {
+    "u2-flash": {
+      "inputTokens": 3350,
+      "outputTokens": 387,
+      "cacheReadInputTokens": 23467,
+      "modelCalls": 2
+    }
+  }
+}

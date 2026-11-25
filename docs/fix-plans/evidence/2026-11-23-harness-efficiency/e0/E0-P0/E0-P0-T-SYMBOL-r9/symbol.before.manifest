@@ -1,0 +1,8 @@
+./crates/codegen/cf-chat-state/src/actor/state.rs	27757	1cade18d1e6ff20d815fb6ae56639ca0f4b0b3a90ab99684bf041f7550458db8
+./crates/codegen/cf-chat-state/src/compaction_utils.rs	156543	4f411aa089933d91da7a54e53eb47ffbeeb2aa98cd64d2f507b445595d93a7f0
+./crates/codegen/cf-sampler/src/actor/request_task.rs	53231	0b9083039aaf18c1d1eb25345af2807639c2d98c7e1239dd412855dc45f35076
+./crates/codegen/cf-shell/src/inspect/mod.rs	72630	273dd92ebb2fe6399a11c8b500e7c727beac48e57e201845f50ecec06712b078
+./crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs	63944	856f8117237206d14c6d8db907a336068574d7ea42e52b13aad6530a64b3ce81
+./crates/codegen/cf-shell/src/session/acp_types.rs	36648	76429305afe1d77165406c1a5c06670f0c47c417e1302cbbe55e879f95dde0bc
+./crates/codegen/cf-token-estimation/src/lib.rs	24923	5151230e8622e7c73b5db89722780e650dec0c9a7de0d8a5c0ff447f5c940cd8
+./crates/codegen/cf-token-estimation/tests/calibration.rs	6581	5820dfef35477e79be8fecc04c885dce399e3bbc0c28d3940bacf6879b34fa0c
