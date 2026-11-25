@@ -209,6 +209,9 @@ fn flush_telemetry_and_exit(exit_code: i32) -> ! {
     cf_tty_utils::restore_native_stderr();
     cf_telemetry::sentry::flush_on_shutdown();
     cf_telemetry::otel_layer::shutdown_otel();
+    // Flush the unified log queue and report writer health before the firehose
+    // flush below (which drops the writer that would carry any warning).
+    cf_telemetry::unified_log::shutdown_flush_and_report();
     // Flush the --debug firehose on TUI signal exit (this path bypasses main's flush).
     cf_telemetry::debug_log::flush();
     std::process::exit(exit_code);

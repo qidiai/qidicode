@@ -824,6 +824,9 @@ async fn replay_acp_state_after_reconnect(
 fn shutdown_and_flush_telemetry(exit_code: i32) -> ! {
     cf_telemetry::sentry::flush_on_shutdown();
     cf_telemetry::otel_layer::shutdown_otel();
+    // Flush the unified log queue and report writer health before the firehose
+    // flush below (which drops the writer that would carry any warning).
+    cf_telemetry::unified_log::shutdown_flush_and_report();
     cf_telemetry::debug_log::flush();
     std::process::exit(exit_code);
 }
@@ -1613,6 +1616,9 @@ fn real_main() -> i32 {
         .build()
         .unwrap_or_else(|e| panic!("failed to start tokio runtime: {e}"));
     let result = run_and_shutdown(runtime, async_main(), RUNTIME_SHUTDOWN_GRACE);
+    // Flush the unified log queue and report writer health before the firehose
+    // flush below (which drops the writer that would carry any warning).
+    cf_telemetry::unified_log::shutdown_flush_and_report();
     cf_telemetry::debug_log::flush();
     if let Err(e) = result {
         cf_tty_utils::restore_native_stderr();

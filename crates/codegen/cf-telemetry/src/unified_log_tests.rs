@@ -367,6 +367,281 @@ fn replace_path_restores_target_when_rename_fails() {
     assert!(!path.with_extension("jsonl.bak").exists());
 }
 
+// -----------------------------------------------------------------------
+// U-1: trim reopen failure must not keep writing through the old handle
+// -----------------------------------------------------------------------
+
+#[test]
+fn trim_reopen_failure_drops_stale_handle_and_discards_batches() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    // 28 bytes: trimming keeps only the last line ("drop-2\n"), so the
+    // file on disk is demonstrably replaced.
+    fs::write(&path, "keep-1\nkeep-2\ndrop-1\ndrop-2\n").unwrap();
+
+    let mut core = LogWriterCore::open(&path, 64, Arc::clone(&health)).expect("open log core");
+    assert_eq!(core.written, 28);
+
+    // Fail exactly the reopen that follows a successful trim (U-1 scenario).
+    core.fail_next_reopen = true;
+    core.trim_now();
+
+    assert!(
+        core.file.is_none(),
+        "the pre-trim handle must not survive a failed reopen"
+    );
+    assert!(core.degraded, "core must be in the degraded state");
+    assert_eq!(
+        health.trim_errors.load(Ordering::Relaxed),
+        1,
+        "the failed reopen counts one trim_error"
+    );
+    assert_eq!(core.written, 0, "no handle => nothing buffered");
+    assert_eq!(
+        core.next_trim_at, 64,
+        "no handle => trim threshold restarts from the budget"
+    );
+
+    let after_trim = fs::read_to_string(&path).unwrap();
+    assert!(
+        after_trim.contains("drop-2") && !after_trim.contains("keep-1"),
+        "trim must have replaced the on-disk file, got {after_trim:?}"
+    );
+
+    // Degraded: each batch attempts at most ONE reopen, then drops.
+    for batch in 0..2 {
+        core.fail_next_reopen = true;
+        assert!(
+            !core.write_batch(b"while-degraded\n", true),
+            "batch {batch} must report failure while degraded"
+        );
+    }
+    assert_eq!(
+        health.write_errors.load(Ordering::Relaxed),
+        2,
+        "each discarded batch counts one write_error"
+    );
+    assert_eq!(
+        health.trim_errors.load(Ordering::Relaxed),
+        3,
+        "exactly one reopen attempt per batch (1 from trim + 2 batches)"
+    );
+    assert_eq!(
+        health.written_bytes.load(Ordering::Relaxed),
+        0,
+        "discarded batches must not be counted as written"
+    );
+
+    let still = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        still, after_trim,
+        "dropped batches must not reach the live file"
+    );
+    let bak = path.with_extension("jsonl.bak");
+    if let Ok(bak) = fs::read_to_string(&bak) {
+        assert!(
+            !bak.contains("while-degraded"),
+            "wrote through the stale pre-trim handle: {bak:?}"
+        );
+    }
+
+    // Recovery: the next batch reopens and lands on the live file.
+    assert!(core.write_batch(b"after-recovery\n", true));
+    assert!(core.file.is_some(), "handle restored after recovery");
+    assert!(!core.degraded, "degraded flag must clear on recovery");
+    let recovered = fs::read_to_string(&path).unwrap();
+    assert!(
+        recovered.starts_with(&after_trim) && recovered.ends_with("after-recovery\n"),
+        "recovered write must append to the live file, got {recovered:?}"
+    );
+    assert!(!recovered.contains("while-degraded"));
+    assert_eq!(
+        health.written_bytes.load(Ordering::Relaxed),
+        b"after-recovery\n".len() as u64
+    );
+    assert_eq!(
+        core.written,
+        recovered.len() as u64,
+        "`written` tracks the handle"
+    );
+    assert_eq!(
+        core.next_trim_at,
+        after_trim.len() as u64 + 64,
+        "`next_trim_at` restarts from the size observed at reopen"
+    );
+    assert_eq!(health.trim_errors.load(Ordering::Relaxed), 3);
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn degraded_writer_reopens_once_per_batch_and_recovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    fs::write(&path, "aaaa\nbbbb\n").unwrap();
+    let mut core = LogWriterCore::open(&path, 32, Arc::clone(&health)).expect("open log core");
+
+    core.fail_next_reopen = true;
+    core.trim_now();
+    assert!(core.file.is_none());
+
+    // One failed batch, then a successful one: the reopen counter advances by
+    // exactly one while degraded, and the successful batch reopens the file.
+    core.fail_next_reopen = true;
+    assert!(!core.write_batch(b"lost\n", false));
+    let trim_errors_after_failure = health.trim_errors.load(Ordering::Relaxed);
+    assert_eq!(trim_errors_after_failure, 2);
+
+    assert!(core.write_batch(b"kept\n", false));
+    assert_eq!(
+        health.trim_errors.load(Ordering::Relaxed),
+        trim_errors_after_failure,
+        "a successful reopen must not count a trim_error"
+    );
+    assert!(fs::read_to_string(&path).unwrap().ends_with("kept\n"));
+}
+
+// -----------------------------------------------------------------------
+// U-2: shutdown helper (flush + health report)
+// -----------------------------------------------------------------------
+
+/// `MakeWriter` sink so the shutdown warning text can be asserted.
+#[derive(Clone, Default)]
+struct CaptureSink(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl CaptureSink {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap_or_default()
+    }
+}
+
+impl std::io::Write for CaptureSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CaptureSink {
+    type Writer = CaptureSink;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// Run `f` with a WARN-only capturing subscriber, returning everything logged.
+fn capture_warnings(f: impl FnOnce()) -> String {
+    let sink = CaptureSink::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(sink.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .finish();
+    tracing::subscriber::with_default(subscriber, f);
+    sink.text()
+}
+
+#[test]
+fn shutdown_summary_flags_losses_or_failed_flush_only() {
+    let healthy = WriterHealthSnapshot {
+        written_bytes: 42,
+        dropped_messages: 0,
+        write_errors: 0,
+        trim_errors: 0,
+        flushes: 3,
+        capacity: 1024,
+    };
+    assert!(shutdown_summary(true, &healthy).is_none());
+    assert!(
+        shutdown_summary(false, &healthy)
+            .expect("failed flush must be reported")
+            .contains("flushed=false")
+    );
+
+    for mutate in [
+        |h: &mut WriterHealthSnapshot| h.write_errors = 2,
+        |h: &mut WriterHealthSnapshot| h.trim_errors = 1,
+        |h: &mut WriterHealthSnapshot| h.dropped_messages = 7,
+    ] {
+        let mut bad = healthy.clone();
+        mutate(&mut bad);
+        let summary = shutdown_summary(true, &bad).expect("unhealthy counters must be reported");
+        assert!(summary.contains("shutdown flush incomplete"), "{summary}");
+    }
+}
+
+#[test]
+fn shutdown_flush_and_report_warns_when_flush_times_out() {
+    // Full channel, no consumer => the shutdown flush hits its deadline.
+    let (tx, rx) = mpsc::sync_channel::<WriterMsg>(1);
+    let _keepalive = rx;
+    let health = HealthCounters::new();
+    append_line(&tx, &health, "fill");
+
+    let captured = capture_warnings(|| {
+        shutdown_flush_and_report_inner(&tx, &health, 1, Duration::from_millis(150));
+    });
+    assert!(
+        captured.contains("shutdown flush incomplete"),
+        "expected a summary warning, got {captured:?}"
+    );
+    assert!(captured.contains("flushed=false"), "{captured}");
+    let snapshot = health.snapshot(1);
+    assert_eq!(
+        snapshot.flushes, 0,
+        "timeout must not count a completed flush"
+    );
+}
+
+#[test]
+fn shutdown_flush_and_report_is_silent_for_healthy_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let writer = spawn_test_writer(dir.path(), 64);
+    append_line(&writer.tx, &writer.health, "line-0");
+
+    let captured = capture_warnings(|| {
+        shutdown_flush_and_report_inner(&writer.tx, &writer.health, 64, Duration::from_secs(2));
+    });
+    assert_eq!(captured, "", "healthy shutdown must stay silent");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("unified.jsonl")).unwrap(),
+        "line-0\n",
+        "shutdown flush must put the queued tail on disk"
+    );
+
+    let TestWriter { tx, handle, .. } = writer;
+    drop(tx);
+    handle.join().unwrap();
+}
+
+#[test]
+fn shutdown_helper_does_not_initialize_an_unused_writer() {
+    if LazyLock::get(&WRITER).is_some() {
+        // Another test already force-initialized the process-wide writer, so
+        // the "creates no file" guarantee is no longer observable here.
+        eprintln!("skip: process-wide unified log writer already initialized");
+        return;
+    }
+    let path = log_path();
+    let existed = path.exists();
+    shutdown_flush_and_report();
+    assert!(
+        LazyLock::get(&WRITER).is_none(),
+        "shutdown helper must not force-initialize the writer"
+    );
+    assert_eq!(
+        path.exists(),
+        existed,
+        "shutdown helper must not create a unified log file"
+    );
+}
+
 #[test]
 fn health_snapshot_reports_counters() {
     let health = HealthCounters::new();

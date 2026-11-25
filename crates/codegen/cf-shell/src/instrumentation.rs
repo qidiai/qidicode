@@ -36,6 +36,9 @@ pub fn finalize_and_exit(code: i32) -> ! {
     );
     let _ = finalize();
     cf_telemetry::otel_layer::shutdown_otel();
+    // Flush the unified log queue and report writer health before the firehose
+    // flush below (which drops the writer that would carry any warning).
+    cf_telemetry::unified_log::shutdown_flush_and_report();
     // Flush the --debug firehose; this exits via process::exit, bypassing main's flush.
     cf_telemetry::debug_log::flush();
     std::process::exit(code);

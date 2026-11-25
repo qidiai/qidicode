@@ -228,9 +228,14 @@ enum WriterMsg {
 
 /// The writer thread's private state: the open file plus trim bookkeeping.
 struct LogWriterCore {
-    file: File,
+    /// `None` while the writer is degraded — i.e. a trim replaced the file on
+    /// disk but reopening it failed. The pre-trim handle is dropped in that
+    /// case: it points at the replaced (renamed/deleted) file, so writing
+    /// through it would silently lose entries.
+    file: Option<File>,
     path: PathBuf,
-    /// Bytes appended since the last trim (drives the trim threshold).
+    /// Bytes appended through the current handle since the last trim (drives
+    /// the trim threshold). Always `0` while `file` is `None`.
     written: u64,
     /// Trim once `written` reaches this. Advanced after every trim attempt
     /// (success or failure) so a persistently failing trim backs off instead
@@ -238,6 +243,15 @@ struct LogWriterCore {
     next_trim_at: u64,
     max_size: u64,
     health: Arc<HealthCounters>,
+    /// True between the first failed reopen and the next successful one. Used
+    /// to emit exactly one "writer degraded" warning per episode (and one
+    /// "writer recovered" warning on the way back) instead of one per batch.
+    degraded: bool,
+    /// Test-only fault injection: when set, the next reopen attempt fails
+    /// without touching the real filesystem error surface, so "trim replaced
+    /// the file but reopen failed" is reproducible deterministically.
+    #[cfg(test)]
+    fail_next_reopen: bool,
 }
 
 impl LogWriterCore {
@@ -259,12 +273,15 @@ impl LogWriterCore {
 
         match OpenOptions::new().create(true).append(true).open(path) {
             Ok(file) => Some(LogWriterCore {
-                file,
+                file: Some(file),
                 path: path.to_path_buf(),
                 written: size,
                 next_trim_at: size + max_size,
                 max_size,
                 health,
+                degraded: false,
+                #[cfg(test)]
+                fail_next_reopen: false,
             }),
             Err(e) => {
                 tracing::warn!("[unified_log] failed to open log file: {e}");
@@ -277,22 +294,50 @@ impl LogWriterCore {
     /// carried a `Flush` command. Trims afterwards if the size budget was
     /// crossed. Returns whether the explicit flush (if any) succeeded.
     fn write_batch(&mut self, buf: &[u8], need_flush: bool) -> bool {
-        if !buf.is_empty() {
-            if let Err(e) = self.file.write_all(buf) {
+        // Degraded (a trim replaced the file and the reopen failed): try
+        // exactly one reopen per batch. Retrying per append would spin on a
+        // persistently broken path; discarding the batch is the fail-closed
+        // choice -- the old handle is gone and must not be written through.
+        if self.file.is_none() && !self.try_reopen() {
+            if !buf.is_empty() {
                 self.health.write_errors.fetch_add(1, Ordering::Relaxed);
-                tracing::warn!("[unified_log] write failed: {e}");
-                return false;
             }
-            self.written += buf.len() as u64;
-            self.health
-                .written_bytes
-                .fetch_add(buf.len() as u64, Ordering::Relaxed);
+            return false;
         }
 
         let mut ok = true;
-        if need_flush && self.file.flush().is_err() {
-            self.health.write_errors.fetch_add(1, Ordering::Relaxed);
-            ok = false;
+        if !buf.is_empty() {
+            match self.file.as_mut() {
+                Some(file) => match file.write_all(buf) {
+                    Ok(()) => {
+                        self.written += buf.len() as u64;
+                        self.health
+                            .written_bytes
+                            .fetch_add(buf.len() as u64, Ordering::Relaxed);
+                    }
+                    Err(e) => {
+                        self.health.write_errors.fetch_add(1, Ordering::Relaxed);
+                        tracing::warn!("[unified_log] write failed: {e}");
+                        return false;
+                    }
+                },
+                // Unreachable after the reopen above; treated as a write
+                // failure rather than a panic on the writer thread.
+                None => {
+                    self.health.write_errors.fetch_add(1, Ordering::Relaxed);
+                    return false;
+                }
+            }
+        }
+
+        if need_flush {
+            match self.file.as_mut().map(|file| file.flush()) {
+                Some(Ok(())) => {}
+                Some(Err(_)) | None => {
+                    self.health.write_errors.fetch_add(1, Ordering::Relaxed);
+                    ok = false;
+                }
+            }
         }
 
         if self.written >= self.next_trim_at {
@@ -304,26 +349,88 @@ impl LogWriterCore {
     /// Trim on the writer thread -- never while any producer-visible lock is
     /// held, and never on a caller's stack.
     fn trim_now(&mut self) {
-        let _ = self.file.flush();
+        if let Some(file) = self.file.as_mut() {
+            let _ = file.flush();
+        }
         if !trim_file(&self.path) {
             self.health.trim_errors.fetch_add(1, Ordering::Relaxed);
+            // The trim failed before replacing anything (on Windows
+            // `replace_path` restores the original), so the current handle
+            // still points at the live file and stays usable.
+            self.written = file_size(&self.path);
+            self.next_trim_at = self.written + self.max_size;
+            return;
         }
-        match OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-        {
+        // `trim_file` returned `true`: the file on disk may have been
+        // replaced by a rename, so the handle held before the trim can point
+        // at a renamed/unlinked file. Always reopen; on failure the writer
+        // goes degraded with no handle at all.
+        let _ = self.try_reopen();
+    }
+
+    /// Drop the current handle and reopen `path`.
+    ///
+    /// The handle is dropped *before* the open so a failed reopen can never
+    /// leave a stale handle in place. On failure the core enters the degraded
+    /// state (no handle, `written == 0`), counts a `trim_error`, and warns
+    /// once per episode; on success it counts nothing, restores `written` /
+    /// `next_trim_at` from the on-disk size, and warns once if it was
+    /// degraded.
+    fn try_reopen(&mut self) -> bool {
+        self.file = None;
+        #[cfg(test)]
+        let injected_failure = std::mem::replace(&mut self.fail_next_reopen, false);
+        let opened = {
+            #[cfg(test)]
+            if injected_failure {
+                Err(std::io::Error::other("injected reopen failure"))
+            } else {
+                OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&self.path)
+            }
+            #[cfg(not(test))]
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)
+        };
+        match opened {
             Ok(file) => {
-                self.file = file;
+                self.file = Some(file);
                 self.written = file_size(&self.path);
+                self.next_trim_at = self.written + self.max_size;
+                if self.degraded {
+                    self.degraded = false;
+                    tracing::warn!(
+                        "[unified_log] writer recovered after reopen failure: \
+                         reopened {} (written={} write_errors={} trim_errors={})",
+                        self.path.display(),
+                        self.written,
+                        self.health.write_errors.load(Ordering::Relaxed),
+                        self.health.trim_errors.load(Ordering::Relaxed),
+                    );
+                }
+                true
             }
             Err(e) => {
                 self.health.trim_errors.fetch_add(1, Ordering::Relaxed);
-                tracing::warn!("[unified_log] reopen after trim failed: {e}");
-                self.written = file_size(&self.path);
+                // No handle: nothing is buffered, so the size gauges restart
+                // from zero once a reopen succeeds.
+                self.written = 0;
+                self.next_trim_at = self.max_size;
+                if !self.degraded {
+                    self.degraded = true;
+                    tracing::warn!(
+                        "[unified_log] reopen after trim failed; unified log writer is \
+                         degraded and will drop batches until it can reopen {}: {e}",
+                        self.path.display()
+                    );
+                }
+                false
             }
         }
-        self.next_trim_at = self.written + self.max_size;
     }
 }
 
@@ -656,8 +763,8 @@ pub fn debug(msg: &str, sid: Option<&str>, ctx: Option<serde_json::Value>) {
 /// Returns `false` on timeout or if the writer thread is unavailable; use
 /// [`writer_health()`] to tell the two apart (timeouts leave
 /// [`WriterHealthSnapshot::flushes`] unchanged). Safe to call from any
-/// thread; never panics. Intended for shutdown paths and for snapshot
-/// consistency -- this slice does not wire it into any process lifecycle.
+/// thread; never panics. Wired into the graceful exit paths through
+/// [`shutdown_flush_and_report()`].
 pub fn flush() -> bool {
     request_flush(&WRITER.tx, FLUSH_TIMEOUT)
 }
@@ -665,6 +772,66 @@ pub fn flush() -> bool {
 /// Snapshot of the writer's health counters for diagnostics.
 pub fn writer_health() -> WriterHealthSnapshot {
     WRITER.health.snapshot(WRITER.capacity)
+}
+
+/// Graceful-exit helper: flush the unified log queue, then surface writer
+/// health as one summary warning when anything was lost or failed.
+///
+/// Idempotent, and read-only with respect to the filesystem: if the process
+/// never produced a unified log entry the writer was never initialized, and
+/// this helper leaves no log file behind (it probes with `LazyLock::get()`
+/// rather than force-initializing the writer). The wait for the writer thread
+/// reuses [`FLUSH_TIMEOUT`]; there is no separate shutdown timeout knob.
+///
+/// Every graceful exit path calls this *before* `debug_log::flush()`, so the
+/// queue tail is reported even when the firehose is disabled. Abrupt
+/// termination (`SIGKILL`, crash, power loss) cannot run cleanup code and is
+/// out of scope by construction.
+pub fn shutdown_flush_and_report() {
+    // `get()`, not a deref: a process that never logged must not create
+    // `unified.jsonl` on its way out.
+    let Some(writer) = LazyLock::get(&WRITER) else {
+        return;
+    };
+    shutdown_flush_and_report_inner(&writer.tx, &writer.health, writer.capacity, FLUSH_TIMEOUT);
+}
+
+/// The summary warning for a shutdown whose flush did not complete or whose
+/// writer lost/failed messages; `None` when the writer exited cleanly.
+fn shutdown_summary(flushed: bool, health: &WriterHealthSnapshot) -> Option<String> {
+    if flushed
+        && health.write_errors == 0
+        && health.trim_errors == 0
+        && health.dropped_messages == 0
+    {
+        return None;
+    }
+    Some(format!(
+        "[unified_log] shutdown flush incomplete or writer unhealthy: flushed={flushed} \
+         written_bytes={} dropped_messages={} write_errors={} trim_errors={} flushes={} \
+         capacity={}",
+        health.written_bytes,
+        health.dropped_messages,
+        health.write_errors,
+        health.trim_errors,
+        health.flushes,
+        health.capacity,
+    ))
+}
+
+/// Shutdown body shared by [`shutdown_flush_and_report()`] and its tests
+/// (which drive their own writer + timeout instead of the process-wide one).
+fn shutdown_flush_and_report_inner(
+    tx: &SyncSender<WriterMsg>,
+    health: &HealthCounters,
+    capacity: usize,
+    timeout: Duration,
+) {
+    let flushed = request_flush(tx, timeout);
+    let snapshot = health.snapshot(capacity);
+    if let Some(summary) = shutdown_summary(flushed, &snapshot) {
+        tracing::warn!("{summary}");
+    }
 }
 
 /// Read the current unified log file and return its contents.
