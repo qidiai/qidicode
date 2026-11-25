@@ -36,6 +36,55 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
+// Windows natives for the atomic log replacement (U-3) — spelled out here
+// rather than pulled from `windows-sys` because adding that target-specific
+// dependency means touching `Cargo.toml`. The signature and link target are
+// exactly what `windows-sys 0.59` ships for
+// `Win32::Storage::FileSystem::ReplaceFileW` (kernel32.dll), so swapping in
+// the crate later is a one-line change plus deleting this block.
+//
+// `ReplaceFileW` rather than `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`: probed
+// on this machine (2026-11-25) and a `MoveFileExW` replacement is refused
+// with `ERROR_ACCESS_DENIED` whenever the destination has *any* open handle —
+// including one opened with `FILE_SHARE_DELETE` — while `ReplaceFileW`
+// succeeds in exactly that state (and with a reader handle open too).
+// `std::fs::rename` also appears to succeed there, but only because the
+// standard library falls back to renaming the destination aside, i.e. the
+// same path-missing window this fix removes. `ReplaceFileW`'s failure shapes
+// are the ones [`replace_path`] needs: a missing temp file (os error 2) and a
+// destination held without delete sharing (os error 32) both return failure
+// with the target content untouched and the temp file still on disk.
+//
+// Plain `//` comments (not `///`) above the extern block: a doc comment here
+// is attached to the `cfg(windows)` import/declaration and triggers the
+// `unused_doc_comments` warning.
+#[cfg(windows)]
+#[allow(non_snake_case)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn ReplaceFileW(
+        lpreplacedfilename: *const u16,
+        lpreplacementfilename: *const u16,
+        lpbackupfilename: *const u16,
+        dwreplaceflags: u32,
+        lpexclude: *const core::ffi::c_void,
+        lpreserved: *const core::ffi::c_void,
+    ) -> i32;
+}
+
+// `WinBase.h` `REPLACEFILE_*` / `FILE_SHARE_*` values used by [`replace_path`]
+// and [`open_append`]. Verified against this machine's kernel32 on 2026-11-25:
+// an undefined flag bit is rejected with `ERROR_INVALID_PARAMETER`, and only
+// `FILE_SHARE_DELETE` lets a replacement land on an open file.
+#[cfg(windows)]
+const REPLACEFILE_WRITE_THROUGH: u32 = 0x1;
+#[cfg(windows)]
+const FILE_SHARE_READ: u32 = 0x1;
+#[cfg(windows)]
+const FILE_SHARE_WRITE: u32 = 0x2;
+#[cfg(windows)]
+const FILE_SHARE_DELETE: u32 = 0x4;
+
 use cf_config::grok_home;
 
 /// Binary version stamped into every log entry. Set once at startup via
@@ -254,6 +303,29 @@ struct LogWriterCore {
     fail_next_reopen: bool,
 }
 
+/// Open the unified log for appending, with the sharing modes the trim path
+/// needs to be able to replace it.
+///
+/// On Windows replacing an *existing* destination needs delete access to that
+/// destination, and the call is refused while any handle holds the file without
+/// `FILE_SHARE_DELETE` — measured as `ERROR_SHARING_VIOLATION` (os error 32) for
+/// `ReplaceFileW`, `ERROR_ACCESS_DENIED` (5) for `MoveFileExW`. The writer thread
+/// is exactly such a holder when it trims, so both append opens go through here
+/// and pin read+write+delete sharing explicitly rather than relying on whatever
+/// the standard library happens to default to. The trim still reopens afterwards
+/// (see [`LogWriterCore::try_reopen`]) because the handle kept across a
+/// replacement points at the replaced file, not at the new one.
+fn open_append(path: &Path) -> std::io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        opts.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+    }
+    opts.open(path)
+}
+
 impl LogWriterCore {
     fn open(path: &Path, max_size: u64, health: Arc<HealthCounters>) -> Option<Self> {
         if let Some(parent) = path.parent()
@@ -271,7 +343,7 @@ impl LogWriterCore {
             size = file_size(path);
         }
 
-        match OpenOptions::new().create(true).append(true).open(path) {
+        match open_append(path) {
             Ok(file) => Some(LogWriterCore {
                 file: Some(file),
                 path: path.to_path_buf(),
@@ -385,16 +457,10 @@ impl LogWriterCore {
             if injected_failure {
                 Err(std::io::Error::other("injected reopen failure"))
             } else {
-                OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&self.path)
+                open_append(&self.path)
             }
             #[cfg(not(test))]
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.path)
+            open_append(&self.path)
         };
         match opened {
             Ok(file) => {
@@ -604,40 +670,75 @@ pub fn trim_file(path: &Path) -> bool {
 
 /// Move `tmp` onto `path`, replacing whatever is there.
 ///
-/// Unix `rename` already overwrites the destination. Windows
-/// `std::fs::rename` *fails* when the destination exists, so on Windows the
-/// current file is first moved to a `.bak` sidecar and restored if the final
-/// rename fails -- a failed trim must never leave the log truncated or
-/// missing. A crash between the two renames leaves at most a stale `.bak`,
-/// which the next trim reclaims.
+/// Unix `rename` already overwrites the destination, so there a single call
+/// is enough. Windows needs its own primitive: the previous implementation
+/// moved the target aside to a `.bak` sidecar before renaming the temp file
+/// in, which left a window where the log path did not exist at all — and the
+/// rollback of that window could itself fail.
+///
+/// `ReplaceFileW`, and not `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` or
+/// `std::fs::rename`: probed on this machine (2026-11-25), a `MoveFileExW`
+/// replacement is refused with `ERROR_ACCESS_DENIED` whenever the destination
+/// has *any* open handle — including one opened with `FILE_SHARE_DELETE` —
+/// while `ReplaceFileW` succeeds in exactly that state. `std::fs::rename`
+/// appears to succeed there too, but only because the standard library falls
+/// back to renaming the destination aside, i.e. the very path-missing window
+/// this removal exists to close. `ReplaceFileW`'s failure shapes are the ones
+/// needed here: a missing temp file (os error 2) and a destination held
+/// without delete sharing (os error 32) both fail with the target content
+/// untouched and the temp file still on disk.
 #[cfg(windows)]
 fn replace_path(tmp: &Path, path: &Path) -> bool {
-    let backup = path.with_extension("jsonl.bak");
-    let had_existing = path.exists();
-    if had_existing {
-        // A stale `.bak` from a previously crashed trim would itself block
-        // the rename; it is disposable.
-        if backup.exists() {
-            let _ = fs::remove_file(&backup);
-        }
-        if fs::rename(path, &backup).is_err() {
-            return false;
-        }
+    use std::os::windows::ffi::OsStrExt as _;
+
+    // `ReplaceFileW` takes UTF-16 with an embedded NUL; `encode_wide` is
+    // lossless, so the only thing added is the terminator.
+    fn wide(p: &Path) -> Vec<u16> {
+        p.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
-    match fs::rename(tmp, path) {
-        Ok(()) => {
-            if had_existing {
-                let _ = fs::remove_file(&backup);
-            }
-            true
-        }
-        Err(_) => {
-            if had_existing {
-                let _ = fs::rename(&backup, path);
-            }
-            false
-        }
+
+    let target = wide(path);
+    let replacement = wide(tmp);
+    // SAFETY: `target` and `replacement` are NUL-terminated wide buffers that
+    // live until after the call and are only read; `lpbackupfilename` is NULL
+    // (documented: drop the replaced file instead of keeping a backup) and the
+    // last two pointers are documented as reserved and must be NULL.
+    //
+    // `REPLACEFILE_WRITE_THROUGH` only: the ACL/merge-error-ignoring flags are
+    // deliberately not set, so a replacement that fails for permission reasons
+    // surfaces here as `false` (target untouched, temp kept) instead of being
+    // silently swallowed.
+    let replaced = unsafe {
+        ReplaceFileW(
+            target.as_ptr(),
+            replacement.as_ptr(),
+            std::ptr::null(),
+            REPLACEFILE_WRITE_THROUGH,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if replaced != 0 {
+        // The target path was never missing, the temp file is consumed, and no
+        // `.bak` sidecar was involved.
+        return true;
     }
+    // Nothing was replaced: `path` still holds the previous content and stays
+    // readable, and `tmp` is left on disk for the next attempt. Report the
+    // failure instead of pretending the trim worked — the caller counts it
+    // and backs off.
+    let err = std::io::Error::last_os_error();
+    tracing::warn!(
+        "[unified_log] replace_path: ReplaceFileW {} -> {} failed (os error {}: {err}); \
+         target left unchanged, temp file kept",
+        tmp.display(),
+        path.display(),
+        err.raw_os_error().unwrap_or_default(),
+    );
+    false
 }
 
 #[cfg(not(windows))]

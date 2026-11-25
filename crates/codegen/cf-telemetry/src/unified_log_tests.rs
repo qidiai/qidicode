@@ -368,6 +368,170 @@ fn replace_path_restores_target_when_rename_fails() {
 }
 
 // -----------------------------------------------------------------------
+// U-3: Windows replaces the target in one atomic step, even while the
+// writer's own append handle is open (no backup -> rename -> rollback window)
+// -----------------------------------------------------------------------
+
+/// Replacement probe: 100 consecutive overwrites of an existing target must
+/// each leave the new content at the target path, consume the temp file, and
+/// never create a `.bak` sidecar. At least every 20th round is run while an
+/// append handle is held open on the target — the state the live writer is in
+/// when it trims, and the state the old two-step strategy could not survive.
+#[cfg(windows)]
+#[test]
+fn replace_path_windows_probe_repeated_replacement() {
+    const ROUNDS: usize = 100;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let tmp = path.with_extension("jsonl.tmp");
+    let bak = path.with_extension("jsonl.bak");
+    fs::write(&path, "seed\n").unwrap();
+
+    let mut held_open_rounds = 0usize;
+    for round in 0..ROUNDS {
+        let content = format!("round-{round}-content\n");
+        fs::write(&tmp, &content).unwrap();
+
+        // Hold the target open for appending across the replacement.
+        let held = if round % 20 == 7 {
+            held_open_rounds += 1;
+            Some(open_append(&path).expect("append handle on target"))
+        } else {
+            None
+        };
+
+        assert!(
+            replace_path(&tmp, &path),
+            "round {round} replacement failed"
+        );
+        drop(held);
+
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            content,
+            "round {round} left the wrong content at the target path"
+        );
+        assert!(!tmp.exists(), "round {round} left the temp file behind");
+        assert!(
+            !bak.exists(),
+            "round {round} created a .bak sidecar; Windows must replace in one step"
+        );
+    }
+    assert!(
+        held_open_rounds > 0,
+        "probe must have replaced the target while an append handle was open"
+    );
+}
+
+/// Failure shape 1: the temp file is gone. Nothing may be replaced — the
+/// target keeps its content and stays readable, and the call says `false`.
+#[cfg(windows)]
+#[test]
+fn replace_path_windows_returns_false_when_tmp_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    fs::write(&path, "keep-me\n").unwrap();
+    let missing_tmp = dir.path().join("vanished.jsonl.tmp");
+
+    assert!(
+        !replace_path(&missing_tmp, &path),
+        "a missing temp file must report failure, not success"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "keep-me\n");
+    assert!(!missing_tmp.exists());
+    assert!(!path.with_extension("jsonl.bak").exists());
+}
+
+/// Failure shape 2: the temp file exists but the replacement is refused —
+/// here because a handle holds the target without `FILE_SHARE_DELETE`, so the
+/// destination cannot be deleted into. The target must survive untouched and
+/// readable, the temp file must still be there for a later attempt, and no
+/// `.bak` may appear. Once the lock is released the same replacement works.
+#[cfg(windows)]
+#[test]
+fn replace_path_windows_keeps_target_and_tmp_when_replace_refused() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let tmp = path.with_extension("jsonl.tmp");
+    fs::write(&path, "original\n").unwrap();
+    fs::write(&tmp, "replacement\n").unwrap();
+
+    let blocker = OpenOptions::new()
+        .append(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(&path)
+        .expect("handle without delete sharing");
+
+    assert!(
+        !replace_path(&tmp, &path),
+        "replacement must fail while the target cannot be deleted into"
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "original\n",
+        "a refused replacement must leave the target content untouched"
+    );
+    assert!(
+        tmp.exists(),
+        "the temp file must survive a refused replacement"
+    );
+    assert!(!path.with_extension("jsonl.bak").exists());
+
+    drop(blocker);
+    assert!(
+        replace_path(&tmp, &path),
+        "the same replacement must succeed once the lock is gone"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "replacement\n");
+    assert!(!tmp.exists());
+}
+
+/// End-to-end shape: the writer thread trimming a file it currently has open
+/// for appending. `LogWriterCore` holds the append handle across `trim_now`,
+/// so this is the real production sequence — the trim must both replace the
+/// file and reopen it, without a single `trim_error` and without residue.
+#[cfg(windows)]
+#[test]
+fn replace_path_windows_writer_trim_with_live_append_handle() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    fs::write(&path, "seed-1\nseed-2\n").unwrap();
+
+    let mut core = LogWriterCore::open(&path, 32, Arc::clone(&health)).expect("open log core");
+    assert!(core.file.is_some(), "the writer holds an append handle");
+
+    // 14 bytes on disk + a 36-byte batch crosses the 46-byte trim budget.
+    assert!(
+        core.write_batch(
+            b"batch-line-1\nbatch-line-2\nbatch-line-3\nbatch-line-4\n",
+            true
+        ),
+        "the batch that triggers the trim must still report success"
+    );
+
+    let after = fs::read_to_string(&path).unwrap();
+    assert!(
+        !after.contains("seed-1"),
+        "trim should have dropped the oldest lines, got {after:?}"
+    );
+    assert!(
+        core.file.is_some(),
+        "the post-trim reopen must succeed while the pre-trim handle is still alive"
+    );
+    assert!(!core.degraded);
+    assert_eq!(
+        health.trim_errors.load(Ordering::Relaxed),
+        0,
+        "neither the replacement nor the reopen may fail"
+    );
+    assert!(!path.with_extension("jsonl.bak").exists());
+    assert!(!path.with_extension("jsonl.tmp").exists());
+}
+
+// -----------------------------------------------------------------------
 // U-1: trim reopen failure must not keep writing through the old handle
 // -----------------------------------------------------------------------
 
