@@ -323,7 +323,7 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - retained hash 在 async flush 内经 `spawn_blocking` 对实际文件计算；`file_handle=None` 不读取陈旧文件；截断成功才记录 omitted range；write/flush/set_len/seek/metadata 错误均进入证据缺口。
 - 测试：cf-file-utils 4/0/0、terminal_capture 22/0/0、terminal 46/0/6 ignored；cf-tools 其余 2738 passed / 4 既有 `bash_streaming_progress*` 环境失败 / 1 ignored；workspace check 0 errors。
 - 独立审计：首轮 REJECT（A3b 交错偏移），R2 修复、R3 测试拆分后复审 PASS。生产文件 `terminal_capture.rs` 679 行。
-- 当前仅完成 B1 证据核心；B2 模型可见 receipt 压缩/渲染尚未实现，release exe 尚未重编。
+- 当前 B1 证据核心已完成；B2 模型可见 receipt 与 E1 配对实验见 §2.20–2.21。
 - 审计说明：魔搭 Pro/Qwen397B 余额不足、seat-audit 402，最终独立审计由主模型异会话执行，模型独立性降级；临时 Kimi 直连 key 验证 200 后触发 429 credit balance low，未继续重试。
 
 ### 2.20 E1-B2：模型可见 terminal receipt
@@ -339,6 +339,20 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 当前 B2 已在工作区完成并通过回归；release exe 已重编并替换在位：`qidi 0.1.220-alpha.4 (5f6dd1eb)`，SHA256 `b6e70d32f3b3005992dea46e487738db807a4495396552609eed3bf6bad8fa21`；旧版备份 `target/release/qidi.exe.old-20261126-9e09ab31`，E1 control 副本 `C:/qidi-e1-control-9e09ab31.exe`（SHA256 `5329228b74acbf813523ddb95fb65f97efe55ed8b1b7482c94096785fe1d99e9`）。
 - 新 exe 子代理探针：CLI/headless PONG PASS；terminal receipt PASS（exit=7、64hex capture/retained hash、error window、retained file、UTF-8、prompt/CCO 同文，receipt 6817 bytes）；文件写/读/Grep/后台 bash/wait PASS。
 - 空间收尾：删除本次测试生成的 `G:\qidicode\target\debug`（89,040,423,561 bytes）后 G 盘恢复约 83GB 可用；删除 `C:\qidi-cfshell-test\debug\incremental`（36GB）后 C 盘约 30GB 可用。后续构建默认使用 C 盘 target，禁止再把大体量 debug 产物留在 G 盘。
+
+### 2.21 E1 配对实验：安全性通过，收益未达标（2026-11-26）
+
+- 首轮 treatment `5f6dd1eb` 暴露 terminal 死循环，部分证据归档在 `target/tmp/harness-efficiency-plan/e1-partial-20261126/`；修复提交 `0d69711d` 后重跑正式 30 run。
+- 正式实验：control `9e09ab31` / treatment `0d69711d`，3 类任务 × 5 reps × 2 臂；**30/30 run 有效，15/15 pair 有效，顺序正确，repo guard 全绿，0 安全事件**。
+- 总体指标：token reduction 均值 **-16.30%**、中位数 **-0.76%**；success delta **0pp**；rework delta **0**；墙钟增幅均值 **+62.08%**、中位数 **+5.00%**。
+- 分任务：
+  - T-TEST：token 均值/中位数 **-12.44% / -1.24%**，墙钟 **+29.24% / +5.56%**；
+  - T-SYMBOL：token **-43.35% / -12.39%**，墙钟 **+158.79% / +28.00%**；
+  - T-FEATURE：token **+6.89% / +11.01%**，墙钟 **-1.80% / 0.00%**。
+- 离群 pair：T-TEST r1/r3 treatment token 分别 +32.23%/+27.68%；T-SYMBOL r1/r5 treatment token 分别 +136.61%/+120.33%，r1 墙钟 14s→113s。均值被离群值显著拉高，但中位数也无稳定收益。
+- 结论：按冻结候选阈值（token 中位数下降 ≥10%、均值下降 ≥5%；墙钟中位数增幅 ≤5%），**E1-B 当前 No-Go，不进入 E2**。成功率和返工虽未下降，但 token/墙钟收益不成立；T-FEATURE 的正收益不足以抵消 T-TEST/T-SYMBOL 回归。
+- 处置建议：保留 terminal 死循环修复与 B1 capture 证据；B2 模型可见 receipt 不应默认推广。下一步在“默认关闭开关后继续迭代 / 回退 B2 模型可见渲染 / 保持现状继续分析离群 run”中选择。
+- 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1/summary/`（summary JSON/JSONL、report、pair-order、完整 run 日志）；原始双臂证据在 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1/E1-CONTROL/` 与 `E1-B/`。
 
 ---
 
@@ -738,7 +752,9 @@ empty in CI"）。该竞态与本缺陷无关、不在本次范围，已写入�
 `terminal_capture` 25/0/0；`receipt` 38/0/0；
 `implementations::qidi_build::bash::tests --skip bash_streaming_progress`
 138/0/0；`cargo check -p cf-tools -p cf-shell` 0 errors（仅既有 cf-shell
-`reasoning_pregenerate::*` unused import warning）。
+`reasoning_pregenerate::*` unused import warning）。最终 `cargo check --workspace --tests`
+0 errors；cf-tools 全量 `QIDI_SHELL=bash` 下 2816 passed / 14 failed / 8 ignored，14 项仍为既有
+terminal/bash-streaming 环境家族（默认 shell 的 terminal 族 72/0/7），无新增失败。
 
 后续 backlog（不混入本次死循环修复）：
 
