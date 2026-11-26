@@ -347,6 +347,8 @@ impl TerminalBackend for AcpTerminalAdapter {
             // ACP gateway does not surface a local PID -- the process
             // runs on the remote side.
             pid: None,
+            // ACP terminals do not produce local capture evidence (E1-B1).
+            capture: None,
         })
     }
 

@@ -58,3 +58,88 @@ pub fn sha256_hex_from_file(
     }
     Ok(format!("{:x}", hasher.finalize()))
 }
+
+/// Incremental SHA-256 hasher.
+///
+/// Lightweight wrapper over [`sha2::Sha256`] for hashing a stream of bytes as
+/// they arrive (e.g. capturing terminal output chunk-by-chunk) without
+/// buffering the whole stream. [`Self::clone`]-able so callers can snapshot
+/// the running hash without consuming the hasher — e.g. to precompute a
+/// "hash so far" while the stream continues.
+#[derive(Clone)]
+pub struct StreamingSha256 {
+    hasher: sha2::Sha256,
+}
+
+impl Default for StreamingSha256 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StreamingSha256 {
+    pub fn new() -> Self {
+        use sha2::Digest;
+        Self {
+            hasher: sha2::Sha256::new(),
+        }
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        use sha2::Digest;
+        self.hasher.update(bytes);
+    }
+
+    /// Consume the hasher and return the lowercase hex digest.
+    pub fn finalize(self) -> String {
+        use sha2::Digest;
+        format!("{:x}", self.hasher.finalize())
+    }
+}
+
+#[cfg(test)]
+mod streaming_sha256_tests {
+    use super::*;
+
+    #[test]
+    fn streaming_sha256_empty_stream() {
+        let h = StreamingSha256::new().finalize();
+        // sha256("") = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+        assert_eq!(
+            h,
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(h, sha256_hex(b""));
+    }
+
+    #[test]
+    fn streaming_sha256_known_vector() {
+        // sha256("abc") — FIPS 180-2 test vector.
+        let mut h = StreamingSha256::new();
+        h.update(b"abc");
+        assert_eq!(
+            h.finalize(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn streaming_sha256_chunked_matches_one_shot() {
+        let data = b"chunk one | chunk two | chunk three | tail".to_vec();
+        let mut h = StreamingSha256::new();
+        for chunk in data.chunks(7) {
+            h.update(chunk);
+        }
+        assert_eq!(h.finalize(), sha256_hex(&data));
+    }
+
+    #[test]
+    fn streaming_sha256_clone_snapshot_does_not_consume() {
+        let mut h = StreamingSha256::new();
+        h.update(b"prefix-");
+        let snapshot = h.clone().finalize();
+        h.update(b"suffix");
+        assert_ne!(snapshot, h.finalize());
+        assert_eq!(snapshot, sha256_hex(b"prefix-"));
+    }
+}

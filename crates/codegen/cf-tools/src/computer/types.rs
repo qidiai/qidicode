@@ -45,6 +45,126 @@ impl From<std::io::Error> for ComputerError {
 }
 
 // ============================================================================
+// Terminal capture evidence types (E1-B1)
+// ============================================================================
+
+/// Completeness of the *captured stream* evidence (not of the retained file).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureStatus {
+    /// Stream still being captured (transient; a finalized receipt should
+    /// normally carry `Complete`/`Incomplete`).
+    Capturing,
+    /// Every byte the actor observed was ingested and EOF was reached cleanly.
+    Complete,
+    /// Capture is missing bytes; `reason` is why.
+    Incomplete { reason: CaptureIncompleteReason },
+}
+
+/// Why the captured stream is incomplete. This is distinct from
+/// [`EvidenceIncompleteReason`], which covers retained-artifact evidence gaps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureIncompleteReason {
+    /// Drain-after-exit hit the bounded drain timeout (e.g. an orphan holds a pipe).
+    DrainTimeout,
+    /// A stdout/stderr pipe read returned an I/O error.
+    ReadError,
+    /// Foreground cancel path: the process was killed without draining.
+    CancelledBeforeDrain,
+    /// Timeout kill path: the first receipt is emitted before drain.
+    TimeoutBeforeDrain,
+    /// Auto-background / Ctrl+G: receipt emitted before drain, flush skipped.
+    BackgroundedBeforeDrain,
+    /// Any other reason.
+    Unknown,
+}
+
+/// Why the *evidence bundle* (retained artifact, window caps, file access) is
+/// incomplete. Kept separate from [`CaptureIncompleteReason`] so callers can
+/// distinguish "we did not capture the stream" from "we captured it but the
+/// retained evidence has gaps".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceIncompleteReason {
+    /// Flushing/sizing/reading the output file failed (error recorded, not swallowed).
+    FileError,
+    /// The retained output file was truncated at `MAX_RETAINED_OUTPUT_FILE_BYTES`;
+    /// the omitted ranges are reported in `omitted_ranges`.
+    RetainedTruncated,
+    /// More error windows were found than the cap; lowest-priority windows were evicted.
+    ErrorWindowLimit,
+    /// No retained file hash could be computed (file missing/unreadable or flush skipped).
+    RetainedFileMissing,
+}
+
+/// Which captured stream a window came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureStream {
+    Stdout,
+    Stderr,
+    /// Used only for tool summaries that deliberately merge streams.
+    Merged,
+}
+
+/// Half-open byte range in the *merged captured stream* (actor observation
+/// order), i.e. the same offset space as `capture_bytes`, `omitted_ranges`
+/// and `error_windows` — NOT an offset into stdout or stderr alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CaptureRange {
+    pub start: u64,
+    pub end: u64,
+}
+
+/// One extracted error window.
+///
+/// `start`/`end` are absolute offsets in the merged captured stream;
+/// `stream` only labels which pipe produced the bytes. `window_sha256` is the
+/// hash of the raw (possibly non-UTF-8) window bytes the extractor retained;
+/// `preview` is a bounded lossy rendering of the same bytes.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ErrorWindow {
+    pub stream: CaptureStream,
+    pub start: u64,
+    pub end: u64,
+    /// Rule identifier that fired (e.g. `"failed"`, `"panicked"`).
+    pub rule: String,
+    pub window_sha256: String,
+    pub preview: String,
+}
+
+/// Evidence summary attached to a local terminal run result.
+///
+/// `capture_hash` covers every byte the actor ingested (the module itself),
+/// `retained_file_hash` covers the *actual retained file content* (which may
+/// have been truncated at 64 MiB). They are deliberately separate evidence
+/// layers and must not be substituted for one another.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TerminalCaptureSummary {
+    /// SHA-256 (lowercase hex) of all ingested captured bytes, when finalized.
+    pub capture_hash: Option<String>,
+    /// Total ingested captured bytes (== terminal `total_bytes`).
+    pub capture_bytes: u64,
+    pub capture_complete: bool,
+    pub capture_incomplete_reason: Option<CaptureIncompleteReason>,
+    /// SHA-256 (lowercase hex) of the actual retained output file content.
+    pub retained_file_hash: Option<String>,
+    /// Size of the retained output file as observed at flush time.
+    pub retained_bytes: Option<u64>,
+    pub evidence_incomplete: bool,
+    pub evidence_incomplete_reasons: Vec<EvidenceIncompleteReason>,
+    /// Ranges of captured bytes omitted from the retained file (truncation).
+    pub omitted_ranges: Vec<CaptureRange>,
+    pub error_windows: Vec<ErrorWindow>,
+    pub error_windows_truncated: bool,
+    /// Ordering guarantee for the merged stream. Currently always
+    /// `"actor_observed"`: stdout/stderr are read per tick and concatenated in
+    /// observation order; true cross-stream chronology is NOT claimed.
+    pub stream_order: String,
+}
+
+// ============================================================================
 // File system trait
 // ============================================================================
 
@@ -154,6 +274,9 @@ pub struct TerminalRunResult {
     /// PID (e.g. ACP/remote terminals) or when the process exited
     /// before `child.id()` could be queried.
     pub pid: Option<u32>,
+    /// Capture evidence summary (E1-B1). `Some` for the local terminal
+    /// backend; `None` for backends that do not produce it.
+    pub capture: Option<TerminalCaptureSummary>,
 }
 
 /// Returned by `TerminalBackend::run_background` — gives the caller the task_id

@@ -7,6 +7,7 @@ pub mod mock_fs;
 #[cfg(unix)]
 pub mod shell_state;
 pub mod terminal;
+pub mod terminal_capture;
 
 pub use browser::LocalBrowserBackend;
 pub use cgroup::{CgroupMemoryConfig, PROCESS_OOM_EXIT_CODE};

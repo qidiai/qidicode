@@ -314,6 +314,16 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 跨平台：Windows bash/powershell/cmd 三种 shell 实测仅差 34 tokens（0.36%），10% 余量可覆盖。
 - 验证：cf-agent 全量 **562 + 2 passed / 0 failed**，`cargo check --workspace` 0 errors，rustfmt check 通过，DeepSeek Flash 独立审计 PASS。
 - 结论：E1-A 完成；未改变生产行为，未进入 E1-B/E2。
+
+### 2.19 E1-B1：终端 capture 证据核心
+
+- 新增 `StreamingSha256` 与 `TerminalCaptureSummary`：capture hash/bytes、capture completeness、retained file hash/bytes、omitted ranges、error windows、evidence incompleteness reasons。
+- poll/drain 在 `maybe_truncate` 前 ingest；stdout/stderr 交错时通过 `LineSegment` 保持 merged 偏移精确；错误窗口支持跨 chunk、非 UTF-8、超长无换行、EOF flush、优先级与上限淘汰。
+- 状态机覆盖正常退出、timeout、cancel、backgrounded、OOM、output-limit、kill_task；ReadError/DrainTimeout 粘滞；PID 在 spawn 时固化。
+- retained hash 在 async flush 内经 `spawn_blocking` 对实际文件计算；`file_handle=None` 不读取陈旧文件；截断成功才记录 omitted range；write/flush/set_len/seek/metadata 错误均进入证据缺口。
+- 测试：cf-file-utils 4/0/0、terminal_capture 22/0/0、terminal 46/0/6 ignored；cf-tools 其余 2738 passed / 4 既有 `bash_streaming_progress*` 环境失败 / 1 ignored；workspace check 0 errors。
+- 独立审计：首轮 REJECT（A3b 交错偏移），R2 修复、R3 测试拆分后复审 PASS。生产文件 `terminal_capture.rs` 679 行。
+- 当前仅完成 B1 证据核心；B2 模型可见 receipt 压缩/渲染尚未实现，release exe 尚未重编。
 - 审计说明：魔搭 Pro/Qwen397B 余额不足、seat-audit 402，最终独立审计由主模型异会话执行，模型独立性降级；临时 Kimi 直连 key 验证 200 后触发 429 credit balance low，未继续重试。
 
 ---

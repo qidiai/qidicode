@@ -11,16 +11,17 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use tokio::fs::File;
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::computer::local::cgroup::{
     CgroupGuard, CgroupMemoryConfig, MemoryMonitor, PROCESS_OOM_EXIT_CODE,
 };
+use crate::computer::local::terminal_capture::CaptureEvidence;
 use crate::computer::types::{
-    BackgroundHandle, ComputerError, KillOutcome, TaskSnapshot, TerminalBackend,
-    TerminalRunRequest, TerminalRunResult,
+    BackgroundHandle, CaptureIncompleteReason, CaptureStatus, CaptureStream, ComputerError,
+    KillOutcome, TaskSnapshot, TerminalBackend, TerminalRunRequest, TerminalRunResult,
 };
 use crate::notification::types::{BashNotificationBase, BashOutputChunk, ToolNotificationHandle};
 
@@ -303,6 +304,38 @@ struct ProcessState {
     /// Session that owns this process. Used to scope kill operations so
     /// subagent teardown only kills the subagent's own tasks.
     owner_session_id: Option<String>,
+
+    /// Streaming capture evidence (E1-B1): modulo SHA-256, captured byte
+    /// count, error windows, capture status, and retained-artifact gaps.
+    /// Ingested BEFORE any maybe_truncate so evidence never derives from a
+    /// truncated tail.
+    capture: CaptureEvidence,
+    /// PID fixed at spawn time. `child.id()` returns `None` once the child is
+    /// reaped, so `to_result` must not rely on it.
+    pid: Option<u32>,
+    /// First recorded flush/set_len/seek/metadata error for the output file —
+    /// recorded, never silently swallowed.
+    file_error: Option<String>,
+}
+
+fn record_file_error(file_error: &mut Option<String>, msg: String) {
+    if file_error.is_none() {
+        *file_error = Some(msg);
+    }
+}
+
+async fn write_all_record_error<W>(
+    writer: Option<&mut W>,
+    file_error: &mut Option<String>,
+    bytes: &[u8],
+) where
+    W: AsyncWrite + Unpin,
+{
+    if let Some(writer) = writer
+        && let Err(e) = writer.write_all(bytes).await
+    {
+        record_file_error(file_error, format!("output write failed: {e}"));
+    }
 }
 
 impl ProcessState {
@@ -333,13 +366,29 @@ impl ProcessState {
                 .unwrap_or(false),
             output_file: self.output_file.clone(),
             total_bytes: self.total_bytes,
-            pid: self.child.id(),
+            // Use the PID fixed at spawn time: `child.id()` is `None` after reap.
+            pid: self.pid,
+            capture: Some(self.capture.to_summary(self.file_error.as_deref())),
         }
     }
 
     fn notify_waiters(&mut self, result: Result<TerminalRunResult, ComputerError>) {
         for waiter in self.completion_waiters.drain(..) {
             let _ = waiter.send(result.clone());
+        }
+    }
+
+    async fn write_output_chunk(&mut self, bytes: &[u8]) {
+        write_all_record_error(self.file_handle.as_mut(), &mut self.file_error, bytes).await;
+    }
+
+    async fn flush_output_file(&mut self) {
+        let result = match self.file_handle.as_mut() {
+            Some(file) => Some(file.flush().await),
+            None => None,
+        };
+        if let Some(Err(e)) = result {
+            self.record_file_error(format!("output flush failed: {e}"));
         }
     }
 
@@ -379,16 +428,92 @@ impl ProcessState {
         self.truncated = true;
     }
 
-    /// Flush and truncate the output file to [`MAX_RETAINED_OUTPUT_FILE_BYTES`].
+    /// Flush and truncate the output file to [`MAX_RETAINED_OUTPUT_FILE_BYTES`],
+    /// then refresh the retained-artifact evidence.
+    ///
+    /// - Flush/set_len/seek errors are recorded in `file_error` (never swallowed).
+    /// - An omitted range `[MAX_RETAINED_OUTPUT_FILE_BYTES, capture_bytes_at_this_flush)`
+    ///   is recorded ONLY when the truncation actually happened (`file_handle`
+    ///   present and `set_len` succeeded); repeated flushes keep the maximum end
+    ///   per start (no double counting). A missing file or failed `set_len`
+    ///   never fabricates an omitted range — the evidence gap is expressed by
+    ///   `RetainedFileMissing` / `FileError` instead.
+    /// - `retained_bytes` comes from actual file metadata (`None` when the file
+    ///   is missing/unreadable).
+    /// - `retained_file_hash` is recomputed on every flush by hashing the ACTUAL
+    ///   retained file content via `spawn_blocking` — this is deliberate:
+    ///   hashing a 64 MiB file in `to_result` would block the actor. It must
+    ///   never be presented as the hash of `captured[0..retained_bytes)`
+    ///   (different evidence layer).
     async fn flush_and_truncate_output_file(&mut self) {
+        // With no writer handle there is no retained artifact produced by this
+        // run. Do not inspect or hash the path: it may be a stale file left by
+        // an earlier run (or an unrelated entry) and must not become evidence.
+        if self.file_handle.is_none() {
+            self.capture.set_retained_bytes(None);
+            self.capture.set_retained_hash(None);
+            return;
+        }
+
+        let captured = self.capture.capture_bytes();
+        let mut errors: Vec<String> = Vec::new();
+        let mut truncated = false;
         if let Some(ref mut file) = self.file_handle {
-            let _ = file.flush().await;
-            if self.total_bytes as u64 > MAX_RETAINED_OUTPUT_FILE_BYTES {
-                let _ = file.set_len(MAX_RETAINED_OUTPUT_FILE_BYTES).await;
-                // Seek to new end so post-exit drain appends correctly.
-                let _ = file.seek(std::io::SeekFrom::End(0)).await;
+            if let Err(e) = file.flush().await {
+                errors.push(format!("flush failed: {e}"));
+            }
+            if captured > MAX_RETAINED_OUTPUT_FILE_BYTES {
+                match file.set_len(MAX_RETAINED_OUTPUT_FILE_BYTES).await {
+                    Ok(()) => {
+                        truncated = true;
+                        // Seek to new end so post-exit drain appends correctly.
+                        if let Err(e) = file.seek(std::io::SeekFrom::End(0)).await {
+                            errors.push(format!("seek failed: {e}"));
+                        }
+                    }
+                    Err(e) => errors.push(format!("set_len failed: {e}")),
+                }
             }
         }
+        if truncated {
+            self.capture
+                .note_omitted(MAX_RETAINED_OUTPUT_FILE_BYTES, captured);
+        }
+        for msg in errors {
+            self.record_file_error(msg);
+        }
+
+        let path = self.output_file.clone();
+        match tokio::fs::metadata(&path).await {
+            Ok(meta) => {
+                self.capture.set_retained_bytes(Some(meta.len()));
+                let hash = tokio::task::spawn_blocking(move || {
+                    cf_file_utils::sha256_hex_from_file(&path, None)
+                })
+                .await;
+                match hash {
+                    Ok(Ok(h)) => self.capture.set_retained_hash(Some(h)),
+                    Ok(Err(e)) => {
+                        self.capture.set_retained_hash(None);
+                        self.record_file_error(format!("retained hash failed: {e}"));
+                    }
+                    Err(e) => {
+                        self.capture.set_retained_hash(None);
+                        self.record_file_error(format!("retained hash join failed: {e}"));
+                    }
+                }
+            }
+            Err(_) => {
+                // File missing/unreadable: retained evidence is None, and the
+                // summary reports RetainedFileMissing — never faked.
+                self.capture.set_retained_bytes(None);
+                self.capture.set_retained_hash(None);
+            }
+        }
+    }
+
+    fn record_file_error(&mut self, msg: String) {
+        record_file_error(&mut self.file_error, msg);
     }
 
     fn is_timed_out(&self) -> bool {
@@ -901,6 +1026,9 @@ impl LocalTerminalActor {
             tracing::debug!("Failed to add pid {pid} to cgroup (non-fatal): {e}");
         }
 
+        // Fix the PID at spawn time — `child.id()` is `None` once reaped.
+        let pid = child.id();
+
         // Open output file for writing (create parent dirs if needed)
         let file_handle = match open_output_file(&request.output_file).await {
             Ok(file) => Some(file),
@@ -949,6 +1077,9 @@ impl LocalTerminalActor {
             explicitly_killed: false,
             state_dump_handle,
             owner_session_id: request.owner_session_id.clone(),
+            capture: CaptureEvidence::new(),
+            pid,
+            file_error: None,
         };
 
         // Send an initial empty notification so the TUI shows the execution
@@ -1029,6 +1160,9 @@ impl LocalTerminalActor {
             tracing::debug!("Failed to add pid {pid} to cgroup (non-fatal): {e}");
         }
 
+        // Fix the PID at spawn time — `child.id()` is `None` once reaped.
+        let pid = child.id();
+
         // Open output file for writing (create parent dirs if needed)
         let file_handle = match open_output_file(&request.output_file).await {
             Ok(file) => Some(file),
@@ -1092,10 +1226,12 @@ impl LocalTerminalActor {
                 None
             },
             owner_session_id: request.owner_session_id.clone(),
+            capture: CaptureEvidence::new(),
+            pid,
+            file_error: None,
         };
 
         // Store under task_id — this is the key that get_task/kill_task will use
-        let pid = process_state.child.id();
         self.processes.insert(task_id.clone(), process_state);
 
         // Reply immediately
@@ -1194,7 +1330,8 @@ impl LocalTerminalActor {
                 && let Some(process) = self.processes.get_mut(&id)
             {
                 send_sigkill_to_group(process);
-                drain_remaining_output(process).await;
+                let drain_status = drain_remaining_output(process).await;
+                finalize_capture_after_drain(process, drain_status);
                 process.exit_status = Some(ExitStatus {
                     exit_code: Some(PROCESS_OOM_EXIT_CODE),
                     signal: Some("oom".to_owned()),
@@ -1254,6 +1391,10 @@ impl LocalTerminalActor {
                 // Fire-and-forget SIGTERM — poll loop escalates to SIGKILL
                 // on the next tick if the process doesn't exit.
                 send_sigterm_to_group(process);
+                // Terminal state: drain what is already buffered and finalize
+                // the error extractor so a half-line is not lost.
+                let drain_status = drain_remaining_output(process).await;
+                finalize_capture_after_drain(process, drain_status);
                 process.exit_status = Some(ExitStatus {
                     exit_code: None,
                     signal: Some("output_limit".to_owned()),
@@ -1511,13 +1652,16 @@ impl LocalTerminalActor {
                     send_sigkill_to_group(process);
                 }
                 Ok(Some(_)) => {
-                    // Process finally exited — drain any remaining output
-                    drain_remaining_output(process).await;
+                    // Process finally exited — drain any remaining output, then
+                    // finalize the capture evidence (EOF flush of half-lines).
+                    let drain_status = drain_remaining_output(process).await;
+                    finalize_capture_after_drain(process, drain_status);
                     process.flush_and_truncate_output_file().await;
                     process.drained = true;
                 }
                 Err(_) => {
-                    drain_remaining_output(process).await;
+                    let drain_status = drain_remaining_output(process).await;
+                    finalize_capture_after_drain(process, drain_status);
                     process.flush_and_truncate_output_file().await;
                     process.drained = true;
                 }
@@ -1538,7 +1682,9 @@ impl LocalTerminalActor {
 
         let mut new_bytes: Vec<u8> = Vec::new();
 
-        // Read all available stdout (non-blocking)
+        // Read all available stdout (non-blocking). Every chunk is ingested
+        // into the capture evidence BEFORE it reaches any buffer that
+        // maybe_truncate can shrink.
         let mut stdout_eof = false;
         if let Some(stdout) = process.child.stdout.as_mut() {
             loop {
@@ -1549,9 +1695,12 @@ impl LocalTerminalActor {
                         break;
                     }
                     Some(Ok(n)) => {
+                        process.capture.ingest(CaptureStream::Stdout, &buf[..n]);
                         new_bytes.extend_from_slice(&buf[..n]);
                     }
                     Some(Err(_)) => {
+                        // I/O error is an incomplete capture, not a clean EOF.
+                        process.capture.mark_read_error();
                         stdout_eof = true;
                         break;
                     }
@@ -1571,9 +1720,11 @@ impl LocalTerminalActor {
                         break;
                     }
                     Some(Ok(n)) => {
+                        process.capture.ingest(CaptureStream::Stderr, &buf[..n]);
                         new_bytes.extend_from_slice(&buf[..n]);
                     }
                     Some(Err(_)) => {
+                        process.capture.mark_read_error();
                         stderr_eof = true;
                         break;
                     }
@@ -1587,10 +1738,8 @@ impl LocalTerminalActor {
         if !new_bytes.is_empty() {
             process.output_buffer.extend_from_slice(&new_bytes);
             process.total_bytes += new_bytes.len();
-            if let Some(ref mut file) = process.file_handle {
-                let _ = file.write_all(&new_bytes).await;
-                let _ = file.flush().await;
-            }
+            process.write_output_chunk(&new_bytes).await;
+            process.flush_output_file().await;
         }
 
         // Truncate in-memory buffer if needed (file has full output)
@@ -1653,6 +1802,12 @@ impl LocalTerminalActor {
 
             // Default: kill the process on timeout.
             send_sigterm_to_group(process);
+            // First receipt is emitted BEFORE any drain: mark the capture
+            // incomplete now and do NOT finalize (no pending half-line flush),
+            // so a later drain cannot manufacture a fake first receipt.
+            process.capture.set_status(CaptureStatus::Incomplete {
+                reason: CaptureIncompleteReason::TimeoutBeforeDrain,
+            });
             process.exit_status = Some(ExitStatus {
                 exit_code: None,
                 signal: Some("timeout".to_owned()),
@@ -1672,7 +1827,8 @@ impl LocalTerminalActor {
                 // after the timeout-based reads above. This fixes a race where fast
                 // commands (e.g. `python3 -c "print('x')"`) exit before their pipe
                 // buffers are read, resulting in empty output.
-                drain_remaining_output(process).await;
+                let drain_status = drain_remaining_output(process).await;
+                finalize_capture_after_drain(process, drain_status);
 
                 process.exit_status = Some(extract_exit_status(status));
                 process.end_wall_time = Some(std::time::SystemTime::now());
@@ -1687,6 +1843,8 @@ impl LocalTerminalActor {
                 // Still running
             }
             Err(e) => {
+                let drain_status = drain_remaining_output(process).await;
+                finalize_capture_after_drain(process, drain_status);
                 process.exit_status = Some(ExitStatus {
                     exit_code: None,
                     signal: Some(format!("error: {}", e)),
@@ -1719,6 +1877,11 @@ impl LocalTerminalActor {
         };
         process.bg_status = BackgroundStatus::Backgrounded { reason };
         process.timeout = BACKGROUND_MAX_RUNTIME;
+        // Backgrounded before any drain: mark it, do NOT flush or finalize, so
+        // retained evidence stays None (never faked as complete).
+        process.capture.set_status(CaptureStatus::Incomplete {
+            reason: CaptureIncompleteReason::BackgroundedBeforeDrain,
+        });
         let result = Ok(process.to_result());
         process.notify_waiters(result);
         let tool_call_id = process.tool_call_id.clone();
@@ -1788,6 +1951,11 @@ impl LocalTerminalActor {
                     signal: Some("cancelled".to_owned()),
                 });
                 process.end_wall_time = Some(std::time::SystemTime::now());
+                // Cancelled before drain: this path does not drain, so the
+                // capture can never claim completeness.
+                process.capture.set_status(CaptureStatus::Incomplete {
+                    reason: CaptureIncompleteReason::CancelledBeforeDrain,
+                });
                 process.flush_and_truncate_output_file().await;
 
                 let result = Ok(process.to_result());
@@ -1829,6 +1997,10 @@ impl LocalTerminalActor {
                     signal: Some("cancelled".to_owned()),
                 });
                 process.end_wall_time = Some(std::time::SystemTime::now());
+                // Foreground cancel-by-owner path does not drain either.
+                process.capture.set_status(CaptureStatus::Incomplete {
+                    reason: CaptureIncompleteReason::CancelledBeforeDrain,
+                });
                 process.flush_and_truncate_output_file().await;
                 let result = Ok(process.to_result());
                 process.notify_waiters(result);
@@ -2450,19 +2622,33 @@ fn send_sigkill_to_group(process: &mut ProcessState) {
 /// Drain remaining stdout/stderr into the output buffer and file.
 /// Bounded by `DRAIN_TIMEOUT` so a backgrounded child holding the
 /// pipe open cannot block the actor loop indefinitely.
-async fn drain_remaining_output(process: &mut ProcessState) {
+///
+/// Every chunk is ingested into the capture evidence BEFORE it is appended
+/// to any truncatable buffer. Returns the resulting capture status:
+/// clean EOF on both streams → `Complete`; read error → `ReadError`;
+/// bounded drain timeout → `DrainTimeout`.
+async fn drain_remaining_output(process: &mut ProcessState) -> CaptureStatus {
+    let mut saw_read_error = false;
     let timed_out = tokio::time::timeout(DRAIN_TIMEOUT, async {
         if let Some(stdout) = process.child.stdout.as_mut() {
             let mut buf = [0u8; READ_BUFFER_SIZE];
             loop {
                 match stdout.read(&mut buf).await {
-                    Ok(0) | Err(_) => break,
+                    Ok(0) => break,
                     Ok(n) => {
+                        process.capture.ingest(CaptureStream::Stdout, &buf[..n]);
                         process.output_buffer.extend_from_slice(&buf[..n]);
                         process.total_bytes += n;
-                        if let Some(ref mut file) = process.file_handle {
-                            let _ = file.write_all(&buf[..n]).await;
-                        }
+                        write_all_record_error(
+                            process.file_handle.as_mut(),
+                            &mut process.file_error,
+                            &buf[..n],
+                        )
+                        .await;
+                    }
+                    Err(_) => {
+                        saw_read_error = true;
+                        break;
                     }
                 }
             }
@@ -2472,13 +2658,21 @@ async fn drain_remaining_output(process: &mut ProcessState) {
             let mut buf = [0u8; READ_BUFFER_SIZE];
             loop {
                 match stderr.read(&mut buf).await {
-                    Ok(0) | Err(_) => break,
+                    Ok(0) => break,
                     Ok(n) => {
+                        process.capture.ingest(CaptureStream::Stderr, &buf[..n]);
                         process.output_buffer.extend_from_slice(&buf[..n]);
                         process.total_bytes += n;
-                        if let Some(ref mut file) = process.file_handle {
-                            let _ = file.write_all(&buf[..n]).await;
-                        }
+                        write_all_record_error(
+                            process.file_handle.as_mut(),
+                            &mut process.file_error,
+                            &buf[..n],
+                        )
+                        .await;
+                    }
+                    Err(_) => {
+                        saw_read_error = true;
+                        break;
                     }
                 }
             }
@@ -2500,6 +2694,55 @@ async fn drain_remaining_output(process: &mut ProcessState) {
     process.child.stderr.take();
 
     process.maybe_truncate();
+
+    if saw_read_error {
+        CaptureStatus::Incomplete {
+            reason: CaptureIncompleteReason::ReadError,
+        }
+    } else if timed_out.is_err() {
+        CaptureStatus::Incomplete {
+            reason: CaptureIncompleteReason::DrainTimeout,
+        }
+    } else {
+        CaptureStatus::Complete
+    }
+}
+
+/// Finalize the error extractor (EOF flush of half-lines) after a drain and
+/// set the capture status.
+///
+/// Genuine capture gaps (`ReadError`, `DrainTimeout`) are sticky: a later
+/// drain that finds the pipes already taken and reports `Complete` cannot
+/// undo a known mid-stream error or a bounded drain timeout. Lifecycle
+/// markers (`TimeoutBeforeDrain` etc.) are intentionally NOT sticky — once
+/// the process has actually been drained, the residual state reflects the
+/// post-drain truth (the first receipt already carried the marker).
+fn finalize_capture_after_drain(process: &mut ProcessState, drain_status: CaptureStatus) {
+    process.capture.finalize();
+    let sticky = match (&drain_status, process.capture.status()) {
+        (CaptureStatus::Incomplete { reason }, _)
+            if matches!(
+                reason,
+                CaptureIncompleteReason::ReadError | CaptureIncompleteReason::DrainTimeout
+            ) =>
+        {
+            Some(*reason)
+        }
+        (_, CaptureStatus::Incomplete { reason })
+            if matches!(
+                reason,
+                CaptureIncompleteReason::ReadError | CaptureIncompleteReason::DrainTimeout
+            ) =>
+        {
+            Some(reason)
+        }
+        _ => None,
+    };
+    let status = match sticky {
+        Some(reason) => CaptureStatus::Incomplete { reason },
+        None => drain_status,
+    };
+    process.capture.set_status(status);
 }
 
 /// Two-phase kill that synchronously waits for the process to exit.
@@ -2507,8 +2750,8 @@ async fn drain_remaining_output(process: &mut ProcessState) {
 /// the caller expects the process to be dead when the call returns.
 ///
 /// Every `.await` is bounded by a timeout so the actor loop is never
-/// blocked indefinitely.
-async fn graceful_kill_and_wait(process: &mut ProcessState) {
+/// blocked indefinitely. Returns the capture status of the final drain.
+async fn graceful_kill_and_wait(process: &mut ProcessState) -> CaptureStatus {
     send_sigterm_to_group(process);
 
     // Wait up to SIGTERM_GRACE (1s) for graceful exit
@@ -2516,8 +2759,7 @@ async fn graceful_kill_and_wait(process: &mut ProcessState) {
         .await
         .is_ok()
     {
-        drain_remaining_output(process).await;
-        return; // exited cleanly
+        return drain_remaining_output(process).await; // exited cleanly
     }
 
     // Escalate to SIGKILL
@@ -2540,7 +2782,7 @@ async fn graceful_kill_and_wait(process: &mut ProcessState) {
         );
     }
 
-    drain_remaining_output(process).await;
+    drain_remaining_output(process).await
 }
 
 #[tracing::instrument(
@@ -2557,20 +2799,20 @@ async fn kill_and_finalize(process: &mut ProcessState) -> KillOutcome {
     // Fast path: process already exited on its own.
     match process.child.try_wait() {
         Ok(Some(status)) => {
-            drain_remaining_output(process).await;
-            finalize_process(process, Some(status)).await;
+            let drain_status = drain_remaining_output(process).await;
+            finalize_process(process, Some(status), drain_status).await;
             return KillOutcome::AlreadyExited;
         }
         Err(_) => {
-            drain_remaining_output(process).await;
-            finalize_process(process, None).await;
+            let drain_status = drain_remaining_output(process).await;
+            finalize_process(process, None, drain_status).await;
             return KillOutcome::AlreadyExited;
         }
         Ok(None) => {} // still running, proceed to kill
     }
 
     // Two-phase kill: SIGTERM → 1s grace → SIGKILL (bounded waits)
-    graceful_kill_and_wait(process).await;
+    let drain_status = graceful_kill_and_wait(process).await;
 
     // The child is reaped now, so drop the scope's reaping handle immediately
     // rather than waiting for the next poll sweep — closes the window where a
@@ -2588,12 +2830,17 @@ async fn kill_and_finalize(process: &mut ProcessState) -> KillOutcome {
         handle.abort();
     }
 
-    finalize_process(process, None).await;
+    finalize_process(process, None, drain_status).await;
     KillOutcome::Killed
 }
 
-/// Set exit_status, flush the output file, and notify foreground waiters.
-async fn finalize_process(process: &mut ProcessState, status: Option<std::process::ExitStatus>) {
+/// Set exit_status, finalize capture evidence (EOF flush + status from the
+/// drain result), flush the output file, and notify foreground waiters.
+async fn finalize_process(
+    process: &mut ProcessState,
+    status: Option<std::process::ExitStatus>,
+    drain_status: CaptureStatus,
+) {
     if process.exit_status.is_some() {
         return;
     }
@@ -2609,6 +2856,7 @@ async fn finalize_process(process: &mut ProcessState, status: Option<std::proces
         process.end_wall_time = Some(std::time::SystemTime::now());
     }
 
+    finalize_capture_after_drain(process, drain_status);
     process.flush_and_truncate_output_file().await;
 
     let result = Ok(process.to_result());
@@ -4859,6 +5107,348 @@ mod tests {
             snap.owner_session_id.as_deref(),
             Some("test-owner"),
             "owner_session_id should propagate from request to snapshot"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Capture evidence (E1-B1)
+    // -----------------------------------------------------------------------
+
+    fn capture_request(command: &str, output_file: PathBuf) -> TerminalRunRequest {
+        TerminalRunRequest {
+            command: command.to_string(),
+            working_directory: output_file
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|| PathBuf::from("/tmp")),
+            env: HashMap::new(),
+            timeout: Duration::from_secs(10),
+            output_byte_limit: 1024 * 1024,
+            output_file,
+            notification_handle: ToolNotificationHandle::noop(),
+            tool_call_id: "capture-e2e".to_string(),
+            display_command: None,
+            auto_background_on_timeout: false,
+            foreground_block_budget: None,
+            kind: TaskKind::Bash,
+            owner_session_id: None,
+        }
+    }
+
+    /// Normal exit: capture_complete, capture_bytes == total_bytes, and both
+    /// hashes match (capture hash over the captured stream, retained hash over
+    /// the ACTUAL file content). The retained hash is computed inside the
+    /// actor's flush via spawn_blocking while `file_handle` is still open —
+    /// reading the file here proves the Windows shared-read path works.
+    #[tokio::test]
+    async fn capture_complete_on_normal_exit_with_hashes() {
+        let backend = LocalTerminalBackend::new();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let output_file = tmp.path().join("cap-normal.out");
+
+        let result = backend
+            .run(capture_request("echo captured-hello", output_file.clone()))
+            .await
+            .unwrap();
+        let capture = result
+            .capture
+            .expect("local terminal must attach capture evidence");
+
+        assert!(capture.capture_complete);
+        assert_eq!(capture.capture_incomplete_reason, None);
+        assert_eq!(capture.capture_bytes, result.total_bytes as u64);
+        assert_eq!(capture.stream_order, "actor_observed");
+        assert!(capture.error_windows.is_empty());
+        // PID fixed at spawn: still Some after the child was reaped
+        // (child.id() would be None here).
+        assert!(result.pid.is_some(), "pid must survive child reaping");
+
+        let file_bytes = tokio::fs::read(&output_file).await.unwrap();
+        let file_hash = cf_file_utils::sha256_hex(&file_bytes);
+        assert_eq!(capture.capture_hash.as_deref(), Some(file_hash.as_str()));
+        assert_eq!(
+            capture.retained_file_hash.as_deref(),
+            Some(file_hash.as_str()),
+            "retained hash must be the actual file content"
+        );
+        assert_eq!(capture.retained_bytes, Some(file_bytes.len() as u64));
+        assert!(
+            !capture.evidence_incomplete,
+            "small clean output should have complete evidence: {:?}",
+            capture.evidence_incomplete_reasons
+        );
+    }
+
+    /// capture_bytes == total_bytes across in-memory truncation: ingest happens
+    /// before maybe_truncate and no byte is counted twice.
+    #[tokio::test]
+    async fn capture_bytes_matches_total_bytes_across_truncation() {
+        let backend = LocalTerminalBackend::new();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let output_file = tmp.path().join("cap-trunc.out");
+
+        #[cfg(windows)]
+        let command = "('x' * 200000)";
+        #[cfg(not(windows))]
+        let command = "head -c 200000 /dev/zero | tr '\\0' 'x'";
+
+        let mut request = capture_request(command, output_file);
+        request.output_byte_limit = 1024;
+
+        let result = backend.run(request).await.unwrap();
+        let capture = result.capture.unwrap();
+
+        assert!(result.truncated, "fixture must exercise truncation");
+        assert_eq!(capture.capture_bytes, result.total_bytes as u64);
+        assert!(capture.capture_complete, "clean exit is a complete capture");
+    }
+
+    /// An error located in the truncated middle of a large stream must still be
+    /// found: capture ingests everything before maybe_truncate drops the middle.
+    #[tokio::test]
+    async fn capture_error_window_beyond_truncated_middle() {
+        let backend = LocalTerminalBackend::new();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let output_file = tmp.path().join("cap-mid.out");
+
+        #[cfg(windows)]
+        let command = "('A' * 200000) + \"`nFAILED middle-marker`n\" + ('B' * 200000)".to_string();
+        #[cfg(not(windows))]
+        let command = "head -c 200000 /dev/zero | tr '\\0' 'A'; echo; \
+                       echo 'FAILED middle-marker'; \
+                       head -c 200000 /dev/zero | tr '\\0' 'B'"
+            .to_string();
+
+        let mut request = capture_request(&command, output_file);
+        request.output_byte_limit = 1024;
+
+        let result = backend.run(request).await.unwrap();
+        assert!(result.truncated);
+        // The marker is dropped from the model-visible combined output (front +
+        // tail only), so it can only come from the capture evidence layer.
+        assert!(!result.combined_output.contains("FAILED middle-marker"));
+
+        let capture = result.capture.unwrap();
+        let window = capture
+            .error_windows
+            .iter()
+            .find(|w| w.rule == "failed")
+            .unwrap_or_else(|| {
+                panic!(
+                    "mid-stream FAILED must be captured before truncation, got {:?}",
+                    capture.error_windows
+                )
+            });
+        assert!(
+            (200_000..=200_100).contains(&window.start),
+            "window start should sit in the stream middle, got {}",
+            window.start
+        );
+    }
+
+    /// Timeout: the FIRST receipt is marked TimeoutBeforeDrain and the process
+    /// has no exit code. The receipt is deliberately NOT finalized (no EOF
+    /// half-line flush), yet its `capture_hash` must still be a valid snapshot
+    /// of the bytes captured so far (`sleep` emitted none → empty-stream hash).
+    #[tokio::test]
+    async fn capture_timeout_first_receipt_has_snapshot_hash() {
+        let backend = LocalTerminalBackend::new();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let output_file = tmp.path().join("cap-timeout.out");
+
+        let mut request = capture_request("sleep 60", output_file);
+        request.timeout = Duration::from_millis(300);
+
+        let result = backend.run(request).await.unwrap();
+        assert!(result.timed_out, "fixture must time out");
+        assert_eq!(result.exit_code, None);
+
+        let capture = result.capture.unwrap();
+        assert!(!capture.capture_complete);
+        assert_eq!(
+            capture.capture_incomplete_reason,
+            Some(CaptureIncompleteReason::TimeoutBeforeDrain)
+        );
+        assert_eq!(capture.capture_bytes, 0, "fixture emits no output");
+        assert_eq!(
+            capture.capture_hash.as_deref(),
+            Some(cf_file_utils::sha256_hex(b"").as_str()),
+            "every receipt must carry a valid capture-hash snapshot"
+        );
+    }
+
+    /// Auto-background receipt: marked BackgroundedBeforeDrain, no flush, and
+    /// retained evidence stays None (never faked).
+    #[tokio::test]
+    async fn capture_backgrounded_first_receipt_has_no_retained_evidence() {
+        let backend = LocalTerminalBackend::new();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let output_file = tmp.path().join("cap-bg.out");
+
+        let mut request = capture_request("sleep 60", output_file);
+        request.timeout = Duration::from_millis(500);
+        request.auto_background_on_timeout = true;
+        request.tool_call_id = "cap-bg-task".to_string();
+
+        let result = backend.run(request).await.unwrap();
+        assert_eq!(result.signal.as_deref(), Some("auto_backgrounded"));
+
+        let capture = result.capture.unwrap();
+        assert!(!capture.capture_complete);
+        assert_eq!(
+            capture.capture_incomplete_reason,
+            Some(CaptureIncompleteReason::BackgroundedBeforeDrain)
+        );
+        assert!(capture.retained_file_hash.is_none());
+        assert!(capture.retained_bytes.is_none());
+        // Non-finalized receipt, but the hash is still a valid snapshot of the
+        // bytes captured so far (`sleep` emitted none → empty-stream hash).
+        assert_eq!(capture.capture_bytes, 0, "fixture emits no output");
+        assert_eq!(
+            capture.capture_hash.as_deref(),
+            Some(cf_file_utils::sha256_hex(b"").as_str())
+        );
+        assert!(capture.evidence_incomplete);
+        use crate::computer::types::EvidenceIncompleteReason;
+        assert!(
+            capture
+                .evidence_incomplete_reasons
+                .contains(&EvidenceIncompleteReason::RetainedFileMissing)
+        );
+
+        // Cleanup so the test doesn't leak a running process.
+        let _ = backend.kill_task("cap-bg-task").await;
+    }
+
+    /// When the output file cannot be opened, retained evidence is None and the
+    /// summary reports RetainedFileMissing — it is never faked.
+    /// When the output file cannot be opened, retained evidence is None and the
+    /// summary reports RetainedFileMissing — it is never faked.
+    #[tokio::test]
+    async fn capture_retained_none_when_output_file_unopenable() {
+        use crate::computer::types::EvidenceIncompleteReason;
+        let backend = LocalTerminalBackend::new();
+        let tmp = tempfile::TempDir::new().unwrap();
+        // Put a regular FILE where a parent directory would have to be, so
+        // open_output_file fails and the target path never exists.
+        let blocker = tmp.path().join("blocker");
+        tokio::fs::write(&blocker, b"not a dir").await.unwrap();
+        let output_file = blocker.join("out.txt");
+
+        let mut request = capture_request("echo hi", output_file);
+        request.working_directory = tmp.path().to_path_buf();
+
+        let result = backend.run(request).await.unwrap();
+        let capture = result.capture.unwrap();
+
+        assert!(capture.capture_complete, "stream capture itself was clean");
+        assert_eq!(capture.retained_file_hash, None);
+        assert_eq!(capture.retained_bytes, None);
+        assert!(capture.evidence_incomplete);
+        assert!(
+            capture
+                .evidence_incomplete_reasons
+                .contains(&EvidenceIncompleteReason::RetainedFileMissing)
+        );
+    }
+
+    #[tokio::test]
+    async fn write_all_error_is_recorded() {
+        use std::pin::Pin;
+        use std::task::{Context, Poll};
+
+        struct FailingWriter;
+
+        impl AsyncWrite for FailingWriter {
+            fn poll_write(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+                _buf: &[u8],
+            ) -> Poll<std::io::Result<usize>> {
+                Poll::Ready(Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "injected write failure",
+                )))
+            }
+
+            fn poll_flush(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+
+            fn poll_shutdown(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        let mut writer = FailingWriter;
+        let mut file_error = None;
+
+        write_all_record_error(Some(&mut writer), &mut file_error, b"new bytes").await;
+
+        assert!(
+            file_error
+                .as_deref()
+                .is_some_and(|msg| msg.contains("output write failed")),
+            "write_all failure must be recorded, got {file_error:?}"
+        );
+    }
+
+    /// A stale file at the output path must not be inspected or hashed when
+    /// this run could not open its own writer handle.
+    #[tokio::test]
+    async fn capture_retained_none_ignores_stale_file_when_handle_missing() {
+        use crate::computer::types::EvidenceIncompleteReason;
+        let backend = LocalTerminalBackend::new();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let output_file = tmp.path().join("stale-retained.out");
+        tokio::fs::write(&output_file, b"stale evidence")
+            .await
+            .unwrap();
+        let mut perms = tokio::fs::metadata(&output_file)
+            .await
+            .unwrap()
+            .permissions();
+        perms.set_readonly(true);
+        tokio::fs::set_permissions(&output_file, perms)
+            .await
+            .unwrap();
+
+        let result = backend
+            .run(capture_request("echo hi", output_file.clone()))
+            .await
+            .unwrap();
+
+        let mut perms = tokio::fs::metadata(&output_file)
+            .await
+            .unwrap()
+            .permissions();
+        perms.set_readonly(false);
+        tokio::fs::set_permissions(&output_file, perms)
+            .await
+            .unwrap();
+
+        let capture = result.capture.unwrap();
+        assert!(capture.capture_complete, "stream capture itself was clean");
+        assert_eq!(capture.retained_file_hash, None);
+        assert_eq!(capture.retained_bytes, None);
+        assert!(capture.evidence_incomplete);
+        assert!(
+            capture
+                .evidence_incomplete_reasons
+                .contains(&EvidenceIncompleteReason::RetainedFileMissing)
+        );
+        assert!(
+            !capture
+                .evidence_incomplete_reasons
+                .contains(&EvidenceIncompleteReason::FileError),
+            "the stale path must not be probed or hashed: {:?}",
+            capture.evidence_incomplete_reasons
         );
     }
 }

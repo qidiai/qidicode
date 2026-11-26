@@ -499,6 +499,7 @@ mod tests {
                     output_file: PathBuf::from("/tmp/test.log"),
                     total_bytes: output.len(),
                     pid: None,
+                    capture: None,
                 }),
             }
         }
@@ -514,6 +515,7 @@ mod tests {
                     output_file: PathBuf::from("/tmp/test.log"),
                     total_bytes: output.len(),
                     pid: None,
+                    capture: None,
                 }),
             }
         }
@@ -720,6 +722,7 @@ mod tests {
                 output_file: PathBuf::from("/tmp/test.log"),
                 total_bytes: 100_000,
                 pid: None,
+                capture: None,
             }),
         };
         let resources = make_resources(mock);
@@ -754,6 +757,7 @@ mod tests {
                 output_file: PathBuf::from("/tmp/test.log"),
                 total_bytes: 0,
                 pid: None,
+                capture: None,
             }),
         };
         let resources = make_resources(mock);
@@ -997,6 +1001,7 @@ mod tests {
                     output_file: PathBuf::from("/tmp/test.log"),
                     total_bytes: 2,
                     pid: None,
+                    capture: None,
                 })
             }
 
