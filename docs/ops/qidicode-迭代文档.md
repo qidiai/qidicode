@@ -297,6 +297,13 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - DeepSeek Flash 最终复审：**PASS**，7 项 REJECT 全部闭环。审计报告：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e0/E0-P0/deepseek-flash-final-audit.md`。
 - Closure：finalizer 重放 diff=0、151 tests OK、task metrics 独立复算一致、生产 diff SHA256 `ce4843fd…ef570e`。
 - 旧 `E0-BASE` r22–r26 与被取代 run 保留为无效/误判证据，不进入最终基线。
+
+### 2.17 最新 exe 功能测试与两项 CLI 修复
+
+- 最新 exe 功能测试发现两项真实缺陷：headless 相对 `--cwd` 被二次应用导致 `os error 3`；bash completion 只注册 `grok`、不注册 `qidi`。
+- 修复提交：`9e09ab31`。T1 在 chdir 前用显式 base 归一化并写回 absolute cwd；T2 completion 全 shell 只注册 qidi，zsh root context 同步 qidi。
+- 验证：cf-pager lib 7075/0/6、workspace check 0 errors；真 exe 相对 cwd headless 返回 `CWD_FIX_OK`；source completion 后 `complete -p qidi` 有结果、`complete -p grok` 无结果。
+- 在位 exe 已替换为 `9e09ab31`，SHA256 `5329228b74acbf813523ddb95fb65f97efe55ed8b1b7482c94096785fe1d99e9`；旧版备份 `target/release/qidi.exe.old-20261126-95afaf78`。
 - 审计说明：魔搭 Pro/Qwen397B 余额不足、seat-audit 402，最终独立审计由主模型异会话执行，模型独立性降级；临时 Kimi 直连 key 验证 200 后触发 429 credit balance low，未继续重试。
 
 ---
