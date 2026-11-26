@@ -3,7 +3,7 @@ pub use crate::headless::OutputFormat;
 use clap::{ArgAction, Parser, Subcommand, ValueHint};
 use clap_complete::Shell;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 /// Top-level commands for the pager binary.
 #[derive(Debug, Clone, Subcommand)]
 pub enum Command {
@@ -804,6 +804,24 @@ fn resolve_bin_name(argv0: Option<&str>) -> &'static str {
     }
 }
 
+/// Resolve a `--cwd` value to an absolute path before it is applied.
+///
+/// Relative paths are joined onto the explicit `base` — the process working
+/// directory captured *before* the chdir — and lexically normalized via
+/// [`std::path::absolute`]. Absolute paths are returned unchanged. Errors
+/// (e.g. a drive-relative path on Windows) propagate with `?`; there is
+/// deliberately no silent fallback: a cwd that cannot be made absolute must
+/// fail the invocation.
+fn resolve_cwd(cwd: Option<PathBuf>, base: &Path) -> anyhow::Result<Option<PathBuf>> {
+    let Some(cwd) = cwd else {
+        return Ok(None);
+    };
+    if cwd.is_absolute() {
+        return Ok(Some(cwd));
+    }
+    Ok(Some(std::path::absolute(base.join(cwd))?))
+}
+
 impl PagerArgs {
     /// Parse CLI arguments and apply `--cwd` if provided.
     pub fn parse_and_apply_cwd() -> anyhow::Result<Self> {
@@ -815,10 +833,21 @@ impl PagerArgs {
         if let Some(file) = args.debug_file.take() {
             args.debug_file = Some(std::path::absolute(&file).unwrap_or(file));
         }
-        if let Some(ref cwd) = args.cwd {
-            std::env::set_current_dir(cwd).map_err(|e| {
-                anyhow::anyhow!("Failed to set working directory to {:?}: {}", cwd, e)
+        // Resolve `--cwd` against the *original* working directory and write the
+        // absolute form back into `args.cwd` before changing into it. Headless
+        // later canonicalizes `args.cwd`; handing it a relative path here would
+        // re-apply it after the chdir and fail with `os error 3`.
+        if args.cwd.is_some() {
+            let base = std::env::current_dir().map_err(|e| {
+                anyhow::anyhow!("Failed to determine current working directory: {}", e)
             })?;
+            let resolved = resolve_cwd(args.cwd.take(), &base)?;
+            if let Some(cwd) = resolved.as_deref() {
+                std::env::set_current_dir(cwd).map_err(|e| {
+                    anyhow::anyhow!("Failed to set working directory to {:?}: {}", cwd, e)
+                })?;
+            }
+            args.cwd = resolved;
         }
         Ok(args)
     }
@@ -1323,5 +1352,58 @@ mod tests {
         );
         let none = parse_headless(&[]);
         assert!(none.grok_ws_url.is_none() && none.grok_ws_origin.is_none());
+    }
+
+    /// Regression: a relative `--cwd` used to be applied twice — chdir in
+    /// `parse_and_apply_cwd`, then `dunce::canonicalize(<relative>)` in
+    /// headless *after* the chdir (→ `os error 3`). The pure resolver must
+    /// normalize against the explicit base. Touches no process state.
+    #[test]
+    fn resolve_cwd_makes_relative_absolute_against_base() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let rel = PathBuf::from("sub").join("dir");
+        std::fs::create_dir_all(tmp.path().join(&rel)).expect("create rel dir");
+        let resolved = resolve_cwd(Some(rel.clone()), tmp.path())
+            .expect("relative --cwd must resolve")
+            .expect("relative --cwd must yield Some");
+        assert!(resolved.is_absolute(), "got non-absolute {resolved:?}");
+        assert_eq!(
+            dunce::canonicalize(&resolved).expect("canonicalize resolved"),
+            dunce::canonicalize(tmp.path().join(&rel)).expect("canonicalize base.join(rel)"),
+            "resolved cwd must equal base.join(rel) after canonicalization"
+        );
+    }
+
+    /// An absolute `--cwd` is already usable by callers; it must come back
+    /// unchanged rather than being re-derived from the base.
+    #[test]
+    fn resolve_cwd_keeps_absolute_unchanged() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let abs = std::path::absolute(tmp.path()).expect("absolute dir");
+        let resolved = resolve_cwd(Some(abs.clone()), Path::new("ignored-base"))
+            .expect("absolute --cwd must resolve")
+            .expect("absolute --cwd must yield Some");
+        assert_eq!(resolved, abs);
+    }
+
+    /// No `--cwd` stays absent.
+    #[test]
+    fn resolve_cwd_passes_none_through() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        assert_eq!(resolve_cwd(None, tmp.path()).expect("no --cwd"), None);
+    }
+
+    /// A missing target still gets through `absolute` (purely lexical; no
+    /// filesystem access). Existence is enforced by `set_current_dir`, which
+    /// keeps the existing `Failed to set working directory to ...` semantics.
+    #[test]
+    fn resolve_cwd_absolute_succeeds_for_missing_path() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let missing = PathBuf::from("qidi-cwd-missing-dir");
+        let resolved = resolve_cwd(Some(missing.clone()), tmp.path())
+            .expect("absolute must not stat the path")
+            .expect("missing --cwd must still yield Some");
+        assert!(resolved.is_absolute(), "got non-absolute {resolved:?}");
+        assert!(resolved.ends_with(&missing), "got {resolved:?}");
     }
 }
