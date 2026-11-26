@@ -336,7 +336,9 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 全量 cf-tools 在 `QIDI_SHELL=bash` 下 2812 passed / 14 failed / 7 ignored；其中 12 项为既有 terminal/bash-streaming 环境失败，另 2 项 capture 测试去掉 `QIDI_SHELL` 覆盖后隔离重跑均通过，terminal 测试族默认 shell 为 46/0/6，无新增回归。
 - 独立审计：R1 首轮 REJECT → 返工后 ACCEPT；R2 复审 **WARN（无阻断）**。唯一 WARN 为部分 R1 旧断言仍缺失败消息；另记录 1 条当前 40k 固定预算下不可达的极小预算 fallback 旁路，留待预算参数化前收口。
 - 审计教训已补入 `docs/audit-rubrics/RUBRICS.md` R-037：压缩/截断/fallback 必须逐分支保留省略标记与 retained locator，并与正常渲染共用字节硬上限。
-- 当前 B2 已在工作区完成并通过回归；release exe 尚未重编，E1 对照/处理臂尚未运行。
+- 当前 B2 已在工作区完成并通过回归；release exe 已重编并替换在位：`qidi 0.1.220-alpha.4 (5f6dd1eb)`，SHA256 `b6e70d32f3b3005992dea46e487738db807a4495396552609eed3bf6bad8fa21`；旧版备份 `target/release/qidi.exe.old-20261126-9e09ab31`，E1 control 副本 `C:/qidi-e1-control-9e09ab31.exe`（SHA256 `5329228b74acbf813523ddb95fb65f97efe55ed8b1b7482c94096785fe1d99e9`）。
+- 新 exe 子代理探针：CLI/headless PONG PASS；terminal receipt PASS（exit=7、64hex capture/retained hash、error window、retained file、UTF-8、prompt/CCO 同文，receipt 6817 bytes）；文件写/读/Grep/后台 bash/wait PASS。
+- 空间收尾：删除本次测试生成的 `G:\qidicode\target\debug`（89,040,423,561 bytes）后 G 盘恢复约 83GB 可用；删除 `C:\qidi-cfshell-test\debug\incremental`（36GB）后 C 盘约 30GB 可用。后续构建默认使用 C 盘 target，禁止再把大体量 debug 产物留在 G 盘。
 
 ---
 
