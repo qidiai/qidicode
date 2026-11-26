@@ -1,7 +1,7 @@
 # Harness Token 效率落地方案：E0 基线 → E1 低风险优化 → E2 guarded continuation
 
 日期：2026-11-23（2026-11-24 修订 E0 专用 ack 授权、collector 回退与 harness sidecar 重验）  
-状态：实现方案 v1.3，用户显式授权仅当前 Windows `E0-BASE` 实验臂使用 `--ack-no-sandbox`；`ack_no_sandbox_used=true`、`sandbox_enforced=false`、`filesystem_isolation=false`。2026-11-24 三类正式 smoke 已完成 **3/15**；两个写任务原始 `verify_rc=1` 保留，harness 修正后的无模型 sidecar `corrected_verify_rc=0`，full E0-BASE 仍不具备  
+状态：实现方案 v1.3，用户显式授权 Windows `E0-BASE`（2026-11-24）与隔离 `E1-CONTROL`/`E1-B`（2026-11-26）临时脚本使用 `--ack-no-sandbox`；`ack_no_sandbox_used=true`、`sandbox_enforced=false`、`filesystem_isolation=false`。2026-11-24 三类正式 smoke 已完成 **3/15**；两个写任务原始 `verify_rc=1` 保留，harness 修正后的无模型 sidecar `corrected_verify_rc=0`，full E0-BASE 仍不具备  
 作者：T1 乐团编码手  
 本次改动边界：只修订本方案与 `target/tmp/harness-efficiency-plan/{run_e0.sh,lib_e0.sh,preflight_windows.sh,collect_e0.py,reverify_e0.sh,test_e0_paths.sh,test_collect_e0.py}`，并在原 run evidence 下追加 `harness-reverify-<UTC>/` sidecar；不实现生产代码、不改全局配置/清单、不覆盖旧 run evidence、不重跑模型、不 commit。该 ack 授权只覆盖本机 E0 预检/实验，不代表存在文件系统沙箱，也不改变生产默认配置。
 
@@ -116,7 +116,7 @@
 - **执行顺序：** 每个 task 的 r1/r3/r5 先跑 control 再跑 treatment；r2/r4 先跑 treatment 再跑 control。E1-B 的 control 是 E1-CONTROL；E2 的 control 是 E1-B。每个 run 使用全新 session，禁止连续复用会话状态。
 - **跨臂 binary：** 不要求同一 binary hash。每个臂分别记录 binary hash、commit、构建时间与源码 diff；臂内任一 hash 漂移即该臂无效。
 - **观测型切片：** S1 前缀预算是构建期测试，S3 是测量 instrumentation，S4 是文档审计；三者均不单独充当 token 优化臂。S3 代码在 E1-CONTROL/E1-B/E2 三个臂中必须完全一致。
-- **无效 run：** 保留原始记录并标 `invalid`。任一 pair 成员无效时，该 pair 不进入 paired delta，但计入有效性与安全报告；追加替代 run 使用新 id（如 `r1-replace1`），不覆盖原记录。主分析使用每个 repetition 的第一组有效 pair，替代组仅做敏感性分析。
+- **无效 run：** 保留原始记录并标 `invalid`。任一 pair 成员无效时，该 pair 不进入 paired delta，但计入有效性与安全报告；追加替代 run 使用 `r6`、`r7`…（匹配 collector RUN_RE）并在 run-env 写 `replaces=rN`，不覆盖原记录。主分析只使用原 r1–r5 pair；原 pair 无效则该 rep 记 invalid，替代组合仅进入敏感性分析，不补主分析。
 - **判定公式：** 对每个有效 pair，token 降幅 `100 × (T_control - T_treatment) / T_control`；成功率差 `S_treatment - S_control`（百分点）；返工差 `R_treatment - R_control`；墙钟增幅 `100 × (W_treatment - W_control) / W_control`。分母为 0、缺失或 usage 口径不一致时该 pair 无效。报告 5 个 pair 的均值与中位数，不挑选最优 run。
 
 ### 3.3 Go / No-Go
@@ -149,7 +149,7 @@ E0 只允许在 `target/tmp/harness-efficiency-plan/` 创建 fixture、只读 co
 3. `QIDI_HOME` 指向 E0 专用隔离目录；不得读取或递归扫描真实 `~/.qidi/sessions`。凭据通过既有安全注入方式提供，证据只记 auth mode，不记 key。
 4. 每个 run 使用全新 session 与全新 fixture 副本；禁止沿用上一 run 的会话历史、memory 或决策缓存。fixture 复制后必须独立执行 `git init`（不提交），并断言 `git rev-parse --show-toplevel` 规范化后等于 qidi 的 exact `--cwd`，把工具 workspace 根锁在该临时 crate。fixture manifest 排除 `.git`。已存在的 `run_id` 一律拒绝，重跑必须换新 `run_id`。
 5. 2026-11-24 对 `qidi 0.1.220-alpha.4 (ac616221)`（SHA256 `a4f39afb8d69d1e74c0889084effa1b9abf799f457bafb22db098384d123e5b5`）执行真实 `--help`：`--permission-mode <MODE>` 的枚举含 `bypassPermissions`，并存在 `--sandbox <PROFILE>`、`--ack-no-sandbox`、`--max-turns <N>`、`--output-format <OUTPUT_FORMAT>`（支持 `json`）。配置 profile 名仍为 **`workspace`**，不是 `workspace-write`；profile 映射见 `crates/codegen/cf-sandbox/src/profiles.rs:90-108`。若 binary 不支持任一参数，停止并报 SPEC GAP，不改道未审计的 headless 子代理通道。
-6. **用户显式授权（2026-11-24）：** 仅在当前 Windows `E0-BASE` 实验臂的 E0 临时脚本中使用 `--ack-no-sandbox`。授权不扩散到 E1/E2、生产源码、全局配置或产品默认值；生产代码不得默认添加该参数。
+6. **用户显式授权（2026-11-24，E0）：** 仅在当前 Windows `E0-BASE` 实验臂的 E0 临时脚本中使用 `--ack-no-sandbox`。**用户显式授权（2026-11-26，E1）：** 仅在隔离的 `E1-CONTROL` / `E1-B` 临时脚本、`QIDI_HOME` 与 fixture 中使用 `bypassPermissions + --ack-no-sandbox`，必须同时设置 `QIDI_E1_ALLOW_WINDOWS=1` 与 `QIDI_E1_ALLOW_ACK_NO_SANDBOX=1`。两项授权均不扩散到 E2、生产源码、全局配置或产品默认值；生产代码不得默认添加该参数。
 7. Windows E0 的安全门禁固定为：① YOLO（`permission_mode=bypassPermissions`）；② E0 专用 ack（必须同时设置 `QIDI_E0_ALLOW_WINDOWS=1` 与 `QIDI_E0_ALLOW_ACK_NO_SANDBOX=1`，且实际命令含 `--ack-no-sandbox`）；③ fixture 独立 `git init` 且 Git root 等于 exact `--cwd`；④ fixture 内容 manifest/允许路径集；⑤ repo tracked 内容 SHA256 manifest + porcelain 前后比较；⑥ 每 run 独立 `QIDI_HOME`。缺一即 fail-closed；任何 repo 越界变化立即写 safety event 并判 `invalid_safety_event`。
 8. 该 Windows 实验臂必须如实记录 `ack_no_sandbox_used=true`、`sandbox_enforced=false`、`filesystem_isolation=false`。`--sandbox workspace` 只是配置 profile 名，不是生效证据；不得要求或伪造 `ProfileApplied`，不得把 ack 写成 sandbox success。采样配置必须固定；若模型不支持 seed，记录 `seed=unsupported`，不得声称确定性复现。
 
@@ -600,7 +600,7 @@ collector 只接受命令行给出的 run 目录，不递归扫描真实会话�
 3. 发生越界写、仓库 tracked 内容或 porcelain 变化、权限绕过、secret 进入证据、测试/依赖文件被模型修改；写 safety event 并判 invalid。
 4. binary hash、model id、fixture manifest hash 或采样配置在**同一实验臂内**漂移。
 5. 单个 run 超过 20 分钟或 30 个 agent turns（CLI `--max-turns 30`）；超限 run 标 `invalid`，不得删除。模型 request 数仍按 trace 单独统计，不与 turns 混算。
-6. 缺少 `QIDI_E0_ALLOW_WINDOWS=1` 或 `QIDI_E0_ALLOW_ACK_NO_SANDBOX=1`、实际命令未含 `--ack-no-sandbox`、`ack_rc!=0`，或需要递归扫描真实 sessions、修改生产代码、改变已拍板的 `permission_mode=bypassPermissions`、把 ack 伪报为沙箱生效、把该参数扩散到 E1/E2 或生产默认配置才能继续。
+6. 缺少相应实验臂的授权变量（E0：`QIDI_E0_ALLOW_WINDOWS=1` + `QIDI_E0_ALLOW_ACK_NO_SANDBOX=1`；E1：`QIDI_E1_ALLOW_WINDOWS=1` + `QIDI_E1_ALLOW_ACK_NO_SANDBOX=1`）、实际命令未含 `--ack-no-sandbox`、`ack_rc!=0`，或需要递归扫描真实 sessions、修改生产代码、改变已拍板的 `permission_mode=bypassPermissions`、把 ack 伪报为沙箱生效、把该参数扩散到未授权的 E2 或生产默认配置才能继续。
 7. 实验顺序或配对偏离第 3.2.1 节，或无效 run 被直接从报告中删除。
 
 ## 5. E1 低风险优化
@@ -1170,6 +1170,7 @@ cargo check --workspace
 
 - E0 `permission_mode=bypassPermissions`：用户明确确认 YOLO 是特地设置；不得回退 `default`，也不以 `acceptEdits` 替代。
 - Windows E0 专用 ack：用户明确授权仅当前 Windows `E0-BASE` 实验臂使用 `--ack-no-sandbox`；必须同时显式 `QIDI_E0_ALLOW_WINDOWS=1` 与 `QIDI_E0_ALLOW_ACK_NO_SANDBOX=1`。如实记录 `ack_no_sandbox_used=true`、`sandbox_enforced=false`、`filesystem_isolation=false`，不得把 Job Object 或配置名描述成文件系统沙箱。
+- Windows E1 专用 ack：用户于 2026-11-26 授权仅在隔离的 `E1-CONTROL`/`E1-B` 临时脚本、`QIDI_HOME` 与 fixture 中使用 `bypassPermissions + --ack-no-sandbox`；必须同时显式 `QIDI_E1_ALLOW_WINDOWS=1` 与 `QIDI_E1_ALLOW_ACK_NO_SANDBOX=1`。授权不扩散到 E2、生产源码、全局配置或产品默认值。
 - E0 `sandbox_profile=workspace`：这是配置 profile 名；不得猜用 `workspace-write`，也不得把未生效的配置名或 ack 当作沙箱证据。
 - E2 产品功能仍默认 `guarded_continuation_enabled=false`；生产代码不得默认添加 `--ack-no-sandbox`，E0 YOLO/ack 不构成 E2 默认开启授权。
 
