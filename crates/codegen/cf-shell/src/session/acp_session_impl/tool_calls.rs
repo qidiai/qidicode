@@ -2165,7 +2165,11 @@ impl SessionActor {
         use cf_tools::util::git_detect;
         match &result.output {
             cf_tools::types::output::ToolOutput::Bash(b) if b.exit_code == 0 => {
-                let Some(ops) = git_detect::detect_git_ops(&b.command, &b.output_for_prompt) else {
+                // Detect over the normalized original output: a compact receipt
+                // may have replaced `output_for_prompt` and omitted the text
+                // that carries the commit/PR signals.
+                let Some(ops) = git_detect::detect_git_ops(&b.command, &b.text_for_detection())
+                else {
                     return;
                 };
                 if ops.committed {

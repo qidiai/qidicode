@@ -482,6 +482,26 @@ impl BashOutput {
         let stripped = strip_str(raw);
         soft_wrap_lines(&stripped, DEFAULT_SOFT_WRAP_WIDTH)
     }
+
+    /// Text the Git/PR signal detectors must run over.
+    ///
+    /// With a structured receipt present, [`Self::output_for_prompt`] is the
+    /// compact receipt (or its fallback) and may omit the raw output entirely;
+    /// running detection over it would silently drop commit/PR signals. This
+    /// returns the normalized **original** output instead, rebuilt from
+    /// [`Self::output`] with the same normalization used for the prompt track.
+    ///
+    /// Legacy payloads (`receipt == None`) are returned borrowed and unchanged.
+    /// This text is for detection only and is never fed back into the model
+    /// prompt.
+    pub fn text_for_detection(&self) -> std::borrow::Cow<'_, str> {
+        match &self.receipt {
+            None => std::borrow::Cow::Borrowed(self.output_for_prompt.as_str()),
+            Some(_) => std::borrow::Cow::Owned(Self::make_output_for_prompt(
+                &String::from_utf8_lossy(&self.output),
+            )),
+        }
+    }
 }
 /// Output when a background task is started (matches the vendor-compat XML format)
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1343,6 +1363,95 @@ mod tests {
     use serde_json::json;
     use cf_tool_types::KillTaskResult;
     use cf_tool_types::TaskOutputResult;
+
+    fn detection_fixture(receipt: Option<crate::computer::types::TerminalReceipt>) -> BashOutput {
+        let raw = "before\u{1b}[31mRED\u{1b}[0m https://github.com/o/r/pull/7\n";
+        BashOutput {
+            output: raw.as_bytes().to_vec(),
+            output_for_prompt: "[terminal report]\nstatus | mode=report\n".to_string(),
+            exit_code: 0,
+            command: "gh pr create --fill".to_string(),
+            truncated: false,
+            signal: None,
+            timed_out: false,
+            description: None,
+            current_dir: "/tmp".to_string(),
+            output_file: "/tmp/out.log".to_string(),
+            total_bytes: raw.len(),
+            output_delta: None,
+            was_bare_echo: false,
+            receipt,
+        }
+    }
+
+    fn dummy_receipt() -> crate::computer::types::TerminalReceipt {
+        crate::computer::types::TerminalReceipt {
+            capture: crate::computer::types::TerminalCaptureSummary {
+                capture_hash: None,
+                capture_bytes: 0,
+                capture_complete: true,
+                capture_incomplete_reason: None,
+                retained_file_hash: None,
+                retained_bytes: None,
+                evidence_incomplete: false,
+                evidence_incomplete_reasons: vec![],
+                omitted_ranges: vec![],
+                error_windows: vec![],
+                error_windows_truncated: false,
+                stream_order: "actor_observed".to_string(),
+            },
+            metadata: crate::computer::types::TerminalReceiptMetadata {
+                task_id: "call-1".to_string(),
+                command_hash: "cmd-hash".to_string(),
+                cwd: "/tmp".to_string(),
+                start_time_unix_ms: 0,
+                end_time_unix_ms: None,
+                owner_session_id: None,
+                pid: None,
+                output_file: "/tmp/out.log".to_string(),
+                total_bytes: 0,
+            },
+            rendered: "[terminal report]\nstatus | mode=report\n".to_string(),
+            render_error_windows_truncated: false,
+        }
+    }
+
+    #[test]
+    fn text_for_detection_without_receipt_is_the_prompt_text() {
+        let bash = detection_fixture(None);
+        let text = bash.text_for_detection();
+        assert!(matches!(text, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(text.as_ref(), bash.output_for_prompt);
+    }
+
+    #[test]
+    fn text_for_detection_with_receipt_rebuilds_normalized_raw_output() {
+        let bash = detection_fixture(Some(dummy_receipt()));
+        let text = bash.text_for_detection();
+        assert!(matches!(text, std::borrow::Cow::Owned(_)));
+        // Rebuilt from `output`, not from the receipt.
+        assert!(!text.contains("[terminal report]"), "{text}");
+        assert!(text.contains("https://github.com/o/r/pull/7"), "{text}");
+        assert!(text.contains("beforeRED"), "ANSI stripped: {text}");
+        assert!(!text.contains('\u{1b}'), "ANSI must be gone");
+        assert_eq!(
+            text.as_ref(),
+            BashOutput::make_output_for_prompt(&String::from_utf8_lossy(&bash.output))
+        );
+        // The prompt track is untouched: detection text never leaks back.
+        assert_eq!(
+            bash.output_for_prompt,
+            bash.receipt.as_ref().unwrap().rendered
+        );
+    }
+
+    #[test]
+    fn text_for_detection_with_receipt_handles_non_utf8_lossily() {
+        let mut bash = detection_fixture(Some(dummy_receipt()));
+        bash.output = vec![b'o', b'k', 0xff, b'\n'];
+        let text = bash.text_for_detection();
+        assert!(text.starts_with("ok\u{fffd}"), "{text}");
+    }
     /// Serialize a ToolOutput to JSON value
     fn to_json(output: ToolOutput) -> serde_json::Value {
         serde_json::to_value(&output).unwrap()
