@@ -552,3 +552,52 @@ S3b-1 已完成，剩余：
 ## 10. 一句话总结
 
 > qidicode 的下一阶段不是“更多 Agent”，而是“更干净的上下文、更确定的执行、更完整的证据”。
+
+---
+
+## 11. 长期 backlog：分阶段温度（Plan 高温 / Execute 低温 / Review 低温）
+
+### 11.1 状态
+
+- **状态**：backlog / CONDITIONAL，暂不实施，不阻塞 E1/E2 主线。
+- **目标**：同一模型按阶段使用不同温度，规划 `0.8`、执行 `0.1`、审查 `0.1`，降低执行随机性，同时保留规划多样性。
+- **原则**：温度只在阶段边界切换；实现可单模型，验证必须独立；是否可信靠测试与审计，不靠温度。
+
+### 11.2 候选方案
+
+- 配置层 MVP：复制 u2-flash 为 `u2-flash-plan` / `u2-flash-exec` / `u2-flash-review` 三个唯一 key，分别设置温度与 `hidden=true`，API key 使用 `env_key`。
+- 原生方案：新增顶层 `[phase_sampling]`，显式定义 `planning_temperature` / `execution_temperature` / `review_temperature`，不使用当前不存在的 `[agent.<name>.sampling]`。
+- 工作流：Planner 高温产出 2～3 个方案 → Critic 低温选方案 → 指挥官批准 → Executor 低温实现 → Reviewer 低温独立审计。
+
+### 11.3 审计结论与硬缺口
+
+两轮独立审计均判定：方向可行，但现网直接实施会静默失效或破坏 E0 数据链。实施前必须闭环：
+
+1. **字段冲突**：cf-log 的 `phase` 是保留闭集；任务阶段必须使用 `task_phase` 并放 ctx，`phase` 保持原值。
+2. **配置 schema**：`[agent.<name>.sampling]` 当前不生效；改用显式顶层 `[phase_sampling]` 并增加未知键校验。
+3. **温度省略语义**：请求 `temperature=None` 会被 client default 填回；去温度回退必须引入 ExplicitOmit 或重建 client/config。
+4. **温度生效证据**：HTTP 200 不代表温度生效；`temperature_effective=true` 只能来自 provider 回显、网关日志或独立探针，客户端不得自证。
+5. **辅助调用隔离**：`/btw`、recap、permission auto-classifier、memory dream、prompt suggest、reasoning summarizer 等不得继承阶段温度；应使用独立 aux client/基础配置。
+6. **模型别名歧义**：同 slug 存在首/末匹配不一致；所有引用必须使用唯一 key，上线前做解析预检。`hidden=true` 别名仅用于 agent-definition pin，不能作为 default/CLI/Task 可见目标。
+7. **E0 两阶段 harness**：当前 E0 只有单 actor；需新增 `E0-PHASE`，定义多 session 证据目录、stage 映射、collector/finalizer 聚合、arm 白名单与启动前强制 PIN 的 binary SHA。
+8. **既有阶段编排**：必须明确与 `PlanModeState`、`GoalPhase`、planner/strategist/skeptic 角色模型的复用或排除关系，避免出现两套 phase 真源。
+9. **成本归因**：成本事件需保留可归因的 `model` / `temperature` / `task_phase`，防止同 slug 别名混淆 A/B 结果。
+10. **实验设计**：15 run 仅作配对 smoke；正式结论使用 30+ 配对 run 或给出检出力说明，只纳入温度确认生效的样本。
+
+### 11.4 重启条件
+
+满足以下全部条件后才升级为正式实施切片：
+
+- provider 侧可证明温度实际生效；
+- plan-v3 已闭环上述 10 项；
+- E0-PHASE 多 session 证据契约与 collector/finalizer 已通过测试；
+- 现有 E0/P0 数据链无回归；
+- E1/E2 主线完成或明确暂停。
+
+### 11.5 非目标
+
+- 不承诺高温一定提升计划质量。
+- 不在本轮更换实现模型。
+- 不把阶段温度应用于辅助任务。
+- 不以 HTTP 200 单独证明温度生效。
+- 不在 schema 未兼容前直接改现网 E0。
