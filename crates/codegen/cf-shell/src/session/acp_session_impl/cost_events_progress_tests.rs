@@ -25,6 +25,7 @@ fn bash_result(command: &str, exit_code: i32) -> ToolRunResult {
             total_bytes: 0,
             output_delta: None,
             was_bare_echo: false,
+            receipt: None,
         }),
         prompt_text: "receipt".to_string(),
         effective_tool_name: None,

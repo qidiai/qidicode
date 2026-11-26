@@ -467,6 +467,13 @@ pub struct BashOutput {
     /// - Model hints (see BareEchoHintState in the bash tool).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub was_bare_echo: bool,
+    /// Structured model-visible receipt (E1-B2). `Some` only for the local
+    /// `qidi_build` foreground path; `None` for ACP/remote, background, and
+    /// older payloads. When `Some`, `rendered` is the single shared source for
+    /// both the prompt track and [`Self::chat_completion_output`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub receipt: Option<crate::computer::types::TerminalReceipt>,
 }
 impl BashOutput {
     /// Compute `output_for_prompt` from raw output string.
@@ -1257,15 +1264,8 @@ impl cf_tool_runtime::ToolOutput for ToolOutput {
 }
 impl cf_tool_runtime::ToolOutput for BashOutput {
     fn chat_completion_output(&self) -> Option<cf_tool_runtime::ToolChatCompletionResponse> {
-        let mut stdout = String::from_utf8_lossy(&self.output).into_owned();
         let mut extra = serde_json::Map::new();
         if self.truncated {
-            let shown = crate::util::truncate::format_bytes(self.output.len());
-            let total = crate::util::truncate::format_bytes(self.total_bytes);
-            stdout.push_str(&format!(
-                "\n[truncated: showing first/last {shown} of {total} - full output at: {}]",
-                self.output_file
-            ));
             extra.insert("truncated".into(), serde_json::Value::Bool(true));
             extra.insert(
                 "total_bytes".into(),
@@ -1278,6 +1278,32 @@ impl cf_tool_runtime::ToolOutput for BashOutput {
                 );
             }
         }
+        // E1-B2: when a structured receipt is present it is the single source
+        // for the CCO stdout — the prompt track and this track share it. We do
+        // NOT append the legacy `[truncated: ...]` annotation in that case
+        // (the receipt already carries its own markers), and we never fall back
+        // to raw output when `rendered` is empty (the caller is required to
+        // build a fallback receipt with an evidence-range marker instead).
+        let stdout = match &self.receipt {
+            Some(receipt) if !receipt.rendered.is_empty() => receipt.rendered.clone(),
+            Some(_) => {
+                "[receipt unavailable: structured receipt was empty; the caller must \
+                 provide a fallback receipt with an evidence-range marker]"
+                    .to_string()
+            }
+            None => {
+                let mut legacy = String::from_utf8_lossy(&self.output).into_owned();
+                if self.truncated {
+                    let shown = crate::util::truncate::format_bytes(self.output.len());
+                    let total = crate::util::truncate::format_bytes(self.total_bytes);
+                    legacy.push_str(&format!(
+                        "\n[truncated: showing first/last {shown} of {total} - full output at: {}]",
+                        self.output_file
+                    ));
+                }
+                legacy
+            }
+        };
         Some(cf_tool_runtime::ToolChatCompletionResponse {
             result: Some(cf_tool_runtime::ToolChatCompletion {
                 sender: "assistant".into(),
@@ -2398,6 +2424,7 @@ mod tests {
             total_bytes: output.len(),
             output_delta: None,
             was_bare_echo: false,
+            receipt: None,
         }
     }
     fn assert_cer(
@@ -2504,6 +2531,123 @@ mod tests {
                 .stderr
                 .is_empty()
         );
+    }
+
+    // ─── E1-B2 receipt: serde compatibility + CCO double-track ─────────────
+
+    fn sample_receipt(rendered: &str) -> crate::computer::types::TerminalReceipt {
+        crate::computer::types::TerminalReceipt {
+            capture: crate::computer::types::TerminalCaptureSummary {
+                capture_hash: Some("cap".into()),
+                capture_bytes: 3,
+                capture_complete: true,
+                capture_incomplete_reason: None,
+                retained_file_hash: Some("ret".into()),
+                retained_bytes: Some(3),
+                evidence_incomplete: false,
+                evidence_incomplete_reasons: vec![],
+                omitted_ranges: vec![],
+                error_windows: vec![],
+                error_windows_truncated: false,
+                stream_order: "actor_observed".into(),
+            },
+            metadata: crate::computer::types::TerminalReceiptMetadata {
+                task_id: "task-1".into(),
+                command_hash: "ch".into(),
+                cwd: "/tmp".into(),
+                start_time_unix_ms: 1,
+                end_time_unix_ms: Some(2),
+                owner_session_id: None,
+                pid: Some(9),
+                output_file: "/tmp/out.log".into(),
+                total_bytes: 3,
+            },
+            rendered: rendered.to_string(),
+            render_error_windows_truncated: false,
+        }
+    }
+
+    #[test]
+    fn bash_output_receipt_none_is_omitted_from_json() {
+        let bash = sample_bash(0, b"hi", false);
+        let json = serde_json::to_value(&bash).unwrap();
+        assert!(
+            !json.as_object().unwrap().contains_key("receipt"),
+            "receipt must not be serialized when None"
+        );
+    }
+
+    #[test]
+    fn bash_output_old_json_without_receipt_deserializes_to_none() {
+        // Legacy payload with no `receipt` key must still deserialize.
+        let legacy = serde_json::json!({
+            "output": [104, 105],
+            "output_for_prompt": "hi",
+            "exit_code": 0,
+            "command": "echo hi",
+            "truncated": false,
+            "signal": null,
+            "timed_out": false,
+            "description": null,
+            "current_dir": "/tmp",
+            "output_file": "",
+            "total_bytes": 2,
+            "output_delta": null,
+            "was_bare_echo": false
+        });
+        let bash: BashOutput = serde_json::from_value(legacy).unwrap();
+        assert!(bash.receipt.is_none());
+        assert_eq!(bash.output_for_prompt, "hi");
+    }
+
+    #[test]
+    fn bash_output_receipt_some_round_trips() {
+        let mut bash = sample_bash(0, b"raw", false);
+        bash.receipt = Some(sample_receipt("rendered text"));
+        let json = serde_json::to_value(&bash).unwrap();
+        assert!(json.as_object().unwrap().contains_key("receipt"));
+        let back: BashOutput = serde_json::from_value(json).unwrap();
+        assert_eq!(back.receipt, bash.receipt);
+    }
+
+    #[test]
+    fn bash_output_cco_uses_receipt_rendered_and_hides_raw() {
+        let mut bash = sample_bash(0, b"RAW_SHOULD_NOT_LEAK", false);
+        bash.truncated = true;
+        bash.total_bytes = 18;
+        bash.output_file = "/tmp/out.log".into();
+        bash.receipt = Some(sample_receipt("RECEIPT_RENDERED_TEXT"));
+        let resp = cf_tool_runtime::ToolOutput::chat_completion_output(&bash).unwrap();
+        let result = resp.result.as_ref().unwrap();
+        let stdout = &result.code_execution_result.as_ref().unwrap().stdout;
+        assert_eq!(stdout, "RECEIPT_RENDERED_TEXT");
+        assert!(!stdout.contains("RAW_SHOULD_NOT_LEAK"), "raw output must not leak");
+        assert!(
+            !stdout.contains("[truncated:"),
+            "legacy truncation annotation must not be appended when receipt is present"
+        );
+        // Structured extras are still emitted.
+        assert_eq!(
+            result.extra.get("truncated"),
+            Some(&serde_json::Value::Bool(true))
+        );
+    }
+
+    #[test]
+    fn bash_output_cco_empty_receipt_does_not_leak_raw() {
+        let mut bash = sample_bash(0, b"RAW_SECRET", false);
+        bash.receipt = Some(sample_receipt(""));
+        let resp = cf_tool_runtime::ToolOutput::chat_completion_output(&bash).unwrap();
+        let stdout = &resp
+            .result
+            .as_ref()
+            .unwrap()
+            .code_execution_result
+            .as_ref()
+            .unwrap()
+            .stdout;
+        assert!(!stdout.contains("RAW_SECRET"), "must not fall back to raw output");
+        assert!(stdout.contains("receipt unavailable"));
     }
     #[test]
     fn bash_tool_output_foreground_delegates_background_skips() {

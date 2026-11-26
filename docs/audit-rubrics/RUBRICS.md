@@ -269,6 +269,7 @@
   外加 `inherited_parent` 字段做结构性判定）。
 - **配套**：写测试时问自己"**这条消息在什么情况下会是假话**"——为假话的每种情况写一个
   `emits_no_notice` 类测试，比多写一个 `emits_notice` 有价值得多。
+- **补充（2026-11-26，E1-B2 terminal receipt 审计）**：凡“压缩/截断/回退”渲染，逐分支问“丢了哪些字节、模型如何知道”。非空内容未完整展示时必须出现机器可判定的省略标记与 retained locator；预算不足必须显式报错或进入带标记 fallback，禁止无标记 head、静默空 section 或直接截断整个 `legacy + marker`。fallback 与正常渲染共用同一字节硬上限，且必须先保留 marker/locator 再压缩正文。验收必须覆盖 `avail <= marker.len()`、整段放不下、fallback 超上限、prompt/CCO 同源四类边界。实证：R1 审计在 `receipt.rs::build_output` 找到两类无标记截断/丢段，在 `fallback_receipt` 找到 40k 上限绕过；R1/R2 返工后补齐。
 
 ### R-038 【门控】验证新构建的行为，必须用新构建去派发；当前会话的 spawn 用的是自己进程里的旧代码
 - **触发**：改了代码 → 重新编译 → 想验证新行为是否生效；尤其是"子代理/spawn 相关"的改动
@@ -303,6 +304,8 @@
 - **实证**：2026-11-23 qidicode symbol 查询 panic——`GraphSymbolBackend` 四个 async 方法直调 `*_blocking`，`CodeIndexStatusReq::execute` 直调 `get_file_count/get_stats`；只修首处会遗漏同级路径。修复后 `cf-workspace --lib` 由指挥官于 2026-11-23 实测 1394 passed / 0 failed / 1 ignored
 
 ## 变更记录
+
+- 2026-11-26：R-037 补充（压缩/截断/fallback 渲染必须逐分支保留省略标记与 retained locator；fallback 与正常渲染共用字节硬上限；极小预算必须显式 Err 或带标记 fallback）——来源：E1-B2 terminal receipt R1/R2 审计返工
 
 - 2026-11-23：新增 R-040（async 路径禁直调同步阻塞 API；Ready 后 current-thread 回归测试 + 同类调用点全枚举）——来源：symbol 查询 Tokio panic 修复，两个回归测试先红后绿，`cf-workspace --lib` 1394/0/1
 

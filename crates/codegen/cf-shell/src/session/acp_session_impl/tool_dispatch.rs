@@ -357,6 +357,7 @@ impl SessionActor {
                 total_bytes: displayed_output.len(),
                 output_delta: None,
                 was_bare_echo: false,
+                receipt: None,
             };
             self.send_update(
                 acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(

@@ -194,6 +194,7 @@ async fn handle_notification(
                 total_bytes: chunk.base.total_bytes,
                 output_delta,
                 was_bare_echo: false,
+                receipt: None,
             });
 
             // Send ACP ToolCallUpdate with InProgress status for TUI streaming

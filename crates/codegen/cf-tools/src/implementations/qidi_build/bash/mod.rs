@@ -21,8 +21,8 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use regex::Regex;
 use cf_config::shell::AmpersandSemantics;
+use regex::Regex;
 
 use crate::DEFAULT_TOOL_OUTPUT_CHARS;
 use crate::computer::types::{ComputerError, TerminalRunRequest};
@@ -41,6 +41,12 @@ use crate::types::resources::{
 };
 use crate::types::template_renderer::TemplateRenderer;
 use crate::types::tool::{ToolKind, ToolNamespace};
+
+pub(crate) mod receipt;
+
+use crate::DEFAULT_TOOL_OUTPUT_BYTES;
+use crate::computer::types::{TerminalCaptureSummary, TerminalReceipt, TerminalReceiptMetadata};
+use receipt::{ReceiptRenderError, render_fallback, render_receipt};
 
 #[derive(thiserror::Error, Debug)]
 pub enum BashError {
@@ -493,6 +499,35 @@ pub(crate) fn format_default_prompt(bash: &BashOutput) -> String {
             None => format!("exit: {}{}", bash.exit_code, annotations(bash)),
         };
         format!("{}\n{}", header, output_str)
+    }
+}
+
+/// Build a fallback [`TerminalReceipt`] when [`render_receipt`] fails
+/// (E1-B2). The legacy default prompt is compressed and combined with a
+/// fallback marker by [`receipt::render_fallback`] (single honest exit: marker
+/// never truncated, dropped legacy bytes declared as `legacy_omitted_bytes`,
+/// error-window previews flagged as omitted). Never an empty summary, never raw
+/// output.
+fn fallback_receipt(
+    bash: &BashOutput,
+    capture: &TerminalCaptureSummary,
+    metadata: &TerminalReceiptMetadata,
+    err: &ReceiptRenderError,
+) -> TerminalReceipt {
+    let legacy = format_default_prompt(bash);
+    let (rendered, render_error_windows_truncated) = render_fallback(
+        &legacy,
+        err,
+        capture,
+        metadata,
+        bash.truncated,
+        DEFAULT_TOOL_OUTPUT_BYTES,
+    );
+    TerminalReceipt {
+        capture: capture.clone(),
+        metadata: metadata.clone(),
+        rendered,
+        render_error_windows_truncated,
     }
 }
 
@@ -2257,8 +2292,9 @@ impl cf_tool_runtime::Tool for BashTool {
                 });
             }
 
+            let normalized_output = BashOutput::make_output_for_prompt(&result.combined_output);
             let mut bash = BashOutput {
-                output_for_prompt: BashOutput::make_output_for_prompt(&result.combined_output),
+                output_for_prompt: normalized_output.clone(),
                 output: result.combined_output.into_bytes(),
                 exit_code: result.exit_code.unwrap_or(-1),
                 command: input.command,
@@ -2271,8 +2307,35 @@ impl cf_tool_runtime::Tool for BashTool {
                 total_bytes: result.total_bytes,
                 output_delta: None,
                 was_bare_echo: false,
+                receipt: None,
             };
-            bash.output_for_prompt = format_default_prompt(&bash);
+            // E1-B2: the local backend fills capture evidence + receipt
+            // metadata. When both are present, the structured receipt becomes
+            // the single source for BOTH the prompt track and the CCO track.
+            // Otherwise we keep the legacy `format_default_prompt` path
+            // byte-for-byte (ACP/remote backends: capture=None).
+            match (&result.capture, &result.receipt_metadata) {
+                (Some(capture), Some(metadata)) => {
+                    let receipt_value = match render_receipt(
+                        &normalized_output,
+                        bash.exit_code,
+                        bash.signal.as_deref(),
+                        bash.timed_out,
+                        bash.truncated,
+                        capture,
+                        metadata,
+                        DEFAULT_TOOL_OUTPUT_BYTES,
+                    ) {
+                        Ok(r) => r,
+                        Err(err) => fallback_receipt(&bash, capture, metadata, &err),
+                    };
+                    bash.output_for_prompt = receipt_value.rendered.clone();
+                    bash.receipt = Some(receipt_value);
+                }
+                _ => {
+                    bash.output_for_prompt = format_default_prompt(&bash);
+                }
+            }
 
             // Bare `echo "<msg>"` usage (common model anti-pattern for "just output something").
             // We tag it for statistics (qidi_build backend) and can surface an educational
@@ -2451,6 +2514,7 @@ mod tests {
                     total_bytes: output.len(),
                     pid: None,
                     capture: None,
+                    receipt_metadata: None,
                 }),
                 bg_task_id: "task-1".to_string(),
                 bg_output_file: PathBuf::from("/tmp/bg.log"),
@@ -2471,6 +2535,7 @@ mod tests {
                     total_bytes: output.len(),
                     pid: None,
                     capture: None,
+                    receipt_metadata: None,
                 }),
                 bg_task_id: "task-1".to_string(),
                 bg_output_file: PathBuf::from("/tmp/bg.log"),
@@ -2501,6 +2566,7 @@ mod tests {
                     total_bytes: 0,
                     pid: None,
                     capture: None,
+                    receipt_metadata: None,
                 }),
                 bg_task_id: task_id.to_string(),
                 bg_output_file: PathBuf::from(format!("/tmp/{}.log", task_id)),
@@ -2514,6 +2580,18 @@ mod tests {
             let mut mock = Self::background_ok(task_id);
             mock.captured_bg_request = captured.clone();
             (mock, captured)
+        }
+
+        /// Mock returning an arbitrary foreground result (used to exercise the
+        /// E1-B2 receipt wiring with capture evidence + metadata).
+        fn from_result(result: TerminalRunResult) -> Self {
+            Self {
+                foreground_result: Ok(result),
+                bg_task_id: "task-1".to_string(),
+                bg_output_file: PathBuf::from("/tmp/bg.log"),
+                bg_error: None,
+                captured_bg_request: CapturedRequest::default(),
+            }
         }
     }
 
@@ -3167,6 +3245,364 @@ mod tests {
         }
     }
 
+    // ─── E1-B2 receipt wiring ───────────────────────────────────────────────
+
+    fn test_capture_summary(output_len: u64) -> TerminalCaptureSummary {
+        TerminalCaptureSummary {
+            capture_hash: Some("capture-layer-hash".to_string()),
+            capture_bytes: output_len,
+            capture_complete: true,
+            capture_incomplete_reason: None,
+            retained_file_hash: Some("retained-layer-hash".to_string()),
+            retained_bytes: Some(output_len),
+            evidence_incomplete: false,
+            evidence_incomplete_reasons: vec![],
+            omitted_ranges: vec![],
+            error_windows: vec![],
+            error_windows_truncated: false,
+            stream_order: "actor_observed".to_string(),
+        }
+    }
+
+    fn test_receipt_metadata() -> TerminalReceiptMetadata {
+        TerminalReceiptMetadata {
+            task_id: "call-receipt".to_string(),
+            command_hash: "cmd-hash".to_string(),
+            cwd: "/tmp".to_string(),
+            start_time_unix_ms: 111,
+            end_time_unix_ms: Some(222),
+            owner_session_id: Some("owner-1".to_string()),
+            pid: Some(7),
+            output_file: "/tmp/test.log".to_string(),
+            total_bytes: 11,
+        }
+    }
+
+    /// Metadata whose four identifying fields are all empty; the renderer
+    /// rejects this as [`ReceiptRenderError::EmptyMetadata`], driving fallback.
+    fn empty_receipt_metadata() -> TerminalReceiptMetadata {
+        TerminalReceiptMetadata {
+            task_id: String::new(),
+            command_hash: String::new(),
+            cwd: String::new(),
+            start_time_unix_ms: 0,
+            end_time_unix_ms: None,
+            owner_session_id: None,
+            pid: None,
+            output_file: String::new(),
+            total_bytes: 0,
+        }
+    }
+
+    fn captured_result(output: &str, exit_code: i32) -> TerminalRunResult {
+        TerminalRunResult {
+            combined_output: output.to_string(),
+            exit_code: Some(exit_code),
+            truncated: false,
+            signal: None,
+            timed_out: false,
+            output_file: PathBuf::from("/tmp/test.log"),
+            total_bytes: output.len(),
+            pid: Some(7),
+            capture: Some(test_capture_summary(output.len() as u64)),
+            receipt_metadata: Some(test_receipt_metadata()),
+        }
+    }
+
+    #[tokio::test]
+    async fn foreground_capture_sets_receipt_and_unifies_prompt_and_cco() {
+        let resources = make_resources(MockTerminal::from_result(captured_result(
+            "hello world\n",
+            0,
+        )));
+        let result = cf_tool_runtime::Tool::run(
+            &BashTool,
+            test_ctx(resources.into_shared()),
+            make_input("echo hello"),
+        )
+        .await
+        .unwrap();
+
+        let BashToolOutput::Foreground(bash) = result else {
+            panic!("expected foreground");
+        };
+        let receipt = bash.receipt.clone().expect("receipt must be Some");
+        // Prompt track == receipt.rendered.
+        assert_eq!(bash.output_for_prompt, receipt.rendered);
+        // to_prompt_format() returns the same text.
+        let prompt = crate::types::output::ToolOutput::Bash(bash.clone()).to_prompt_format();
+        assert_eq!(prompt, receipt.rendered);
+        // CCO track uses the same rendered receipt (structured, not raw).
+        let cco = cf_tool_runtime::ToolOutput::chat_completion_output(&bash)
+            .expect("cco present")
+            .result
+            .expect("result")
+            .code_execution_result
+            .expect("code result")
+            .stdout;
+        assert_eq!(cco, receipt.rendered);
+        // And the rendered text carries the structured markers.
+        assert!(receipt.rendered.contains("[terminal receipt]"));
+        assert!(receipt.rendered.contains("task_id: call-receipt"));
+    }
+
+    #[tokio::test]
+    async fn foreground_without_capture_uses_legacy_prompt_and_no_receipt() {
+        let resources = make_resources(MockTerminal::success("legacy\n", 0));
+        let result = cf_tool_runtime::Tool::run(
+            &BashTool,
+            test_ctx(resources.into_shared()),
+            make_input("echo legacy"),
+        )
+        .await
+        .unwrap();
+        let BashToolOutput::Foreground(bash) = result else {
+            panic!("expected foreground");
+        };
+        assert!(bash.receipt.is_none(), "no receipt without capture");
+        // Legacy default prompt: single `exit:` header + the output body.
+        assert_eq!(bash.output_for_prompt, "exit: 0\nlegacy\n");
+        assert!(bash.output_for_prompt.starts_with("exit: 0"));
+    }
+
+    #[test]
+    fn fallback_receipt_has_evidence_range_marker() {
+        // Build `bash` the way `BashTool::run` does *before* applying the
+        // renderer (output_for_prompt = normalized, unformatted), so the
+        // fallback's legacy prompt has a single `exit:` header.
+        let bash = BashOutput {
+            output: b"legacy output\n".to_vec(),
+            output_for_prompt: BashOutput::make_output_for_prompt("legacy output\n"),
+            exit_code: 0,
+            command: "echo".to_string(),
+            truncated: true,
+            signal: None,
+            timed_out: false,
+            description: None,
+            current_dir: "/tmp".to_string(),
+            output_file: "/tmp/out.log".to_string(),
+            total_bytes: 14,
+            output_delta: None,
+            was_bare_echo: false,
+            receipt: None,
+        };
+        let mut capture = test_capture_summary(14);
+        capture.capture_complete = false;
+        let metadata = test_receipt_metadata();
+        let err = ReceiptRenderError::BudgetTooSmall {
+            required: 9999,
+            budget: 10,
+        };
+        let receipt = fallback_receipt(&bash, &capture, &metadata, &err);
+        let r = &receipt.rendered;
+        // Legacy prompt preserved (single header) …
+        assert!(r.starts_with("exit: 0"), "{r}");
+        assert_eq!(r.matches("exit: 0").count(), 1, "single legacy header: {r}");
+        // … plus an evidence-range fallback marker carrying all required facts.
+        assert!(r.contains("receipt fallback"), "{r}");
+        assert!(r.contains("budget too small"), "{r}");
+        assert!(r.contains("capture_complete=false"), "{r}");
+        // The marker's retained_file is the metadata's output_file.
+        assert!(r.contains("retained_file=/tmp/test.log"), "{r}");
+        assert!(r.contains("truncated=true"), "{r}");
+    }
+
+    #[test]
+    fn fallback_receipt_caps_over_40k_keeps_markers_and_omission() {
+        // Legacy prompt far exceeds the hard cap (100k of body).
+        let big = "A".repeat(100_000);
+        let bash = BashOutput {
+            output: big.clone().into_bytes(),
+            output_for_prompt: BashOutput::make_output_for_prompt(&big),
+            exit_code: 0,
+            command: "cat big".to_string(),
+            truncated: false,
+            signal: None,
+            timed_out: false,
+            description: None,
+            current_dir: "/tmp".to_string(),
+            output_file: "/tmp/out.log".to_string(),
+            total_bytes: big.len(),
+            output_delta: None,
+            was_bare_echo: false,
+            receipt: None,
+        };
+        let metadata = test_receipt_metadata();
+        let err = ReceiptRenderError::BudgetTooSmall {
+            required: 9999,
+            budget: 10,
+        };
+        let receipt = fallback_receipt(&bash, &test_capture_summary(0), &metadata, &err);
+        let r = &receipt.rendered;
+        // Hard 40k cap honoured.
+        assert!(
+            r.len() <= crate::DEFAULT_TOOL_OUTPUT_BYTES,
+            "fallback {} exceeds cap {}",
+            r.len(),
+            crate::DEFAULT_TOOL_OUTPUT_BYTES
+        );
+        // Legacy prompt is a UTF-8-safe prefix (still the exit header).
+        assert!(r.starts_with("exit: 0"), "{r}");
+        // Full fallback marker + retained locator survive.
+        assert!(r.contains("receipt fallback"), "{r}");
+        assert!(r.contains("retained_file=/tmp/test.log"), "{r}");
+        assert!(r.contains("truncated=false"), "{r}");
+        // Compressed legacy bytes are declared with an explicit byte count.
+        assert!(
+            r.contains("legacy_omitted_bytes="),
+            "legacy_omitted_bytes key required: {r}"
+        );
+        assert!(
+            !r.contains("legacy_omitted_bytes=0"),
+            "an over-40k legacy prompt must declare a non-zero omission: {r}"
+        );
+    }
+
+    #[tokio::test]
+    async fn foreground_empty_metadata_falls_back_same_source_no_raw_leak() {
+        // capture=Some + metadata present but empty -> EmptyMetadata -> fallback.
+        let raw = "\u{1b}[31mRAW_SECRET\u{1b}[0m\n";
+        let result = TerminalRunResult {
+            combined_output: raw.to_string(),
+            exit_code: Some(0),
+            truncated: false,
+            signal: None,
+            timed_out: false,
+            output_file: PathBuf::from("/tmp/test.log"),
+            total_bytes: raw.len(),
+            pid: Some(7),
+            capture: Some(test_capture_summary(raw.len() as u64)),
+            receipt_metadata: Some(empty_receipt_metadata()),
+        };
+        let resources = make_resources(MockTerminal::from_result(result));
+        let out = cf_tool_runtime::Tool::run(
+            &BashTool,
+            test_ctx(resources.into_shared()),
+            make_input("echo raw"),
+        )
+        .await
+        .unwrap();
+        let BashToolOutput::Foreground(bash) = out else {
+            panic!("expected foreground");
+        };
+        let receipt = bash.receipt.clone().expect("fallback receipt must be Some");
+        // Prompt track == receipt.rendered.
+        assert_eq!(bash.output_for_prompt, receipt.rendered);
+        // CCO track uses the exact same text.
+        let cco = cf_tool_runtime::ToolOutput::chat_completion_output(&bash)
+            .expect("cco present")
+            .result
+            .expect("result")
+            .code_execution_result
+            .expect("code result")
+            .stdout;
+        assert_eq!(cco, receipt.rendered);
+        // Fallback marker + the EmptyMetadata reason are visible.
+        assert!(
+            receipt.rendered.contains("receipt fallback"),
+            "{}",
+            receipt.rendered
+        );
+        assert!(
+            receipt.rendered.contains("receipt metadata is empty"),
+            "{}",
+            receipt.rendered
+        );
+        // No raw (un-normalized) ANSI bytes leak into the model-visible text.
+        assert!(
+            !receipt.rendered.contains('\u{1b}'),
+            "raw escape bytes leaked: {:?}",
+            receipt.rendered
+        );
+    }
+
+    #[tokio::test]
+    async fn foreground_over_40k_legacy_fallback_caps_and_keeps_markers() {
+        // R2 N7: end-to-end fallback with >40k legacy output. An extreme
+        // `retained_file` path (60k) forces `render_receipt` to report
+        // BudgetTooSmall, driving the fallback (and its compact-locator branch).
+        let ansi = "\u{1b}[31m";
+        let body = format!("{ansi}{}\u{1b}[0m", "A".repeat(60_000));
+        let mut metadata = test_receipt_metadata();
+        metadata.output_file = "/tmp/".repeat(12_000); // ~60k path
+        let full_path = metadata.output_file.clone();
+        let result = TerminalRunResult {
+            combined_output: body.clone(),
+            exit_code: Some(0),
+            truncated: false,
+            signal: None,
+            timed_out: false,
+            output_file: PathBuf::from("/tmp/test.log"),
+            total_bytes: body.len(),
+            pid: Some(7),
+            capture: Some(test_capture_summary(body.len() as u64)),
+            receipt_metadata: Some(metadata),
+        };
+        let resources = make_resources(MockTerminal::from_result(result));
+        let out = cf_tool_runtime::Tool::run(
+            &BashTool,
+            test_ctx(resources.into_shared()),
+            make_input("cat big"),
+        )
+        .await
+        .unwrap();
+        let BashToolOutput::Foreground(bash) = out else {
+            panic!("expected foreground");
+        };
+        let receipt = bash.receipt.clone().expect("fallback receipt must be Some");
+        // Prompt track == receipt.rendered.
+        assert_eq!(
+            bash.output_for_prompt, receipt.rendered,
+            "prompt track must equal receipt.rendered"
+        );
+        // CCO track uses the exact same text.
+        let cco = cf_tool_runtime::ToolOutput::chat_completion_output(&bash)
+            .expect("cco present")
+            .result
+            .expect("result")
+            .code_execution_result
+            .expect("code result")
+            .stdout;
+        assert_eq!(cco, receipt.rendered, "CCO must equal receipt.rendered");
+        // Hard cap honoured.
+        assert!(
+            receipt.rendered.len() <= crate::DEFAULT_TOOL_OUTPUT_BYTES,
+            "fallback {} exceeds cap {}",
+            receipt.rendered.len(),
+            crate::DEFAULT_TOOL_OUTPUT_BYTES
+        );
+        // Fallback marker + retained locator + legacy omission amount present.
+        assert!(
+            receipt.rendered.contains("receipt fallback"),
+            "fallback marker required: {}",
+            &receipt.rendered[..receipt.rendered.len().min(200)]
+        );
+        assert!(
+            receipt.rendered.contains("retained_file="),
+            "retained locator key required"
+        );
+        assert!(
+            receipt.rendered.contains("legacy_omitted_bytes=")
+                && !receipt.rendered.contains("legacy_omitted_bytes=0"),
+            "non-zero legacy_omitted_bytes required"
+        );
+        // The extreme path is shortened, and the marker says so.
+        assert!(
+            receipt.rendered.contains("locator_truncated=true"),
+            "shortened locator must be flagged"
+        );
+        // Full path preserved in the structured metadata (not lost by shortening).
+        assert_eq!(
+            receipt.metadata.output_file, full_path,
+            "full retained path must remain in metadata"
+        );
+        // No raw ANSI leakage.
+        assert!(
+            !receipt.rendered.contains('\u{1b}'),
+            "raw escape bytes leaked into model-visible text"
+        );
+    }
+
     #[tokio::test]
     async fn foreground_command_timeout() {
         let resources = make_resources(MockTerminal::timed_out("partial output"));
@@ -3531,6 +3967,7 @@ mod tests {
             total_bytes: output.len(),
             output_delta: None,
             was_bare_echo: false,
+            receipt: None,
         };
         bash.output_for_prompt = format_default_prompt(&bash);
         bash

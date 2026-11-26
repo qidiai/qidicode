@@ -326,6 +326,18 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 当前仅完成 B1 证据核心；B2 模型可见 receipt 压缩/渲染尚未实现，release exe 尚未重编。
 - 审计说明：魔搭 Pro/Qwen397B 余额不足、seat-audit 402，最终独立审计由主模型异会话执行，模型独立性降级；临时 Kimi 直连 key 验证 200 后触发 429 credit balance low，未继续重试。
 
+### 2.20 E1-B2：模型可见 terminal receipt
+
+- 新增 `TerminalReceiptMetadata` / `TerminalReceipt`，local terminal 回填 task_id、command_hash、cwd、起止时间、owner、pid、output_file、total_bytes；ACP/remote backend 保持 `None`。
+- 新增 `receipt.rs`：状态头 → capture/retained 证据 → 错误窗口元数据/preview → output head/tail；`rendered` 硬上限 `DEFAULT_TOOL_OUTPUT_BYTES`（40_000 bytes），UTF-8 安全，prompt 与 CCO 共用同一 receipt。
+- R1 审计阻断项已修：极小预算不再返回无标记 head/静默空 section；预算不足显式 `BudgetTooSmall`；fallback 同样受 40k 上限约束并保留 marker、retained locator 与 legacy 省略量。
+- R2 低风险硬化：完整输出优先判定；移除最终静默截断；fallback 下沉到 `receipt.rs` 并复用 UTF-8 helper；窗口非空时 fallback 文本与 `render_error_windows_truncated` 一致；清理重复 preview 计算与死常量；补 >40k E2E fallback、非 KillReason signal、RetainedFileMissing、首/尾/跨边界错误窗口测试。
+- 验证：receipt **38/0/0**；types::output **79/0/0**；bash tests（跳过 4 项既有 `bash_streaming_progress*` 环境失败）**138/0/0**；terminal tests（默认 shell）**46/0/6 ignored**；`cargo check -p cf-tools -p cf-shell` 0 errors；`cargo check --workspace --tests` 0 errors。
+- 全量 cf-tools 在 `QIDI_SHELL=bash` 下 2812 passed / 14 failed / 7 ignored；其中 12 项为既有 terminal/bash-streaming 环境失败，另 2 项 capture 测试去掉 `QIDI_SHELL` 覆盖后隔离重跑均通过，terminal 测试族默认 shell 为 46/0/6，无新增回归。
+- 独立审计：R1 首轮 REJECT → 返工后 ACCEPT；R2 复审 **WARN（无阻断）**。唯一 WARN 为部分 R1 旧断言仍缺失败消息；另记录 1 条当前 40k 固定预算下不可达的极小预算 fallback 旁路，留待预算参数化前收口。
+- 审计教训已补入 `docs/audit-rubrics/RUBRICS.md` R-037：压缩/截断/fallback 必须逐分支保留省略标记与 retained locator，并与正常渲染共用字节硬上限。
+- 当前 B2 已在工作区完成并通过回归；release exe 尚未重编，E1 对照/处理臂尚未运行。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则
@@ -509,7 +521,7 @@ S3b-1 已完成，剩余：
 
 - fallback / rework 事件；
 - compaction 关联；
-- terminal receipt 证据；
+- terminal receipt 证据（B1/B2 已完成，待 release exe 与 E1 臂验证）；
 - final 任务成本聚合。
 
 ---
@@ -528,7 +540,7 @@ S3b-1 已完成，剩余：
 
 1. fallback / rework；
 2. compaction task/parent/observation 关联；
-3. terminal capture hash 与 truncated receipt；
+3. terminal capture hash 与 truncated receipt（B1/B2 已实现，待 exe/E1 臂）；
 4. final 聚合；
 5. collector 数据完整率达标。
 
