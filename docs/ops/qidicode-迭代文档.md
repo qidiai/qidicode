@@ -304,6 +304,16 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 修复提交：`9e09ab31`。T1 在 chdir 前用显式 base 归一化并写回 absolute cwd；T2 completion 全 shell 只注册 qidi，zsh root context 同步 qidi。
 - 验证：cf-pager lib 7075/0/6、workspace check 0 errors；真 exe 相对 cwd headless 返回 `CWD_FIX_OK`；source completion 后 `complete -p qidi` 有结果、`complete -p grok` 无结果。
 - 在位 exe 已替换为 `9e09ab31`，SHA256 `5329228b74acbf813523ddb95fb65f97efe55ed8b1b7482c94096785fe1d99e9`；旧版备份 `target/release/qidi.exe.old-20261126-95afaf78`。
+
+### 2.18 E1-A：B3 前缀预算闸门
+
+- 提交：`a352abcf`，仅新增 `crates/codegen/cf-agent/tests/prefix_budget.rs`，生产代码零改动。
+- 投影口径：`qidi-build-plan → qidi_build_plan_toolset → AgentBuilder::build` 后的有效工具集；显式启用 subagents，归一化 task 描述中的动态 agent 目录区段。
+- 实测：prompt 1044 + schemas 8464 = **9508 tokens**，29 个工具；按 B3 公式设置阈值 **10500**。
+- 闸门：compact JSON + `cf_token_estimation::estimate_tokens` 单一口径；失败消息含 prompt/schemas/total；常驻 `prefix_budget_gate_fires` 反向测试；工具数下限与 plan 三件套/think 防退化。
+- 跨平台：Windows bash/powershell/cmd 三种 shell 实测仅差 34 tokens（0.36%），10% 余量可覆盖。
+- 验证：cf-agent 全量 **562 + 2 passed / 0 failed**，`cargo check --workspace` 0 errors，rustfmt check 通过，DeepSeek Flash 独立审计 PASS。
+- 结论：E1-A 完成；未改变生产行为，未进入 E1-B/E2。
 - 审计说明：魔搭 Pro/Qwen397B 余额不足、seat-audit 402，最终独立审计由主模型异会话执行，模型独立性降级；临时 Kimi 直连 key 验证 200 后触发 429 credit balance low，未继续重试。
 
 ---
