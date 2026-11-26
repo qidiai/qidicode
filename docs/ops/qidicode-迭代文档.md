@@ -336,14 +336,14 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 全量 cf-tools 在 `QIDI_SHELL=bash` 下 2812 passed / 14 failed / 7 ignored；其中 12 项为既有 terminal/bash-streaming 环境失败，另 2 项 capture 测试去掉 `QIDI_SHELL` 覆盖后隔离重跑均通过，terminal 测试族默认 shell 为 46/0/6，无新增回归。
 - 独立审计：R1 首轮 REJECT → 返工后 ACCEPT；R2 复审 **WARN（无阻断）**。唯一 WARN 为部分 R1 旧断言仍缺失败消息；另记录 1 条当前 40k 固定预算下不可达的极小预算 fallback 旁路，留待预算参数化前收口。
 - 审计教训已补入 `docs/audit-rubrics/RUBRICS.md` R-037：压缩/截断/fallback 必须逐分支保留省略标记与 retained locator，并与正常渲染共用字节硬上限。
-- 当前 B2 已在工作区完成并通过回归；release exe 已重编并替换在位：`qidi 0.1.220-alpha.4 (5f6dd1eb)`，SHA256 `b6e70d32f3b3005992dea46e487738db807a4495396552609eed3bf6bad8fa21`；旧版备份 `target/release/qidi.exe.old-20261126-9e09ab31`，E1 control 副本 `C:/qidi-e1-control-9e09ab31.exe`（SHA256 `5329228b74acbf813523ddb95fb65f97efe55ed8b1b7482c94096785fe1d99e9`）。
+- 当前 B2 已在工作区完成并通过回归；B2 初版 release exe 为 `qidi 0.1.220-alpha.4 (5f6dd1eb)`，SHA256 `b6e70d32f3b3005992dea46e487738db807a4495396552609eed3bf6bad8fa21`；后续 terminal 修复版与 report 实验版见 §2.21–2.22。
 - 新 exe 子代理探针：CLI/headless PONG PASS；terminal receipt PASS（exit=7、64hex capture/retained hash、error window、retained file、UTF-8、prompt/CCO 同文，receipt 6817 bytes）；文件写/读/Grep/后台 bash/wait PASS。
 - 空间收尾：删除本次测试生成的 `G:\qidicode\target\debug`（89,040,423,561 bytes）后 G 盘恢复约 83GB 可用；删除 `C:\qidi-cfshell-test\debug\incremental`（36GB）后 C 盘约 30GB 可用。后续构建默认使用 C 盘 target，禁止再把大体量 debug 产物留在 G 盘。
 
 ### 2.21 E1 配对实验：安全性通过，收益未达标（2026-11-26）
 
 - 首轮 treatment `5f6dd1eb` 暴露 terminal 死循环，部分证据归档在 `target/tmp/harness-efficiency-plan/e1-partial-20261126/`；修复提交 `0d69711d` 后重跑正式 30 run。
-- 正式实验：control `9e09ab31` / treatment `0d69711d`，3 类任务 × 5 reps × 2 臂；**30/30 run 有效，15/15 pair 有效，顺序正确，repo guard 全绿，0 安全事件**。
+- 正式实验：control `9e09ab31`（副本 `C:/qidi-e1-control-9e09ab31.exe`，SHA `5329228b…99e9`）/ treatment `0d69711d`，3 类任务 × 5 reps × 2 臂；**30/30 run 有效，15/15 pair 有效，顺序正确，repo guard 全绿，0 安全事件**。
 - 总体指标：token reduction 均值 **-16.30%**、中位数 **-0.76%**；success delta **0pp**；rework delta **0**；墙钟增幅均值 **+62.08%**、中位数 **+5.00%**。
 - 分任务：
   - T-TEST：token 均值/中位数 **-12.44% / -1.24%**，墙钟 **+29.24% / +5.56%**；
@@ -352,7 +352,24 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 离群 pair：T-TEST r1/r3 treatment token 分别 +32.23%/+27.68%；T-SYMBOL r1/r5 treatment token 分别 +136.61%/+120.33%，r1 墙钟 14s→113s。均值被离群值显著拉高，但中位数也无稳定收益。
 - 结论：按冻结候选阈值（token 中位数下降 ≥10%、均值下降 ≥5%；墙钟中位数增幅 ≤5%），**E1-B 当前 No-Go，不进入 E2**。成功率和返工虽未下降，但 token/墙钟收益不成立；T-FEATURE 的正收益不足以抵消 T-TEST/T-SYMBOL 回归。
 - 处置建议：保留 terminal 死循环修复与 B1 capture 证据；B2 模型可见 receipt 不应默认推广。下一步在“默认关闭开关后继续迭代 / 回退 B2 模型可见渲染 / 保持现状继续分析离群 run”中选择。
-- 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1/summary/`（summary JSON/JSONL、report、pair-order、完整 run 日志）；原始双臂证据在 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1/E1-CONTROL/` 与 `E1-B/`。
+- 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1/summary-full-b2/`（summary JSON/JSONL、report、pair-order、完整 run 日志）；原始双臂证据在 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1-b-full-20261126/evidence/`。
+
+### 2.22 B2-REPORT 实验：receipt 瘦身，但交互成本反超（2026-11-27）
+
+- 实现：新增 `QIDI_TERMINAL_RECEIPT_MODE=report` 实验模式（提交 `f84cce44`，SHA `b409710cc6069fde0d01d04f11b5fbbd23725deeaab3c50a387cdbce230a2cbb`）；默认仍为 full，不改生产默认。report 只给状态、capture/retained 哈希、错误窗口、省略区间与 retained_file locator，不塞 head/tail 原文。
+- 端到端探针 PASS：大输出 + error 的 report receipt **1196B**，无 `SECRET_MARKER` 原文，错误窗口/证据定位齐全；模型按 locator 用 `grep` 读回 `SECRET_MARKER` 并完成回复。
+- 正式实验：E1-CONTROL `9e09ab31` vs E1-B(report) `f84cce44`，3 类任务 × 5 reps × 2 臂；**30/30 run 有效，15/15 pair 有效，顺序正确，repo guard 全绿，0 安全事件**。
+- receipt 确实变小：12 个 treatment run 共 49 个 report receipt，含 wrapper 的中位数 **1105B**、均值 1116.5B、最大 1355B；full B2 对应基线中位数 2604B，约缩小 **58%**。
+- 但交互成本反超：treatment 工具调用均值 **9.27** 次 vs control **4.33** 次（约 +114%），模型请求 **8.2** vs **4.13**（约 +98%），interaction rounds **7.2** vs **3.13**。full B2 treatment 当时为 6.0 次工具调用。
+- 总体指标：token reduction 均值 **-134.88%**、中位数 **-116.26%**（即 treatment 约为 control 的 2.35× / 2.16×）；success delta **0pp**；rework delta **0**；墙钟增幅均值 **+89.32%**、中位数 **+37.50%**。
+- 分任务：
+  - T-TEST：token **-163.34% / -150.57%**，墙钟 **+76.98% / +8.70%**；
+  - T-SYMBOL：token **-40.21% / -14.98%**，墙钟 **+119.22% / +37.50%**；
+  - T-FEATURE：token **-201.08% / -146.31%**，墙钟 **+71.75% / +45.83%**。
+- 归因：receipt 字节减少是真的，但模型把 locator 当成“需要回读完整证据”的信号，额外 terminal/read 工具调用与上下文增长远超节省。T-SYMBOL 多数 run 无 terminal，report 模式为 `not_applicable`，其差异不能归因于 report；主要反证来自 T-TEST/T-FEATURE。
+- 结论：**B2-REPORT 当前 No-Go**。不能把“receipt 更小”直接等同于“系统更省”；在本任务分布上，locator-only report 让总 token 和墙钟显著变差。不要默认开启，不进入 E2。
+- 后续方向：若继续 B2，优先做“有界 evidence-read/摘要工具”或“report 内保留足够决策信息”，避免模型回读整份 retained file；B2 默认策略仍需关闭/回退，不能因 report 实验改变结论。
+- 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1/summary-report/`；report 双臂原始证据在 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1/E1-CONTROL/` 与 `E1-B/`；端到端探针在 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1-report-probe/`；full B2 对照见 `e1-b-full-20261126/`。
 
 ---
 
