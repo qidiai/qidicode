@@ -3220,6 +3220,115 @@ mod tests {
         }
     }
 
+    /// Regression: the terminal actor must finish a command whose output
+    /// contains a clock time (`01:06`).
+    ///
+    /// `CaptureEvidence::ingest` used to scan a `:<digit>` sequence with a
+    /// loop that never advanced when the prefix was not a source path (clock
+    /// times, ratios, Windows drive paths). That infinite loop ran inside
+    /// `poll_process`, so the actor never reached the exit check and the very
+    /// first `run_terminal_command` call never returned — the observed E1-B
+    /// hang (`ls -la` output was stuck after the first command).
+    ///
+    /// The actor runs on a dedicated OS thread with its own runtime and the
+    /// test fails after a hard budget instead of hanging the harness: an
+    /// in-process spin cannot be interrupted, so the leaked runtime/thread is
+    /// intentionally not joined (it dies with the test process).
+    #[test]
+    fn clock_time_output_does_not_wedge_the_terminal_actor() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("test runtime");
+            let inner = rt.block_on(async {
+                let backend = LocalTerminalBackend::new();
+                tokio::time::timeout(
+                    Duration::from_secs(8),
+                    backend.run(make_request("echo \"total 6 Nov 24 01:06 Cargo.toml\"")),
+                )
+                .await
+            });
+            let ok = inner.is_ok();
+            let _ = tx.send(inner);
+            if ok {
+                // Clean path: let the runtime shut down normally.
+                rt.shutdown_background();
+            } else {
+                // Actor wedged in a non-yielding loop: never join it.
+                std::mem::forget(rt);
+            }
+        });
+
+        let inner = rx.recv_timeout(Duration::from_secs(10)).expect(
+            "terminal actor wedged: the command did not complete within 10s \
+             (capture ingest infinite loop)",
+        );
+        let result = inner
+            .expect("the actor must reply within its own 8s budget")
+            .expect("backend.run must succeed");
+        assert_eq!(result.exit_code, Some(0));
+        assert!(
+            result.combined_output.contains("01:06"),
+            "unexpected output: {:?}",
+            result.combined_output
+        );
+    }
+
+    /// Bounded stress: 1000 sequential short commands through the real actor.
+    ///
+    /// Each command has its own 5s hard budget; the whole test must finish
+    /// within the 180s wall-clock budget (the spec drives it with
+    /// `timeout -k 5 300 cargo test ... -- --ignored`).
+    ///
+    /// Run it with `QIDI_SHELL=bash` (the shell the E1 harness uses). Under
+    /// the auto-detected PowerShell child shell a *pre-existing, separate*
+    /// race can return an empty `combined_output` for very fast commands
+    /// (documented by the ignored `test_simple_command`); that race is not
+    /// the capture-evidence hang this test guards and is out of scope here.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "slow: 1000 real shell commands; run with --ignored under a 300s timeout"]
+    async fn stress_1000_short_commands_do_not_wedge() {
+        // `E1_TERMINAL_STRESS_COMMANDS` only shortens a local debugging run;
+        // the acceptance run uses the 1000 default.
+        let count: usize = std::env::var("E1_TERMINAL_STRESS_COMMANDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1000);
+        let backend = LocalTerminalBackend::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(175);
+        for i in 0..count {
+            let command = if i % 2 == 0 { "echo ok" } else { "pwd" };
+            let result =
+                tokio::time::timeout(Duration::from_secs(5), backend.run(make_request(command)))
+                    .await
+                    .unwrap_or_else(|_| panic!("command {i} (`{command}`) exceeded its 5s budget"));
+            let result = result.expect("backend.run must succeed");
+            assert_eq!(result.exit_code, Some(0), "command {i} exit");
+            assert!(
+                !result.combined_output.trim().is_empty(),
+                "command {i} produced no output"
+            );
+            // Capture evidence must stay self-consistent with the merged
+            // byte count on every command (E1-B1 semantics).
+            let capture = result.capture.as_ref().expect("capture evidence present");
+            assert_eq!(
+                capture.capture_bytes, result.total_bytes as u64,
+                "command {i}: capture bytes must match total_bytes"
+            );
+            assert!(
+                capture.capture_hash.is_some(),
+                "command {i}: capture hash must exist"
+            );
+            assert!(
+                std::time::Instant::now() < deadline,
+                "stress budget exceeded after {i} commands"
+            );
+        }
+    }
+
     #[tokio::test]
     #[ignore = "flaky: combined_output is sometimes empty in CI"]
     async fn test_simple_command() {

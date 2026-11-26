@@ -1,4 +1,79 @@
 use super::*;
+use std::time::Duration;
+
+/// Run `f` on a dedicated OS thread and fail the test if it does not finish
+/// within `budget`.
+///
+/// Regression guard for the `find_source_diagnostic` non-advancing scan: a
+/// line containing `:<digit>` whose prefix is not a source path (e.g. an
+/// `ls -la` clock time `01:06`) used to re-enter the same index forever, so
+/// `CaptureEvidence::ingest` never returned and the terminal actor wedged on
+/// its first poll. An in-process infinite loop cannot be interrupted, hence
+/// the watchdog thread: the test fails deterministically while the leaked
+/// thread dies with the test process.
+fn with_watchdog<T, F>(budget: Duration, f: F) -> T
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    match rx.recv_timeout(budget) {
+        Ok(v) => v,
+        Err(_) => panic!(
+            "line matcher did not terminate within {budget:?} — the colon-digit \
+             scan no longer guarantees forward progress"
+        ),
+    }
+}
+
+/// `ls -la` prints clock times like `01:06`. The `:`-followed-by-digit scan
+/// must not treat them as `file:line` diagnostics, and must terminate.
+#[test]
+fn ls_timestamp_colon_digit_terminates_and_is_not_a_source_diagnostic() {
+    let line: &'static [u8] = b"-rw-r--r-- 1 ASUS 197609 155 Nov 24 01:06 Cargo.toml";
+    let m = with_watchdog(Duration::from_secs(2), move || best_line_match(line));
+    assert!(m.is_none(), "a clock time must not match: {m:?}");
+}
+
+/// End-to-end capture guard: ingesting real `ls -la` output must terminate and
+/// keep the capture evidence (bytes + hash) intact.
+#[test]
+fn ingest_ls_la_timestamp_output_terminates_and_keeps_evidence() {
+    let raw: &'static [u8] = b"-rw-r--r-- 1 ASUS 197609 155 Nov 24 01:06 Cargo.lock\n\
+-rw-r--r-- 1 ASUS 197609  79 Nov 26 20:13 Cargo.toml\n";
+    let summary = with_watchdog(Duration::from_secs(2), move || {
+        let mut ev = CaptureEvidence::new();
+        ev.ingest(CaptureStream::Stdout, raw);
+        ev.finalize();
+        ev.to_summary(None)
+    });
+    assert_eq!(summary.capture_bytes, raw.len() as u64);
+    assert_eq!(
+        summary.capture_hash.as_deref(),
+        Some(cf_file_utils::sha256_hex(raw).as_str())
+    );
+    assert!(
+        summary.error_windows.is_empty(),
+        "timestamps are not errors: {:?}",
+        summary.error_windows
+    );
+}
+
+/// Skipping a clock time must not swallow a real diagnostic later on the line.
+#[test]
+fn clock_time_before_real_diagnostic_still_finds_the_diagnostic() {
+    let line: &'static [u8] = b"at 01:06 src/lib.rs:3:1: error[E0308]: mismatched types";
+    let m = with_watchdog(Duration::from_secs(2), move || best_line_match(line))
+        .expect("the real `file:line:col` diagnostic must still match");
+    assert_eq!(m.rule, "source_diagnostic");
+    assert_eq!(
+        m.start, 9,
+        "`at 01:06 ` is 9 bytes; `src/lib.rs` starts at 9"
+    );
+}
 
 fn summary_of(ev: &CaptureEvidence) -> TerminalCaptureSummary {
     ev.to_summary(None)

@@ -661,6 +661,13 @@ fn find_source_diagnostic(line: &[u8]) -> Option<usize> {
                     return Some(token_start);
                 }
             }
+            // Not a `file:line` diagnostic (e.g. an `ls -la` clock time
+            // `01:06`, a ratio, or a Windows drive path): advance past the
+            // colon and its digit run. The previous loop tested `line[i]`
+            // (always `:`) for a digit and never advanced, so any such
+            // `:<digit>` wedged the scan — and with it `ingest` and the
+            // terminal actor — in an infinite loop.
+            i += 1;
             while i < line.len() && line[i].is_ascii_digit() {
                 i += 1;
             }

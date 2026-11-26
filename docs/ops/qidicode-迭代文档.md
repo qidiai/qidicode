@@ -635,3 +635,113 @@ S3b-1 已完成，剩余：
 - 不把阶段温度应用于辅助任务。
 - 不以 HTTP 200 单独证明温度生效。
 - 不在 schema 未兼容前直接改现网 E0。
+
+## 12. E1-B 回归：terminal 首个工具调用间歇性挂起（2026-11-26）
+
+### 12.1 症状
+
+E1-B treatment binary `5f6dd1eb`（SHA `b6e70d32…`）在 headless T-TEST 场景间歇卡在**第一个 `run_terminal_command`**，直到 20 分钟外部 timeout（`cli_exit_code=124`、`run_validity=invalid_timeout`）。control `9e09ab31` 同任务 5/5 正常。三个超时 run 的共同特征：
+
+- 所有 run 均没有 completed/cancelled 终态，触发行之后的输出字节没有落盘；
+- r2/r5 末尾为 `tool_call`（`updateParams.status=Pending`）+ 首个 `tool_call_update`（`updateParams.status=null`，无 `rawOutput`/`total_bytes`）；
+- r4 额外收到一次 `tool_call_update`（`update.status="in_progress"`，`rawOutput.exit_code=0`、`total_bytes=0`），随后仍无终态；这是“首次 receipt 显示空输出但工具永不终态”的竞态差异；
+- `sessions/**/terminal/<tool_call_id>.log`：r2 为 0 字节，r4/r5 卡在 76 字节（仅 `pwd` 的输出）；即命令输出在进入文件前丢失；
+- 挂起命令都含 `ls -la`（r2=`ls -la && cat …`，r4=`pwd && ls -la && find …`，r5=`pwd && ls -la && sed -n …`）；
+- qidi 进程持续消耗 CPU（非让出死循环，非阻塞等待）。
+
+### 12.2 根因
+
+`crates/codegen/cf-tools/src/computer/local/terminal_capture.rs` 的
+`find_source_diagnostic()`（E1-B1 新增）在“`:` 后跟数字但不是 `file.ext:line`
+诊断”的分支里写了一个**不前进的循环**：
+
+```rust
+while i < line.len() && line[i].is_ascii_digit() {
+    i += 1;   // 此处 line[i] 恒为 ':'，条件恒假，i 不变
+}
+continue;     // 回到同一位置，无限循环
+```
+
+`find_source_diagnostic` 由 `best_line_match` 在 `CaptureEvidence::ingest`
+的每一行上调用；而 `ingest` 在 `LocalTerminalActor::poll_process` 中
+**先于**输出落盘/通知执行。于是任何包含 `:<digit>` 且前缀不是源码路径的行
+（最常见的就是 `ls -la` 的时间戳 `Nov 24 01:06`）都会让 actor 永久忙等：
+
+- 该 chunk 之前的字节已落盘（76 字节 = `pwd`），之后的输出永不落盘；
+- 输出 chunk 通知与完成回执永不发送，`run_terminal_command` 永远等 oneshot；
+- control 无 capture ingest，故不受影响。
+
+### 12.3 修复（最小）
+
+`find_source_diagnostic` 的非诊断分支保证前进：
+
+```rust
+i += 1;
+while i < line.len() && line[i].is_ascii_digit() {
+    i += 1;
+}
+continue;
+```
+
+capture 证据语义（hash/bytes/status/error windows/omitted/retained）零改动；
+真实 `file:line[:col]` 诊断照常命中（新增测试覆盖）。B2 receipt 渲染未动。
+
+### 12.4 测试证据（测试先行）
+
+新增测试：
+
+- `terminal_capture/tests.rs`：
+  - `ls_timestamp_colon_digit_terminates_and_is_not_a_source_diagnostic`
+  - `ingest_ls_la_timestamp_output_terminates_and_keeps_evidence`
+  - `clock_time_before_real_diagnostic_still_finds_the_diagnostic`
+  - 均用 OS 线程 + 2s 表（watchdog）实现硬超时，旧码失败而不挂死测试进程。
+- `terminal.rs` tests：
+  - `clock_time_output_does_not_wedge_the_terminal_actor`（端到端 actor，8s/10s 硬预算）
+  - `stress_1000_short_commands_do_not_wedge`（`#[ignore]`，1000 条短命令、每条 5s、内部 175s 预算）
+
+旧码（未改 `find_source_diagnostic`）失败、新码通过：
+
+- `target/tmp/e1/old-code-capture-tests.log` → `FAILED. 22 passed; 3 failed`
+  （3 个新测试均报 "line matcher did not terminate within 2s"）
+- `target/tmp/e1/old-code-actor-test.log` → `FAILED. 0 passed; 1 failed`
+  （"terminal actor wedged … within 10s"）
+- `target/tmp/e1/new-code-capture-tests.log` → `ok. 25 passed; 0 failed`
+- `target/tmp/e1/new-code-actor-test.log` → `ok. 1 passed; 0 failed`
+
+headless 复现（treatment exe，隔离 `QIDI_HOME`，外部 `timeout -k 5 60`）：
+`target/tmp/e1/terminal-hang-probes/probe-3` 在
+`run_terminal_command("ls -la; cat Cargo.toml; cat src/lib.rs")` 上
+`rc=124`、0 字节 stdout、未生成 terminal 日志（0 字节落盘），与 r2 同属 hang 签名（无终态、0 字节落盘），差异仅在是否收到 `in_progress` 首次 receipt。
+20 次探针脚本与原始输出：`target/tmp/e1/terminal-hang-probes/`
+（`run_probes.sh`、`probes.log`、每 probe 的 session 证据副本）。
+
+探针分类（20 次，见 `terminal-hang-probes/RESULTS.md`）：5 次 `rc=124`，其中
+3 次为 terminal 后端挂起（probe 3/5/6，首条命令均含 `ls -la`，无 completed/cancelled
+终态；probe 3/5 有 `in_progress total_bytes=0` 首次 receipt，probe 6 的末条
+`tool_call_update` 为 `status=null`）；另 2 次为模型第二轮推理停滞
+（probe 9 tool exec 已完成、probe 13 无工具调用），不属于本缺陷，未计入。
+CPU 采样（同 PID 39940，`TotalProcessorTime` 5 秒间隔）：4.984s → 10.000s，
+`delta=5.016s`（≈100% 单核）——非让出忙等，证实死循环而非阻塞等待。
+
+1000 次短命令压力（Git Bash 子 shell，每条 5s 硬预算，内部 175s 预算）：
+`ok`，测试耗时 100.02s（含编译 130s，外部 `timeout -k 5 300` 未触发），
+每条命令断言 exit=0、输出非空、`capture.capture_bytes == total_bytes`、
+`capture_hash` 存在（capture 证据自洽）。
+
+注意：压力测试需 `QIDI_SHELL=bash`（E1 harness 用的子 shell）。自动探测到的
+PowerShell 子 shell 存在**另一个既有**竞态：极快命令偶发 `combined_output`
+为空（既有 `test_simple_command` 因此 `#[ignore]` "combined_output is sometimes
+empty in CI"）。该竞态与本缺陷无关、不在本次范围，已写入压力测试文档注释。
+
+最终套件（修复后，显式 unset QIDI_SHELL）：
+`computer::local::terminal` 72 passed / 0 failed / 7 ignored；
+`terminal_capture` 25/0/0；`receipt` 38/0/0；
+`implementations::qidi_build::bash::tests --skip bash_streaming_progress`
+138/0/0；`cargo check -p cf-tools -p cf-shell` 0 errors（仅既有 cf-shell
+`reasoning_pregenerate::*` unused import warning）。
+
+后续 backlog（不混入本次死循环修复）：
+
+- 核查 terminal 首次 `in_progress` receipt 携带 `exit_code:0` 是否会让模型误判“命令已成功退出”；r4/probe 3/5 已实证该形态，需单独立项。
+- `StreamScanner::push_piece` 每块全量重算 `best_line_match`，64 KiB 未终结行 + 极小分块下为 O(n²)；不是死循环，但同属 capture 匹配无界家族。
+- 1000 次压力测试失败路径仍依赖外部 `timeout -k 5 300` 兜底；后续可改为独立线程 runtime + `mem::forget` 模式，避免测试 harness 自身被 actor drop 拖住。
