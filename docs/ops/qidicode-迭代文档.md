@@ -550,6 +550,16 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 回归（C 盘 target `C:/qidi-cfshell-test` + `RUSTC_WRAPPER=''` + `CARGO_PROFILE_TEST_DEBUG=0`）：prefix_budget 6/0/0；cf-agent builder 40/0/0；cf-tool-types task 21/0/0；cf-tools schema 46/0/0；bash 213/0/0；task_output 34/0/0；deploy 15/0/0；monitor 32/0/0；think 6/0/0；search_replace 108/0/0；use_tool 47/0/0；search_tool 26/0/0；cf-pager docs 19/0/0；cargo check --workspace --tests 0 errors。原始日志归档于 docs/fix-plans/evidence/2026-11-23-harness-efficiency/schema-diet-t2b/；全仓 cargo fmt --check 仍有既有差异，本轮新增行未出现在格式 diff 中。
 - 未验证/边界：未做 T2c、未跑 E1、未构建 release；MCP 外部 schema 与存储 `input_schema` 不在计费面；自定义 `QIDI_HOME` 的指针路径限制仍存在。
 
+### 2.29 Tool schema diet T2c：default 签名扩展 + 7000/8500 最终门（2026-11-28）
+
+- 范围：T2c 只落最终预算与结构签名锁，不再压缩工具描述，不改字段文档、默认值实际内容、执行逻辑、权限规则、参数名、type、required、enum 或 default 值。
+- 最终硬门：`SCHEMA_BUDGET_TOKENS` 7200 → **7000**，`PREFIX_BUDGET_TOKENS` 保持 **8500**。native builtins fixture 实测仍为 prompt **1044**、schemas **6563**、total **7607**，投影工具 **29** 个。
+- default 签名基线：`schema_signature_node` 仅在节点存在 `default` 键时克隆该键，absent 不写成 `null`；签名注释与重生成 `_comment` 同步改为 T2 final，并明确冻结 `default`。重生成评审结果为**新增 26 个 `default` 字段并更新 `_comment`**；剔除这两类字段后做递归 JSON 对比，tool name、property keys、type、required、enum、items 等其余结构漂移为 **0**。
+- Golden：`cargo test -p cf-shell --lib a3_flag_polarities_off_matches_golden_on_matches_resident` 通过，`defs_snapshot.json` diff 为空；T2 未改 `UpdateGoal`，无需重生成 golden。
+- 最终锁定状态：29 工具结构签名 **29/29 匹配**；29 行 per-tool ledger 数值不变。`run_terminal_command` 当前 fixture 仍为 **439**，ledger 521 继续覆盖 T2a Git Bash 473 与 native Unix 估算约 490 的分支口径。
+- 回归：C 盘 target `C:/qidi-cfshell-test`、`RUSTC_WRAPPER=''`、`CARGO_PROFILE_TEST_DEBUG=0` 下，`cargo test -p cf-agent --test prefix_budget -- --nocapture` 为 **6 passed / 0 failed / 0 ignored**；上述 golden 单测为 **1 passed / 0 failed**；`cargo check --workspace --tests` 为 **0 errors**。
+- 未验证/边界：未跑 E1、未构建 release exe；MCP 外部 schema 与存储 `input_schema` 仍不在计费面。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则

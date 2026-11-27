@@ -29,9 +29,8 @@ use cf_tools::notification::ToolNotificationHandle;
 /// identical across repeated renders/serializations in the same build.
 ///
 /// Diet history (schema / total): T0 8464 / 9508, T1 7764 / 8808,
-/// T2a 7084 / 8128, T2b 6563 / 7607. T2b's total gate is 8500 — the final
-/// 7000-schema gate lands in T2c per
-/// `target/tmp/e1/spec-tool-schema-diet-t2.md` v5.
+/// T2a 7084 / 8128, T2b 6563 / 7607. T2's final measured schema / total
+/// remains 6563 / 7607; the final hard gates are 7000 / 8500.
 ///
 /// `run_terminal_command` branches its kill/`&` guidance on the selected
 /// shell. The current fixture render measures 439 for that tool; an earlier
@@ -40,11 +39,11 @@ use cf_tools::notification::ToolNotificationHandle;
 /// cases, and each remains below both aggregate gates.
 const PREFIX_BUDGET_TOKENS: u64 = 8500;
 
-/// Intermediate hard gate for Tool schema diet step 2b (T2b). T2a measured
-/// 7084 schema tokens; deduping the remaining seven descriptions and moving
-/// their long form into the bundled user guide lands 6563. 7200 is T2b's
-/// staged ceiling — the final 7000 gate belongs to T2c.
-const SCHEMA_BUDGET_TOKENS: u64 = 7200;
+/// Final hard gate for Tool schema diet step 2 (T2 final). T2a measured 7084
+/// schema tokens; deduping the remaining descriptions and moving their long
+/// form into the bundled user guide lands 6563. The final schema ceiling is
+/// 7000, paired with the unchanged 8500 total-prefix gate.
+const SCHEMA_BUDGET_TOKENS: u64 = 7000;
 
 /// Anti-degenerate floor for the projected tool set. The measured projection
 /// (2026-11-26) exposes 29 builtin tools; 20 leaves headroom for legitimate
@@ -67,7 +66,7 @@ const REQUIRED_TOOLS: [&str; 4] = [
 /// `ceil(measured × 1.1)` so a single tool cannot silently regrow while the
 /// aggregate stays under budget; the comment records
 /// `measured before diet → after T1 boilerplate strip → after T2a dedupe →
-/// after T2b dedupe`.
+/// after T2 final`.
 ///
 /// The aggregate is measured separately (`SCHEMA_BUDGET_TOKENS`); this table
 /// is the "per-tool account" the T1 spec asks for, and it is the audit trail
@@ -300,9 +299,10 @@ fn per_tool_tokens(normalized_schema: &serde_json::Value) -> Vec<(String, u64)> 
 }
 
 /// Structural signature of one schema node: `type`, `enum`, sorted `required`,
-/// sorted `properties` (recursive) and `items` (recursive). Descriptions,
-/// `$schema`, `title` and everything else are intentionally excluded — the
-/// signature freezes the calling surface, not the prose.
+/// sorted `properties` (recursive), `items` (recursive) and `default`.
+/// Descriptions, `$schema`, `title` and everything else are intentionally
+/// excluded — the signature freezes the calling surface, not the prose. A
+/// `default` key is cloned only when present; an absent default stays absent.
 fn schema_signature_node(node: &serde_json::Value) -> serde_json::Value {
     let mut out = serde_json::Map::new();
     if let Some(ty) = node.get("type") {
@@ -310,6 +310,9 @@ fn schema_signature_node(node: &serde_json::Value) -> serde_json::Value {
     }
     if let Some(en) = node.get("enum") {
         out.insert("enum".to_string(), en.clone());
+    }
+    if let Some(default) = node.get("default") {
+        out.insert("default".to_string(), default.clone());
     }
     if let Some(req) = node.get("required").and_then(|r| r.as_array()) {
         let mut required: Vec<serde_json::Value> = req.clone();
@@ -342,11 +345,24 @@ fn schema_signature_node(node: &serde_json::Value) -> serde_json::Value {
 
 /// Signature of the whole projection, keyed by client tool name.
 fn schema_signature(normalized_schema: &serde_json::Value) -> serde_json::Value {
-    let mut tools = serde_json::Map::new();
-    for item in normalized_schema
+    let mut items: Vec<&serde_json::Value> = normalized_schema
         .as_array()
         .expect("normalized schema must be an array of tool definitions")
-    {
+        .iter()
+        .collect();
+    items.sort_by(|a, b| {
+        a["function"]["name"]
+            .as_str()
+            .expect("tool definition must carry a function name")
+            .cmp(
+                &b["function"]["name"]
+                    .as_str()
+                    .expect("tool definition must carry a function name"),
+            )
+    });
+
+    let mut tools = serde_json::Map::new();
+    for item in items {
         let name = item["function"]["name"]
             .as_str()
             .expect("tool definition must carry a function name")
@@ -509,9 +525,8 @@ async fn prefix_budget_gate_holds() {
         panic!("{msg}");
     }
 
-    // Tool schema diet staged gate (T2b): tool schemas alone must stay under
-    // the T2b ceiling (7200). The total prefix gate is now 8500; the final
-    // 7000-schema gate belongs to T2c.
+    // Tool schema diet final hard gate (T2 final): tool schemas alone must
+    // stay under 7000. The total prefix gate remains 8500.
     if let Some(msg) = schema_budget_violation(first.schema_tokens, SCHEMA_BUDGET_TOKENS) {
         panic!("{msg}");
     }
@@ -635,9 +650,9 @@ async fn projection_drops_boilerplate_root_descriptions() {
 }
 
 /// Structural signature lock: tool names, per-level property keys, `type`,
-/// `required` and `enum` must match the committed baseline item by item.
-/// Descriptions and schema boilerplate are outside the signature, so the
-/// Tool schema diet can shrink prose without touching this test.
+/// `required`, `enum` and `default` must match the committed baseline item by
+/// item. Descriptions and schema boilerplate are outside the signature, so
+/// the Tool schema diet can shrink prose without touching this test.
 #[tokio::test]
 async fn defs_signature_matches_baseline() {
     let tmp = tempfile::TempDir::new().expect("tempdir workspace");
@@ -659,10 +674,10 @@ async fn defs_signature_matches_baseline() {
         doc.insert(
             "_comment".to_string(),
             serde_json::Value::String(
-                "Tool schema diet T1 structural signature baseline. Compared by \
+                "Tool schema diet T2 final structural signature baseline. Compared by \
                  cf-agent tests/prefix_budget.rs::defs_signature_matches_baseline. \
-                 Only tool name / property keys / type / required / enum are frozen; \
-                 descriptions and schema boilerplate may change."
+                 Only tool name / property keys / type / required / enum / default are \
+                 frozen; descriptions and schema boilerplate may change."
                     .to_string(),
             ),
         );
@@ -689,7 +704,7 @@ async fn defs_signature_matches_baseline() {
         serde_json::from_str(&raw).expect("signature baseline must be valid JSON");
     let expected = &baseline["tools"];
 
-    let expected_names: Vec<String> = expected
+    let mut expected_names: Vec<String> = expected
         .as_object()
         .expect("baseline.tools must be an object")
         .keys()
@@ -701,6 +716,7 @@ async fn defs_signature_matches_baseline() {
         .keys()
         .cloned()
         .collect();
+    expected_names.sort();
     actual_names.sort();
     assert_eq!(
         actual_names,

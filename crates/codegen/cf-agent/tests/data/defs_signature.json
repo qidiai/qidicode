@@ -1,5 +1,5 @@
 {
-  "_comment": "Tool schema diet T1 structural signature baseline (generated 2026-11-27 from the prefix_budget fixture projection). Compared by cf-agent tests/prefix_budget.rs::defs_signature_matches_baseline. Only tool name / property keys / type / required / enum are frozen; descriptions and schema boilerplate may change.",
+  "_comment": "Tool schema diet T2 final structural signature baseline. Compared by cf-agent tests/prefix_budget.rs::defs_signature_matches_baseline. Only tool name / property keys / type / required / enum / default are frozen; descriptions and schema boilerplate may change.",
   "tools": {
     "ask_user_question": {
       "type": "object",
@@ -20,7 +20,8 @@
                 "type": [
                   "boolean",
                   "null"
-                ]
+                ],
+                "default": null
               },
               "options": {
                 "type": "array",
@@ -78,7 +79,8 @@
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "default": null
         }
       }
     },
@@ -90,7 +92,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "default": null
         }
       }
     },
@@ -99,7 +102,8 @@
       "required": [],
       "properties": {
         "refs_only": {
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         }
       }
     },
@@ -111,13 +115,15 @@
       ],
       "properties": {
         "clear": {
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "selector": {
           "type": "string"
         },
         "submit": {
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "text": {
           "type": "string"
@@ -136,7 +142,8 @@
           "type": "string"
         },
         "force": {
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "name": {
           "type": "string"
@@ -162,6 +169,7 @@
       "properties": {
         "task_ids": {
           "type": "array",
+          "default": [],
           "items": {
             "type": "string"
           }
@@ -170,7 +178,8 @@
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "default": null
         }
       }
     },
@@ -193,7 +202,8 @@
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "default": null
         },
         "glob": {
           "type": [
@@ -266,13 +276,15 @@
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "default": null
         },
         "timeout_ms": {
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "default": null
         }
       }
     },
@@ -287,10 +299,12 @@
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "default": null
         },
         "fire_immediately": {
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "interval": {
           "type": "string"
@@ -299,7 +313,8 @@
           "type": "string"
         },
         "recurring": {
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         }
       }
     },
@@ -311,19 +326,22 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "default": null
         },
         "completed": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "default": null
         },
         "message": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "default": null
         }
       }
     },
@@ -364,7 +382,8 @@
       ],
       "properties": {
         "background": {
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "command": {
           "type": "string"
@@ -423,7 +442,8 @@
           "type": "string"
         },
         "replace_all": {
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         }
       }
     },
@@ -437,7 +457,8 @@
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "default": 5
         },
         "query": {
           "type": "string"
@@ -463,7 +484,8 @@
       ],
       "properties": {
         "background": {
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "capability_mode": {
           "type": [
@@ -476,7 +498,8 @@
             "execute",
             "all",
             null
-          ]
+          ],
+          "default": null
         },
         "cwd": {
           "type": [
@@ -514,7 +537,8 @@
           ]
         },
         "subagent_type": {
-          "type": "string"
+          "type": "string",
+          "default": "general-purpose"
         }
       }
     },
@@ -536,7 +560,8 @@
       ],
       "properties": {
         "merge": {
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "todos": {
           "type": "array",
@@ -612,7 +637,8 @@
           "type": [
             "integer",
             "null"
-          ]
+          ],
+          "default": null
         }
       }
     },
