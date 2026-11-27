@@ -141,22 +141,22 @@ impl AskUserQuestionParams {
     }
 }
 
-/// A single option within a question.
+/// An option.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct QuestionOption {
     /// Option text shown to the user; a few words at most.
-    #[schemars(description = "Option text shown to the user. A few words at most.")]
+    #[schemars(description = "Option text (a few words).")]
     pub label: String,
 
     /// What picking this option means or implies.
-    #[schemars(description = "What picking this option means or implies.")]
+    #[schemars(description = "What this option means or implies.")]
     pub description: String,
 
     /// Optional content shown while the option is focused — mockups, code
     /// snippets, anything the user should compare. Single-select only.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Optional content shown while the option is focused — mockups, code snippets, anything the user should compare. Single-select questions only."
+        description = "Optional content shown while focused (mockups, code); single-select only."
     )]
     pub preview: Option<String>,
 
@@ -166,16 +166,16 @@ pub struct QuestionOption {
     pub id: Option<String>,
 }
 
-/// A single question with its options.
+/// A question.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Question {
     /// The question to ask, phrased as a full question.
-    #[schemars(description = "The question to ask, phrased as a full question.")]
+    #[schemars(description = "The question, as a full question.")]
     pub question: String,
 
     /// The choices for this question.
-    #[schemars(description = "The choices for this question.")]
+    #[schemars(description = "The choices.")]
     pub options: Vec<QuestionOption>,
 
     /// Let the user pick more than one option (default false).
@@ -189,7 +189,7 @@ pub struct Question {
     )]
     #[schemars(
         rename = "multi_select",
-        description = "Let the user pick more than one option (default false)."
+        description = "Pick more than one option (default false)."
     )]
     pub multi_select: Option<bool>,
 
@@ -204,7 +204,7 @@ pub struct Question {
 pub struct AskUserQuestionInput {
     /// The questions to ask, each with its own options. At least one question
     /// is required.
-    #[schemars(description = "The questions to ask, each with its own options.")]
+    #[schemars(description = "Questions to ask.")]
     pub questions: Vec<Question>,
 
     /// Internal flag: when `true`, the tool result is formatted in the
@@ -244,10 +244,9 @@ impl crate::types::tool_metadata::ToolMetadata for AskUserQuestionTool {
     }
 
     fn description_template(&self) -> &str {
-        r#"Ask the user one or more multiple-choice questions.
+        r#"Ask the user multiple-choice questions.
 
-- Every question automatically gets an "Other" choice where the user can type their own answer.
-- Put your recommended option first and append "(Recommended)" to its label."#
+Every question gets an "Other" free-text choice; put your recommended option first and append "(Recommended)" to its label."#
     }
 
     fn requires_expr(&self) -> Expr<ToolRequirement> {

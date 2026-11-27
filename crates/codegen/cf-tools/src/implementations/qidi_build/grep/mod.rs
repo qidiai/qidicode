@@ -49,17 +49,17 @@ pub enum OutputMode {
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct GrepSearchInput {
     #[schemars(
-        description = "The regular expression pattern to search for in file contents (rg --regexp)"
+        description = "Regex pattern to search for (rg --regexp)"
     )]
     pub pattern: String,
 
     #[schemars(
-        description = "File or directory to search in (rg pattern -- PATH). Defaults to workspace path."
+        description = "File or directory to search (rg pattern -- PATH); defaults to workspace."
     )]
     pub path: Option<String>,
 
     #[schemars(
-        description = r#"Glob pattern (rg --glob GLOB -- PATH) to filter files (e.g. "*.js", "*.{ts,tsx}")."#
+        description = r#"Glob filter (rg --glob), e.g. "*.js", "*.{ts,tsx}""#
     )]
     pub glob: Option<String>,
 
@@ -71,7 +71,7 @@ pub struct GrepSearchInput {
     #[schemars(
         rename = "-B",
         with = "GrokIntegerSchema",
-        description = "Number of lines to show before each match (rg -B)."
+        description = "Lines before each match (rg -B)."
     )]
     #[serde(rename = "-B")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,7 +80,7 @@ pub struct GrepSearchInput {
     #[schemars(
         rename = "-A",
         with = "GrokIntegerSchema",
-        description = "Number of lines to show after each match (rg -A)."
+        description = "Lines after each match (rg -A)."
     )]
     #[serde(rename = "-A")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,7 +89,7 @@ pub struct GrepSearchInput {
     #[schemars(
         rename = "-C",
         with = "GrokIntegerSchema",
-        description = "Number of lines to show before and after each match (rg -C)."
+        description = "Lines before and after each match (rg -C)."
     )]
     #[serde(rename = "-C")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,7 +97,7 @@ pub struct GrepSearchInput {
 
     #[schemars(
         rename = "-i",
-        description = "Case insensitive search (rg -i). Defaults to false."
+        description = "Case insensitive (rg -i)."
     )]
     #[serde(
         rename = "-i",
@@ -107,19 +107,19 @@ pub struct GrepSearchInput {
     pub case_insensitive: Option<bool>,
 
     #[schemars(
-        description = "File type to search (rg --type). Common types: js, py, rust, go, java, etc. More efficient than glob for standard file types."
+        description = "File type (rg --type), e.g. js, py, rust, go, java; faster than glob."
     )]
     pub r#type: Option<String>,
 
     #[schemars(
         with = "GrokIntegerSchema",
-        description = "Limit output to first N lines/entries, equivalent to \"| head -N\". Defaults to 200 lines or 500 entries."
+        description = "Limit to first N lines/entries (default 200 lines / 500 entries)."
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_limit: Option<usize>,
 
     #[schemars(
-        description = "Enable multiline mode where . matches newlines and patterns can span lines (rg -U --multiline-dotall). Default: false."
+        description = "Multiline: '.' matches newlines (rg -U --multiline-dotall)."
     )]
     #[serde(
         default,
@@ -250,11 +250,10 @@ impl crate::types::tool_metadata::ToolMetadata for GrepTool {
     fn description_template(&self) -> &str {
         r#"Search file contents with regular expressions (ripgrep).
 
-- Full regex syntax, so escape literal special characters: `functionCall\(`, or `interface\{\}` to find interface{} in Go.
-- Pass the pattern as a raw regex string — no surrounding quotes.
+- Raw regex string, no surrounding quotes; escape literals like `\(`.
 - Respects .gitignore unless you pass a broad glob like '--glob *'.
-- Only filter by 'type' or 'glob' when you are sure of the file type; import paths may not match source file types (.js vs .ts).
-- Output is ripgrep-style: ':' marks match lines, '-' marks context lines, grouped by file. Large results are capped and report "at least" counts."#
+- Only filter by type/glob when sure of the file type (.js vs .ts).
+- Output is ripgrep-style (':' match, '-' context); large results are capped."#
     }
 }
 

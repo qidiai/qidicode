@@ -1165,12 +1165,12 @@ mod tests {
     #[test]
     fn task_tool_input_schema_includes_model() {
         let schema = serde_json::to_value(schemars::schema_for!(TaskToolInput)).unwrap();
+        // Tool schema diet T2a: the model-slug enumeration lives in the tool
+        // description (dynamic `task_model_guidance`); the parameter keeps only
+        // the binding rules, so the expected text is the deduped copy.
         assert_eq!(
             schema["properties"]["model"]["description"],
-            "Optional model slug for this agent. If provided, it must resolve to one of the \
-             available model slugs. If omitted, the subagent uses the same model as the parent \
-             agent. Do not pass if resume_from is set (prior model will be used). Only choose \
-             an explicit model when the user directly requests it."
+            "Optional model slug (resolve it against the list above). If omitted, the subagent uses the parent's model. Do not pass if resume_from is set. Only choose an explicit model when the user directly requests it."
         );
     }
 

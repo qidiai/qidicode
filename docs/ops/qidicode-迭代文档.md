@@ -500,6 +500,34 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 回归（C 盘 target `C:/qidi-cfshell-test` + `RUSTC_WRAPPER=''` + `CARGO_PROFILE_TEST_DEBUG=0`）：`cargo test -p cf-agent --test prefix_budget` **5/0/0**（gate / reverse / per-tool ledger / signature / projection 根描述）；`cargo test -p cf-tools --lib types::schema::tests` **46/0/0**（含 8 项新锁：10 条实串全命中、5 条真信息全不命中、`Input for the foo (only bar) tool.` 等中间约束/第二句/多行/未登记工具名保留、白名单字面表与生产常量一致）；cf-shell golden 锚 **1/0/0**；`cargo check --workspace --tests` **0 errors**。
 - 未验证：未执行 T2（描述去重/外迁/结构瘦身、7000/8500 硬门）；未跑 E1 30 run；未构建 release exe；未跑 cf-shell 全量（收尾归指挥官）。
 
+### 2.27 Tool schema diet T2a：Top5 描述去重 + 随包工具手册（2026-11-27）
+
+- 范围：只做 `target/tmp/e1/spec-tool-schema-diet-t2.md` v5 的 T2a（Top5 工具 + 随包手册 + 中间硬门）。T2b（deploy_skill/monitor/get_command_or_subagent_output/think/search_replace/use_tool/search_tool）、T2c（最终 7000/8500 硬门、default 签名基线、golden 落表）**未做**；`PREFIX_BUDGET_TOKENS` 仍为 10500，`SCHEMA_BUDGET_TOKENS` 只从 7950 降到 7400。
+- 随包手册（新增）：`crates/codegen/cf-pager/docs/user-guide/25-tool-usage-reference.md`，首行 `# Tool Usage Reference`；`cf-pager/src/docs.rs` 的 `USER_GUIDE` 新增 `guide!("25-tool-usage-reference.md", ...)`，由既有 `extract_user_guide_docs` 写到 `~/.qidi/docs/user-guide/`。已写两节：`## spawn_subagent`（background / resume_from / isolation / capability+model / prompt hygiene）、`## run_terminal_command`（timeout 与 kill 语义 / background / `deny_patterns` 完整威胁模型 / shell 约束）。schema 指针固定为 `Details: ~/.qidi/docs/user-guide/25-tool-usage-reference.md (section: <tool>)`（无 `#fragment`）；spawn 指针挂在 `cf-agent/src/builder.rs`（CLI 专属，共享的 `cf_tool_types::build_task_description` 不掺产品路径），bash 指针在 enabled / disabled 两个描述模板末尾**各有一份**（同一 `Details:` 行，防止后台禁用的会话掉指针）。**参数名口径**：模型面投影中 spawn 与 run_terminal 的背景参数都叫 `background`（共享层字段 `run_in_background` / `is_background` 已由 CLI 投影改名），手册使用投影名；投影证据见 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/schema-diet-t2a/projected-parameter-names.txt`。
+- 去重要点：
+  - **spawn_subagent**：顶层首行、Resuming/Isolation header、动态 model-slug 指引**保留关键实串与语义**；顶层 usage notes 压缩冗余措辞，但 `Returns immediately with a subagent_id`、`you must specify a subagent_type parameter` 等格式锁逐字保留；参数层 subagent_type / background / capability_mode / isolation / resume_from / cwd / model 去重，isolation 长解释收成一句。
+  - **run_terminal_command**：删顶层与参数层重复的 timeout/background 说明；`deny_patterns` 的 615 字节 rustdoc 在**模型面压成一句**（rustdoc 原文留在源码、`Some([])` 仍在 schema），完整威胁模型迁入手册。
+  - **grep**：只把参数说明压成 rg 旗标映射（`ripgrep`/`regex` 保留），**不外迁**。
+  - **read_file**：删 format/limit 教学，保留 path/offset/limit/PDF/图片语义；offset/limit 的 schemars 源码锁**原样保留未改**。
+  - **ask_user_question**：删教学示例，保留 `Ask the user` / `Other` / `(Recommended)` 与 options 结构。
+- token 账（`estimate_tokens` = 字节/4，`build_fixture_agent` 投影口径）：
+
+| 工具 | T1 | T2a | Δ |
+|---|---:|---:|---:|
+| spawn_subagent | 980 | 794 | 186 |
+| run_terminal_command | 639 | 473 | 166 |
+| grep | 506 | 365 | 141 |
+| read_file | 381 | 267 | 114 |
+| ask_user_question | 351 | 279 | 72 |
+| 合计（29 工具） | 7764 | 7084 | 680 |
+
+  指针成本：spawn 87 字节 + run_terminal 93 字节，均已含在上表 after 值内（当前保守实测净减 680）。规划毛减 540 是保守值：超出部分主要来自规格明示的 `deny_patterns` 威胁模型压缩与 read_file 描述重写，无约束删除。**预算口径**：committed ledger 取本机 Windows+Git Bash fixture 分支 **7084/8128**（run_terminal=473）；PowerShell 分支实测 **7050/8094**（run_terminal=439）；原生 Unix 估算约 **7101/8145**（run_terminal≈490），仍在 7400/10500 与 521 ceiling 内。disabled 模板另含手册指针，估算增量约 26 token，不在上述 fixture 口径内，T2c 若改预算口径需单独计量。行 Δ 合计 679，聚合 680 的 1 token 差异为数组分隔符/估算取整。
+- 闸门与锁：`SCHEMA_BUDGET_TOKENS` 7950 → **7400**（中间硬门）；per-tool ledger 五条改为 `T1 → T2a` 实测值，上限 `ceil(实测×1.1)`（ask 307 / grep 402 / read_file 294 / run_terminal 521 / spawn 874），其余 24 条保持 T1；新增 `tool_usage_doc_pointer_is_projected`（投影 schema 必须含 base 路径实串与两个 section 指针）；`projection_drops_boilerplate_root_descriptions` 的家目录 marker 收窄为 `~/.qidi/agents` / `~/.qidi/skills` / `~/.claude/agents`——`~/.qidi/docs/...` 是本次有意引入的静态指针，不再按泄漏处理；`defs_signature.json` **零差异**（29/29），golden 未动（本片未改 UpdateGoal，diff 为空）。
+- 期望值同步（唯一一处）：`cf-tools/.../task/mod.rs::task_tool_input_schema_includes_model` 的期望串随 model 参数描述去重同步——该测试锁的是参数描述全文而非行为。
+- 回归（C 盘 target `C:/qidi-cfshell-test` + `RUSTC_WRAPPER=''` + `CARGO_PROFILE_TEST_DEBUG=0`）：`prefix_budget` **6/0/0**（prompt 1044 + schemas 7084 = 8128，29 工具，catalog_hits=1）；`cf-agent --lib builder` **40/0/0**；`cf-tool-types --lib task` **21/0/0**；`cf-tools --lib types::schema::tests` **46/0/0**；`cf-tools --lib bash -- --skip bash_streaming_progress` **213/0/0**；`qidi_build::read_file` **89/0/0**、`qidi_build::grep` **38/0/0**、`qidi_build::ask_user_question` **64/0/0**、`qidi_build::task` **159/0/0**；`cf-pager --lib docs` **18/0/0**（含新增 `tool_usage_reference_is_registered_and_sectioned`）；`cargo check --workspace --tests` **0 errors**。改动文件 rustfmt `--check` 无新增 diff（builder.rs / task.rs 的既有 diff 为改动前状态）。**计费口径**：以上 token 数字仅为 native builtins fixture 投影；MCP 外部 `input_schema` 与存储 `input_schema` 不在本片计费/验收面。
+- 已知限制：随包手册指针按默认 `QIDI_HOME=~/.qidi` 写死为 `~/.qidi/docs/user-guide/25-tool-usage-reference.md`；把 `QIDI_HOME` 指到别处的会话必须自行把该前缀映射到实际目录才能打开手册（`read_file` 不剥 `#fragment`、也不做 home 展开假设）。T2c 可评估把指针改为运行期动态路径。
+- 未验证：未做 T2b 与 T2c；未跑 E1 30 run；未构建 release exe；未跑 cf-shell 全量（归指挥官收尾）；手册正文未做真人可读性评审；disabled 模板的约 26 token 增量未纳入上述 fixture 预算；MCP 外部 schema 未实测。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则

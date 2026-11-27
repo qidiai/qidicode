@@ -103,16 +103,15 @@ fn extract_pptx_text(file_bytes: Vec<u8>) -> Result<ReadFileOutput, String> {
 pub(crate) const DESCRIPTION_FULL: &str = r#"Read a file.
 
 Usage:
-- The target_file parameter can be a relative path in the workspace or an absolute path
-- By default, it reads up to {max_lines_read} lines starting from the beginning of the file
-- Results are returned with line numbers starting at 1. The format is: LINE_NUMBER→LINE_CONTENT
-- This tool can read PDF files (.pdf), PowerPoint files (.pptx), Jupyter notebooks (.ipynb files), and image files (e.g. PNG, JPG, etc).
-- When reading an image file the contents are presented visually as this tool uses multimodal LLMs."#;
+- target_file may be workspace-relative or absolute
+- Default: up to {max_lines_read} lines from the start
+- Results carry 1-based line numbers: LINE_NUMBER→LINE_CONTENT
+- Reads PDF, PPTX, ipynb and image files (images are shown to you visually)."#;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct ReadFileInput {
     #[serde(rename = "target_file")]
     #[schemars(
-        description = "The path of the file to read. You can use either a relative path in the workspace or an absolute path. If an absolute path is provided, it will be preserved as is."
+        description = "Path of the file to read; workspace-relative or absolute (absolute paths preserved as is)."
     )]
     pub path: String,
     #[serde(
@@ -133,12 +132,12 @@ pub struct ReadFileInput {
     pub limit: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Page range for PDF files (e.g. '1-5', '3', '10-'). Required for PDFs with more than 10 pages. Max 20 pages per call. Ignored for non-PDF files."
+        description = "PDF page range (e.g. '1-5', '3', '10-'); required for PDFs over 10 pages, max 20 per call."
     )]
     pub pages: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Output format for PDF files. 'image' (default) renders pages as images. 'text' extracts text content. Ignored for non-PDF files."
+        description = "PDF output: 'image' (default) renders pages, 'text' extracts text."
     )]
     pub format: Option<String>,
 }

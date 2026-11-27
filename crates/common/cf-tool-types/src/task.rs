@@ -23,7 +23,7 @@ pub struct TaskToolInput {
     /// Name of the subagent type to launch. Built-in types: "general-purpose",
     /// "explore", "plan". Additional user-defined types may also be available.
     #[schemars(
-        description = "Name of the subagent type to launch. Built-in types: \"general-purpose\", \"explore\", \"plan\". Additional user-defined types may also be available."
+        description = "Subagent type to launch: \"general-purpose\", \"explore\", \"plan\", or a user-defined type."
     )]
     #[serde(default = "default_subagent_type")]
     pub subagent_type: String,
@@ -33,8 +33,8 @@ pub struct TaskToolInput {
     /// Returns immediately with a subagent_id. Use the task output tool to
     /// retrieve results. This is set to true by default.
     #[schemars(
-        description = "Returns immediately with a subagent_id. Use the task output tool to \
-            retrieve results. This is set to true by default."
+        description = "Run in the background (default true): returns a subagent_id \
+            immediately; fetch results with the output tool."
     )]
     #[serde(
         default = "default_true",
@@ -44,8 +44,8 @@ pub struct TaskToolInput {
 
     /// Capability mode controlling the child's tool access.
     #[schemars(
-        description = "Capability mode: \"read-only\", \"read-write\", \"execute\", or \"all\". \
-            Controls which tool classes the child can use. Default is determined by the role."
+        description = "Capability mode: \"read-only\", \"read-write\", \"execute\", or \"all\" \
+            (default depends on the role)."
     )]
     #[serde(default)]
     pub capability_mode: Option<SubagentCapabilityMode>,
@@ -53,8 +53,7 @@ pub struct TaskToolInput {
     /// Isolation mode for the child's execution environment.
     #[schemars(
         description = "Isolation mode: \"none\" (default, shared workspace) or \"worktree\" \
-            (isolated git worktree). Worktree mode prevents the child's edits from \
-            affecting the parent workspace until explicitly merged."
+            (isolated git worktree; edits stay private until merged)."
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolation: Option<SubagentIsolationMode>,
@@ -69,11 +68,9 @@ pub struct TaskToolInput {
     /// The source subagent must be completed (not active or unknown) and
     /// belong to the same parent session.
     #[schemars(
-        description = "Resume from a previously completed subagent's conversation. \
-            Pass the subagent_id returned by a prior task call. The new subagent \
-            continues the previous one's raw transcript with the new task prompt \
-            appended. The source must be completed (not running), belong to the \
-            current session, and use the same subagent_type."
+        description = "Resume a completed subagent by its subagent_id; the new prompt is \
+            appended to its transcript. The source must be completed (not running), \
+            in the current session, and use the same subagent_type."
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_from: Option<String>,
@@ -85,20 +82,17 @@ pub struct TaskToolInput {
     /// Path validation (exists, is a directory) happens at subagent launch
     /// time, not here.
     #[schemars(
-        description = "Explicit working directory for the subagent. The path must exist and \
-            be a directory. Mutually exclusive with isolation=\"worktree\". \
-            Ignored when resume_from is set (the resumed child inherits \
-            its source's cwd/worktree)."
+        description = "Explicit working directory (must exist and be a directory); mutually \
+            exclusive with isolation=\"worktree\"; ignored when resume_from is set."
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
 
     /// Optional model slug for this subagent.
     #[schemars(
-        description = "Optional model slug for this agent. If provided, it must resolve to one \
-            of the available model slugs. If omitted, the subagent uses the same model as the \
-            parent agent. Do not pass if resume_from is set (prior model will be used). Only \
-            choose an explicit model when the user directly requests it."
+        description = "Optional model slug (resolve it against the list above). If omitted, the \
+            subagent uses the parent's model. Do not pass if resume_from is set. Only choose an \
+            explicit model when the user directly requests it."
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -863,15 +857,15 @@ pub fn build_task_description(subagents: &[SubagentDescriptor], naming: &TaskToo
          Agent types:\n\n\
          {agent_lines}\n\n\
          ## Usage notes\n\
-         - When the agent is done, it returns a single message with its agent ID. Use that ID to resume the agent later for follow-up work.\n\
+         - The agent's final message carries its agent ID; reuse it to resume the agent later.\n\
          - {run_in_background_param}: Returns immediately with a subagent_id. Use {background_retrieval_tool} to retrieve results. This is set to true by default.\n\
-         - Subagents receive a compacted version of project instructions (AGENTS.md). If the task requires detailed conventions (e.g., build rules, testing patterns), include the relevant rules directly in the prompt.\n\
-         - When using the {task_tool} tool, you must specify a {subagent_type_param} parameter to select which agent type to use.\n\n\
+         - Subagents get a compacted AGENTS.md; include task-specific rules (build, testing) directly in the prompt.\n\
+         - When using the {task_tool} tool, you must specify a {subagent_type_param} parameter.\n\n\
          Resuming a previous agent (resume_from):\n\
-         - Use {resume_from_param} to continue a previously completed subagent's conversation. Pass the subagent_id returned by a prior {task_tool} call. A resumed agent keeps its full transcript and tool state, so you only need to describe what changed since the last run — don't re-explain the original task.\n\
+         - Use {resume_from_param} to continue a prior {task_tool} call: pass the subagent_id it returned. A resumed agent keeps its full transcript and tool state, so describe only what changed.\n\
          - The resumed agent must use the same subagent_type as the source.\n\n\
          Isolation mode:\n\
-         - Use {isolation_param} to control the child's execution environment. With \"worktree\", the child runs in an isolated git worktree whose edits don't affect the parent workspace; the worktree is preserved after completion and its path is returned in the output."
+         - Use {isolation_param} to control the child's execution environment. \"worktree\" isolates the child in a git worktree whose edits don't touch the parent workspace and is preserved after completion."
     );
 
     out

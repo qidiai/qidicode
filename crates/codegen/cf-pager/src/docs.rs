@@ -156,6 +156,11 @@ pub static USER_GUIDE: &[Doc] = &[
         "Permissions and Safety",
         "Tool approval, sandbox, security"
     ),
+    guide!(
+        "25-tool-usage-reference.md",
+        "Tool Usage Reference",
+        "Per-tool details for subagents and terminal commands"
+    ),
 ];
 
 /// Non-user-guide reference docs. Separate from USER_GUIDE because they
@@ -287,6 +292,45 @@ mod tests {
                 doc.filename
             );
         }
+    }
+
+    /// Tool schema diet T2a: the tool-usage reference must stay registered in
+    /// `USER_GUIDE` (that is what ships it to `<home>/docs/user-guide/`) and
+    /// must keep the sections the `spawn_subagent` / `run_terminal_command`
+    /// schema pointers name.
+    #[test]
+    fn tool_usage_reference_is_registered_and_sectioned() {
+        let doc = USER_GUIDE
+            .iter()
+            .find(|d| d.filename == "25-tool-usage-reference.md")
+            .expect("25-tool-usage-reference.md must be registered in USER_GUIDE");
+        assert!(
+            doc.content.starts_with("# "),
+            "tool usage reference must open with a level-1 `# ` heading, got {:?}",
+            doc.content.lines().next()
+        );
+        for tool in ["spawn_subagent", "run_terminal_command"] {
+            let heading = format!("## {tool}");
+            assert!(
+                doc.content.contains(&heading),
+                "tool usage reference is missing the {heading:?} section"
+            );
+        }
+        // Parameter names and binding constraints live only here after the
+        // schema dedupe, so a rename in the tool surface must fail this test
+        // rather than silently stranding the pointer on stale prose.
+        for needle in ["resume_from", "isolation", "Some([])", "SIGTERM", "background"] {
+            assert!(
+                doc.content.contains(needle),
+                "tool usage reference lost the {needle:?} contract"
+            );
+        }
+        assert!(
+            default_howto_entries()
+                .iter()
+                .any(|entry| entry.title == doc.title),
+            "registered tool usage reference must appear in the extracted doc list"
+        );
     }
 
     #[test]

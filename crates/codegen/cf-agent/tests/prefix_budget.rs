@@ -24,21 +24,27 @@ use cf_tools::computer::local::LocalTerminalBackend;
 use cf_tools::notification::ToolNotificationHandle;
 
 /// Measured 2026-11-27 on the fixture below (`-- --nocapture`):
-/// `prompt = 1044 tokens`, `schemas = 7764 tokens`, `total = 8808 tokens`,
+/// `prompt = 1044 tokens`, `schemas = 7084 tokens`, `total = 8128 tokens`,
 /// 29 projected tools, 1 task-catalog normalization hit; measurements are
 /// identical across repeated renders/serializations in the same build.
-/// Formula: `ceil(total × 1.1 / 500) × 500` = `ceil(9688.8 / 500) × 500`
-/// = `20 × 500` = `10000`, kept at 10500 per the Tool schema diet staged
-/// green gates (step 1 of `target/tmp/e1/spec-tool-schema-diet.md` v3 —
-/// the total drops to 8500 only in step 5).
+///
+/// Diet history (schema / total): T0 8464 / 9508, T1 7764 / 8808,
+/// T2a 7084 / 8128. The total stays at 10500 for the staged gate — the final
+/// 7000-schema / 8500-prefix gates land in T2c per
+/// `target/tmp/e1/spec-tool-schema-diet-t2.md` v5.
+///
+/// `run_terminal_command` branches its kill/`&` guidance on the selected
+/// shell. The committed numbers are the local Windows+Git Bash fixture render
+/// (that tool = 473); a PowerShell-selected rerun measures 7050 / 8094 with
+/// that tool = 439. Native Unix is estimated ~17 tokens higher for that tool
+/// (≈490), still below the 521 ceiling and both aggregate gates.
 const PREFIX_BUDGET_TOKENS: u64 = 10500;
 
-/// Intermediate hard gate for Tool schema diet step 1 (T1). Before the diet
-/// the projection measured 8464 schema tokens; after removing `$schema`,
-/// root `title` and the 10 zero-information `Input for the … tool.` root
-/// descriptions it measures 7764. 7950 is the staged ceiling that lets steps
-/// 2-4 land without touching the final 7000 target.
-const SCHEMA_BUDGET_TOKENS: u64 = 7950;
+/// Intermediate hard gate for Tool schema diet step 2a (T2a). T1 measured
+/// 7764 schema tokens; deduping the Top-5 descriptions and moving their long
+/// form into the bundled user guide lands 7084. 7400 is T2a's staged ceiling —
+/// the final 7000 gate belongs to T2c.
+const SCHEMA_BUDGET_TOKENS: u64 = 7400;
 
 /// Anti-degenerate floor for the projected tool set. The measured projection
 /// (2026-11-26) exposes 29 builtin tools; 20 leaves headroom for legitimate
@@ -60,13 +66,13 @@ const REQUIRED_TOOLS: [&str; 4] = [
 /// definition, same source as the aggregate). Each ceiling is
 /// `ceil(measured × 1.1)` so a single tool cannot silently regrow while the
 /// aggregate stays under budget; the comment records
-/// `measured before diet → measured after T1 boilerplate strip`.
+/// `measured before diet → after T1 boilerplate strip → after T2a dedupe`.
 ///
 /// The aggregate is measured separately (`SCHEMA_BUDGET_TOKENS`); this table
 /// is the "per-tool account" the T1 spec asks for, and it is the audit trail
 /// for the ≈700-token saving.
 const PER_TOOL_TOKEN_CEILING: [(&str, u64); 29] = [
-    ("ask_user_question", 387),              // 385 → 351
+    ("ask_user_question", 307),              // 385 → 351 → 279
     ("browser_click", 143),                  // 150 → 130
     ("browser_navigate", 226),               // 225 → 205
     ("browser_read", 151),                   // 156 → 137
@@ -76,20 +82,20 @@ const PER_TOOL_TOKEN_CEILING: [(&str, u64); 29] = [
     ("enter_plan_mode", 176),                // 180 → 160
     ("exit_plan_mode", 185),                 // 188 → 168
     ("get_command_or_subagent_output", 348), // 350 → 316
-    ("grep", 557),                           // 526 → 506
+    ("grep", 402),                           // 526 → 506 → 365
     ("kill_command_or_subagent", 175),       // 179 → 159
     ("list_dir", 191),                       // 191 → 173
     ("monitor", 368),                        // 352 → 334
     ("qidi_build:SchedulerCreate", 318),     // 310 → 289
     ("qidi_build:UpdateGoal", 278),          // 272 → 252
-    ("read_file", 420),                      // 400 → 381
-    ("run_terminal_command", 703),           // 673 → 639
+    ("read_file", 294),                      // 400 → 381 → 267
+    ("run_terminal_command", 521),           // 673 → 639 → 473
     ("scheduler_delete", 98),                // 110 → 89
     ("scheduler_list", 61),                  // 75 → 55
     ("search_replace", 297),                 // 303 → 270
     ("search_tool", 180),                    // 195 → 163
     ("skill", 260),                          // 268 → 236
-    ("spawn_subagent", 1078),                // 999 → 980
+    ("spawn_subagent", 874),                 // 999 → 980 → 794
     ("think", 249),                          // 255 → 226
     ("todo_write", 313),                     // 303 → 284
     ("use_tool", 204),                       // 219 → 185
@@ -462,7 +468,8 @@ async fn prefix_budget_gate_holds() {
     }
     // The catalog is the one place home-directory paths can leak in via
     // discovered user agents; it must be gone after normalization.
-    for marker in ["~/.qidi", "~/.claude"] {
+    // (`~/.qidi/docs/...` is the intentional bundled-doc pointer, not a leak.)
+    for marker in ["~/.qidi/agents", "~/.qidi/skills", "~/.claude/agents"] {
         assert!(
             !first.schema_json.contains(marker),
             "normalized schema must not retain agent-catalog home marker \
@@ -501,9 +508,9 @@ async fn prefix_budget_gate_holds() {
         panic!("{msg}");
     }
 
-    // Tool schema diet staged gate (step 1): tool schemas alone must stay
-    // under the intermediate ceiling even while the total budget is still
-    // the pre-diet 10500.
+    // Tool schema diet staged gate (T2a): tool schemas alone must stay under
+    // the T2a ceiling (7400) even though the total prefix budget is still the
+    // staged 10500 until T2c lands the final 7000/8500 pair.
     if let Some(msg) = schema_budget_violation(first.schema_tokens, SCHEMA_BUDGET_TOKENS) {
         panic!("{msg}");
     }
@@ -772,4 +779,36 @@ async fn prefix_budget_gate_fires() {
         projection.prompt_tokens,
         projection.schema_tokens,
     );
+}
+
+/// Tool schema diet T2a: the long-form prose lives in the bundled user guide,
+/// so the projection must carry the stable base path *and* the per-tool section
+/// names. A silent path change would strand the model on a pointer it cannot
+/// resolve, and nothing else in the suite would notice.
+#[tokio::test]
+async fn tool_usage_doc_pointer_is_projected() {
+    let tmp = tempfile::TempDir::new().expect("tempdir workspace");
+    let agent = build_fixture_agent(tmp.path()).await;
+    let projection = projected_prefix(&agent).await;
+
+    assert!(
+        projection.catalog_hits >= 1,
+        "task description normalization matched 0 descriptions (catalog_hits={})",
+        projection.catalog_hits
+    );
+
+    const DOC_BASE: &str = "~/.qidi/docs/user-guide/25-tool-usage-reference.md";
+    assert!(
+        projection.schema_json.contains(DOC_BASE),
+        "projected schema must carry the bundled tool-usage doc base path {DOC_BASE:?}; schemas={} tokens",
+        projection.schema_tokens
+    );
+    for tool in ["spawn_subagent", "run_terminal_command"] {
+        let pointer = format!("{DOC_BASE} (section: {tool})");
+        assert!(
+            projection.schema_json.contains(&pointer),
+            "projected schema must point {tool} at {pointer:?}"
+        );
+        println!("[doc_pointer] {tool} -> {pointer}");
+    }
 }

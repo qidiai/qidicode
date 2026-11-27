@@ -295,11 +295,10 @@ pub struct BashToolInput {
     pub command: String,
 
     /// Optional timeout in milliseconds (max 300000). Default: 120000 (2 minutes).
-    /// `timeout: 0` in background mode disables the wrapper timeout entirely;
-    /// the task runs until it exits or is killed via the kill task tool.
-    // keep in sync with the rustdoc above
+    /// `timeout: 0` in background mode disables the wrapper timeout entirely.
+    // keep in sync with the rustdoc above (the exported schema overrides this).
     #[schemars(
-        description = "Optional timeout in milliseconds (max 300000). Default: 120000 (2 minutes). `timeout: 0` in background mode disables the wrapper timeout entirely; the task runs until it exits or is killed via the kill task tool."
+        description = "Optional timeout in milliseconds (max 300000). Default: 120000 (2 minutes). `timeout: 0` in background mode disables the wrapper timeout entirely."
     )]
     // Some models serialize numeric tool args
     // as JSON strings (`"120000"`), which a plain `Option<u64>` rejects. Accept
@@ -311,16 +310,14 @@ pub struct BashToolInput {
     )]
     pub timeout: Option<u64>,
 
-    /// One sentence explanation as to why this command needs to be run and how it contributes to the goal.
-    #[schemars(
-        description = "One sentence explanation as to why this command needs to be run and how it contributes to the goal."
-    )]
+    /// One sentence on why this command runs and how it helps the goal.
+    #[schemars(description = "One sentence on why this command runs and how it helps the goal.")]
     pub description: String,
 
-    /// Set to true for long-running commands that should run in the background (e.g., dev servers, long builds).
-    /// Returns a task_id immediately while the command keeps running in the background; you are notified on completion, so do not poll or sleep-wait for it.
+    /// Set to true for long-running commands (e.g., dev servers, long builds).
+    /// Returns a task_id immediately; you are notified on completion, so do not poll.
     #[schemars(
-        description = "Set to true for long-running commands that should run in the background (e.g., dev servers, long builds). Returns a task_id immediately while the command keeps running in the background; you are notified on completion, so do not poll or sleep-wait for it."
+        description = "Set to true for long-running commands (e.g., dev servers, long builds). Returns a task_id immediately; you are notified on completion, so do not poll."
     )]
     #[serde(
         default,
@@ -338,6 +335,9 @@ pub struct BashToolInput {
     /// download-exec, raw block-device writes, `mkfs`, fork bombs); any
     /// match rejects the call with an error before it reaches the shell.
     /// `Some([])` enables checking with only the built-in patterns.
+    #[schemars(
+        description = "Opt-in deny-list of regex patterns matched against `command` before execution; `None` (default) disables checking, `Some([])` enables only the built-in destructive-pattern set."
+    )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deny_patterns: Option<Vec<String>>,
 }
@@ -1409,13 +1409,14 @@ impl BashTool {
                     // `max_timeout_secs` is a foreground-only ceiling; background
                     // `timeout: 0` is always unbounded, so this note is
                     // unconditional.
-                    let bg_zero = "`timeout: 0` in background mode disables the wrapper timeout entirely; the task runs until it exits or is killed via the kill task tool.";
+                    let bg_zero =
+                        "`timeout: 0` in background mode disables the wrapper timeout entirely.";
                     // Keep main-style auto-bg wording (no FG-budget ms advertised).
                     // Follow-up: surface effective_auto_bg_wait_ms / FG budget here
                     // once we deliberately change model-facing copy.
                     let desc = if auto_bg {
                         format!(
-                            "Optional timeout in milliseconds (max {max_ms}). Default: {default_ms}. If not specified, commands exceeding the default timeout will be automatically backgrounded. {bg_zero}"
+                            "Optional timeout in milliseconds (max {max_ms}). Default: {default_ms}. Commands exceeding the default timeout are automatically backgrounded. {bg_zero}"
                         )
                     } else {
                         format!(
@@ -1479,16 +1480,18 @@ impl BashTool {
         r#"Run a ${%- if is_windows %} shell command${%- else %} bash command${%- endif %} and return its output.
 
 Usage notes:
-  - You can specify an optional timeout in milliseconds (up to ${{ max_timeout_ms | default(300000) }}ms). ${%- if auto_background_on_timeout %} If not specified, commands exceeding the default timeout will be automatically backgrounded instead of killed. You will receive a task_id to check output later.${%- else %} If not specified, commands will timeout after ${{ default_timeout_ms | default(120000) }}ms.${%- endif %}
-  - Timeout enforcement: when the timeout fires, the wrapper${%- if is_windows %} terminates the child's Job Object, killing every descendant process immediately (no graceful-termination grace period).${%- else %} kills the child process group (SIGTERM, escalated to SIGKILL after a ~1s grace period). Descendants that did not detach via `setsid` / `nohup` will also be killed.${%- endif %} `timeout: 0` in `${%- if params is defined and params.execute is defined and params.execute.is_background %}${{ params.execute.is_background }}${%- else %}background${%- endif %}: true` mode disables the wrapper timeout entirely; the child's lifetime is owned by the model via ${{ tools.by_kind.kill_task_action }}.
-  - If the output exceeds {max_output_bytes} characters, output will be truncated before being returned to you.
-  - You can use the ${{ params.execute.is_background }} parameter to run the command in the background (e.g., dev servers, long builds): it returns a task_id immediately and keeps running in the background. You are notified on completion, so do not poll or sleep-wait for it.${%- if has_unix_utilities %} You do not need to use '&' at the end of the command when using this parameter.${%- endif %}
+  - Optional timeout in ms (up to ${{ max_timeout_ms | default(300000) }}).${%- if auto_background_on_timeout %} Commands exceeding the default timeout are automatically backgrounded instead of killed.${%- else %} Default: ${{ default_timeout_ms | default(120000) }}ms.${%- endif %}
+  - Timeout enforcement: when the timeout fires, the wrapper${%- if is_windows %} terminates the child's Job Object, killing every descendant process immediately.${%- else %} kills the child process group (SIGTERM, escalated to SIGKILL after a ~1s grace period); only descendants that detached via `setsid` / `nohup` survive.${%- endif %} `timeout: 0` in `${%- if params is defined and params.execute is defined and params.execute.is_background %}${{ params.execute.is_background }}${%- else %}background${%- endif %}: true` mode disables the wrapper timeout entirely.
+  - Output over {max_output_bytes} characters is truncated.
+  - `${{ params.execute.is_background }}: true` runs it in the background (dev servers, long builds), returning a task_id immediately; you are notified on completion, so do not poll.${%- if has_unix_utilities %} You do not need to use '&' at the end of the command when using this parameter.${%- endif %}
 ${%- if shell_uses_semicolon %}
   - '&&' is not supported in this shell; chain sequential commands with ';'.
 ${%- endif %}
 ${%- if not has_unix_utilities %}
   - The Unix utilities `grep`, `head`, `tail`, `sed`, `awk`, and `find` are NOT available in this shell. Use the dedicated tools instead.
-${%- endif %}"#
+${%- endif %}
+Details: ~/.qidi/docs/user-guide/25-tool-usage-reference.md (section: run_terminal_command)
+"#
     }
 
     fn default_description_template_disabled() -> &'static str {
@@ -1503,7 +1506,8 @@ ${%- if shell_uses_semicolon %}
 ${%- endif %}
 ${%- if not has_unix_utilities %}
   - The Unix utilities `grep`, `head`, `tail`, `sed`, `awk`, and `find` are NOT available in this shell. Use the dedicated tools instead.
-${%- endif %}"#
+${%- endif %}
+Details: ~/.qidi/docs/user-guide/25-tool-usage-reference.md (section: run_terminal_command)"#
     }
 
     fn background_operator_validation_message(
@@ -5047,6 +5051,31 @@ mod tests {
                 "has_unix_utilities": has_unix_utilities,
             });
             renderer.render_with_extra(template, &extras).unwrap()
+        }
+
+        /// Tool schema diet T2a: *both* templates (background enabled and
+        /// background disabled) must carry the bundled user-guide pointer, so a
+        /// session that turns background mode off still resolves the same
+        /// `Details:` line. The pointer is static text (no template variables),
+        /// so asserting on the raw template covers every rendering.
+        #[test]
+        fn both_description_templates_point_at_the_user_guide() {
+            const POINTER: &str = concat!(
+                "~/.qidi/docs/user-guide/25-tool-usage-reference.md ",
+                "(section: run_terminal_command)"
+            );
+            for (label, template) in [
+                ("enabled", BashTool::default_description_template_enabled()),
+                (
+                    "disabled",
+                    BashTool::default_description_template_disabled(),
+                ),
+            ] {
+                assert!(
+                    template.contains(POINTER),
+                    "{label} bash template must carry the user-guide pointer {POINTER:?}"
+                );
+            }
         }
 
         #[test]

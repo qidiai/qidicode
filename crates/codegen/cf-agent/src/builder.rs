@@ -1302,6 +1302,11 @@ fn builtin_tools_fragment(name: BuiltinAgentName) -> String {
     subagent.render_tools(&SUBAGENT_TOOL_NAMING)
 }
 const TASK_MODEL_PARAM: &str = "${{ params.task.model }}";
+
+/// Stable pointer to the bundled tool-usage reference (see
+/// `cf-pager` `USER_GUIDE` / `docs/user-guide/25-tool-usage-reference.md`).
+const TASK_USAGE_DOC_POINTER: &str =
+    "\n\nDetails: ~/.qidi/docs/user-guide/25-tool-usage-reference.md (section: spawn_subagent)";
 fn task_model_guidance(model_slugs: &[String]) -> String {
     let mut model_slugs = model_slugs.to_vec();
     model_slugs.sort_unstable();
@@ -1351,6 +1356,9 @@ pub(crate) fn build_task_description(
         .collect();
     let mut description = cf_tool_types::build_task_description(&descriptors, &TASK_TOOL_NAMING);
     description.push_str(&task_model_guidance(model_slugs));
+    // Long-form explanation lives in the bundled user guide (Tool schema diet
+    // T2a); the schema keeps the constraints and points at the doc instead.
+    description.push_str(TASK_USAGE_DOC_POINTER);
     description
 }
 /// Resolve the shell name for the system prompt.
