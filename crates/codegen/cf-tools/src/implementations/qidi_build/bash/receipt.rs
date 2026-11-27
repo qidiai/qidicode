@@ -36,54 +36,71 @@ const SECTION_OVERHEAD: usize = 8;
 /// Environment variable selecting the model-visible receipt mode.
 pub(crate) const RECEIPT_MODE_ENV: &str = "QIDI_TERMINAL_RECEIPT_MODE";
 
-/// Model-visible receipt mode (E1-B2 REPORT experiment, wired in T2).
+/// Model-visible receipt mode (E1-B2, opt-in since the default-off decision).
 ///
-/// [`ReceiptMode::Full`] is the production default and renders the full receipt
-/// (output head/tail included). [`ReceiptMode::Report`] renders the compact
-/// report variant from [`report::render_report_receipt`]. Selection is read once
-/// per foreground run from [`RECEIPT_MODE_ENV`].
+/// [`ReceiptMode::Off`] is the production default: no receipt is rendered and
+/// the prompt/CCO tracks keep the legacy behaviour byte-for-byte.
+/// [`ReceiptMode::Full`] renders the full receipt (output head/tail included);
+/// [`ReceiptMode::Report`] renders the compact report variant from
+/// [`report::render_report_receipt`]. Both are explicit experiments only.
+/// Selection is read once per foreground run from [`RECEIPT_MODE_ENV`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReceiptMode {
-    /// Production default: full structured receipt.
+    /// Production default (unset / empty / `off`): legacy tracks, no receipt.
+    Off,
+    /// Opt-in experiment: full structured receipt.
     Full,
-    /// Experimental compact "agent report" receipt.
+    /// Opt-in experiment: compact "agent report" receipt.
     Report,
 }
 
 impl ReceiptMode {
-    /// Pure parser (no env access, no logging) so the mapping is testable.
+    /// Pure classifier (no env access, no logging) so the mapping is testable.
     ///
-    /// `None` / empty / `full` → [`ReceiptMode::Full`]; `report` →
-    /// [`ReceiptMode::Report`]; any other value → [`ReceiptMode::Full`].
-    /// Surrounding whitespace is ignored; matching is case-sensitive, so an
-    /// unknown spelling is invalid and [`Self::from_env`] warns about it.
-    pub(crate) fn parse(value: Option<&str>) -> Self {
+    /// Returns `(mode, known)`, where `known` says whether the value was one of
+    /// the spellings this module accepts on purpose. `None` / empty / `off` →
+    /// `(Off, true)`; `full` → `(Full, true)`; `report` → `(Report, true)`;
+    /// anything else → `(Off, false)`. Surrounding whitespace is ignored and
+    /// matching is case-sensitive, so `FULL` is an invalid spelling.
+    pub(crate) fn classify(value: Option<&str>) -> (Self, bool) {
         match value.map(str::trim) {
-            Some("report") => Self::Report,
-            _ => Self::Full,
+            None | Some("" | "off") => (Self::Off, true),
+            Some("full") => (Self::Full, true),
+            Some("report") => (Self::Report, true),
+            Some(_) => (Self::Off, false),
         }
     }
 
-    /// The spellings [`Self::parse`] accepts on purpose (empty = unset).
-    fn is_known_value(value: &str) -> bool {
-        matches!(value.trim(), "" | "full" | "report")
+    /// Pure parser (no env access, no logging) so the mapping is testable.
+    ///
+    /// `None` / empty / `off` → [`ReceiptMode::Off`]; `full` →
+    /// [`ReceiptMode::Full`]; `report` → [`ReceiptMode::Report`]; any other
+    /// value → [`ReceiptMode::Off`] (see [`Self::classify`] for the `known`
+    /// flag that drives the [`Self::from_env`] warning).
+    ///
+    /// Delegates to [`Self::classify`], so there is no second mapping to keep
+    /// in sync. Production selection goes through [`Self::from_env`].
+    #[allow(dead_code)] // pure parser exercised by tests only
+    pub(crate) fn parse(value: Option<&str>) -> Self {
+        Self::classify(value).0
     }
 
     /// Production selection: reads [`RECEIPT_MODE_ENV`].
     ///
-    /// An unrecognised raw value falls back to [`ReceiptMode::Full`] and warns
-    /// at most once per process (a per-run warning would be pure noise).
+    /// An unrecognised raw value disables the receipt ([`ReceiptMode::Off`],
+    /// i.e. the legacy tracks) and warns at most once per process (a per-run
+    /// warning would be pure noise).
     pub(crate) fn from_env() -> Self {
         static WARN_ONCE: std::sync::Once = std::sync::Once::new();
         let raw = std::env::var(RECEIPT_MODE_ENV).ok();
-        let mode = Self::parse(raw.as_deref());
-        let value = raw.as_deref().unwrap_or("").trim();
-        if !Self::is_known_value(value) {
+        let (mode, known) = Self::classify(raw.as_deref());
+        if !known {
+            let value = raw.as_deref().unwrap_or("").trim();
             WARN_ONCE.call_once(|| {
                 tracing::warn!(
                     env = RECEIPT_MODE_ENV,
                     value = value,
-                    "invalid terminal receipt mode; using full receipt"
+                    "invalid terminal receipt mode; terminal receipt disabled"
                 );
             });
         }
@@ -586,8 +603,9 @@ fn truncate_suffix(s: &str, max_bytes: usize) -> &str {
 }
 
 // E1-B2 REPORT experiment variant (compact report receipt). Separate entry
-// point; the full renderer above is untouched. Wired from `BashTool::run` via
-// `render_for_mode` under `QIDI_TERMINAL_RECEIPT_MODE=report` (T2).
+// point; the full renderer above is untouched. Reached through
+// `bash::apply_receipt_tracks` → `render_for_mode` only under the explicit
+// `QIDI_TERMINAL_RECEIPT_MODE=report` opt-in (default is `off`).
 pub(crate) mod report;
 
 #[cfg(test)]

@@ -28,8 +28,9 @@
 //! - Every model-visible fragment passes through [`escape_one_line`], so an
 //!   injected `</tool_output>` can never close the registry wrapper.
 //! - Nothing in this module changes the full renderer's behaviour; it is a
-//!   separate entry point enabled only by the REPORT experiment (wiring lands
-//!   in T2).
+//!   separate entry point reached only through
+//!   `bash::apply_receipt_tracks` (→ `render_for_mode`) under the explicit
+//!   `QIDI_TERMINAL_RECEIPT_MODE=report` opt-in (the default is `off`).
 //!
 //! Report line grammar (one line per record, `|`-separated fields):
 //!

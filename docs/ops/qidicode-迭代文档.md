@@ -356,7 +356,7 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 
 ### 2.22 B2-REPORT 实验：receipt 瘦身，但交互成本反超（2026-11-27）
 
-- 实现：新增 `QIDI_TERMINAL_RECEIPT_MODE=report` 实验模式（提交 `f84cce44`，SHA `b409710cc6069fde0d01d04f11b5fbbd23725deeaab3c50a387cdbce230a2cbb`）；默认仍为 full，不改生产默认。report 只给状态、capture/retained 哈希、错误窗口、省略区间与 retained_file locator，不塞 head/tail 原文。
+- 实现：新增 `QIDI_TERMINAL_RECEIPT_MODE=report` 实验模式（提交 `f84cce44`，SHA `b409710cc6069fde0d01d04f11b5fbbd23725deeaab3c50a387cdbce230a2cbb`）；默认仍为 full，不改生产默认（§2.23 起默认改为 `off`）。report 只给状态、capture/retained 哈希、错误窗口、省略区间与 retained_file locator，不塞 head/tail 原文。
 - 端到端探针 PASS：大输出 + error 的 report receipt **1196B**，无 `SECRET_MARKER` 原文，错误窗口/证据定位齐全；模型按 locator 用 `grep` 读回 `SECRET_MARKER` 并完成回复。
 - 正式实验：E1-CONTROL `9e09ab31` vs E1-B(report) `f84cce44`，3 类任务 × 5 reps × 2 臂；**30/30 run 有效，15/15 pair 有效，顺序正确，repo guard 全绿，0 安全事件**。
 - receipt 确实变小：12 个 treatment run 共 49 个 report receipt，含 wrapper 的中位数 **1105B**、均值 1116.5B、最大 1355B；full B2 对应基线中位数 2604B，约缩小 **58%**。
@@ -377,6 +377,26 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 改进方向：小输出透传；按工具类型做确定性摘要（cargo test 结果、git diff 统计、grep 匹配）；审计元数据留 sidecar；回读改为有界 `read_evidence(id, range, max_bytes)` 工具；后续只按整任务 token/轮次验收，不再按 receipt 字节验收。
 - 后续方向：若继续 B2，优先做“有界 evidence-read/摘要工具”或“report 内保留足够决策信息”，避免模型回读整份 retained file；B2 默认策略仍需关闭/回退，不能因 report 实验改变结论。
 - 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1/summary-report/`；report 双臂原始证据在 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1/E1-CONTROL/` 与 `E1-B/`；端到端探针在 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1-report-probe/`；full B2 对照见 `e1-b-full-20261126/`。
+
+### 2.23 B2 默认关闭：保留 opt-in 实验开关（2026-11-27）
+
+- 决策：full B2 与 B2-REPORT 两轮 E1 均未达收益门槛（§2.21/§2.22），因此 **停止 B2 模型可见 receipt 的默认行为**。`QIDI_TERMINAL_RECEIPT_MODE` 默认值由 `full` 改为 `off`。
+- 保留不删：B1 capture 证据（`TerminalRunResult.capture` 照常采集，SHA-256/bytes/omitted ranges/error windows 全部保留）、terminal 死循环修复、`receipt.rs` full renderer 与 `report.rs` report renderer 全部保留在代码中。
+- 行为矩阵：
+
+  | env | mode | 模型可见行为 |
+  |---|---|---|
+  | 未设置 / 空 / `off` | Off | legacy prompt（`format_default_prompt`）+ legacy CCO，`BashOutput.receipt=None` |
+  | `full` | Full | 原 full receipt（40k 上限、含 head/tail） |
+  | `report` | Report | 原 compact report receipt（约 1.2KB、locator-only） |
+  | 其它任意值 | Off + 每进程一条 warning | legacy，并记录非法值 `"invalid terminal receipt mode; terminal receipt disabled"` |
+
+- 实现：`ReceiptMode` 增加 `Off`；新增纯函数 `classify(Option<&str>) -> (ReceiptMode, bool /*known*/)`，`parse` 与 `from_env` 全部走它（单一白名单，无第二份映射、无第二个拼写判定函数）。`render_for_mode` 改为返回 `Option<TerminalReceipt>`（`Off => None`，无 `unreachable!`、无空 receipt）；新增 `apply_receipt_tracks(&mut BashOutput, normalized, mode, capture, metadata)` 作为 prompt/CCO 唯一接线点：`Off` 或 capture/metadata 缺失 → `format_default_prompt(bash)`（与 `capture=None` 分支同一条 legacy 叶子，逐字节一致），`Full`/`Report` 且证据齐全 → 仅 `Some(receipt)` 时覆盖双轨。
+- 显式开启方式：`QIDI_TERMINAL_RECEIPT_MODE=full`（复现旧 full 行为）或 `=report`（复现 report 实验臂）。
+- **E1 control 约定（重要）**：历史证据与 pinned control binary `9e09ab31` 不受影响。若后续实验以**当前代码**为 control，必须显式 `QIDI_TERMINAL_RECEIPT_MODE=full` 才能复现旧 full 行为（report 臂显式 `=report`）——**unset 现在等于 legacy，不再等于 full**。若 control 仍用 pinned `9e09ab31`，该二进制不读此 env，unset 即可。禁止再把 unset 当成 full。
+- 后续若重启 B2，先按 §2.22 的改进方向（小输出透传、按工具类型确定性摘要、有界 `read_evidence`），并以显式 env 做 A/B，不要改回默认开启。
+- 验证（2026-11-27，C 盘 target `C:/qidi-cfshell-test` + `RUSTC_WRAPPER=''`）：`implementations::qidi_build::bash::tests`（跳过 `bash_streaming_progress`）**144/0/0**；`receipt` **71/0/0**；`types::output::tests` **82/0/0**；`computer::local::terminal`（`QIDI_SHELL` 未设）**72/0/7**；`terminal_capture` **25/0/0**；`foreground_capture_sets_receipt_and_unifies_prompt_and_cco` 在 off/full/report 三种 env 下各 **1/1/1** 通过（Off 臂比对 legacy prompt 与 capture-less CCO 逐字节一致，并校验 `output_file=<session>/terminal/<tool_call_id>.log`）；`cargo check -p cf-tools -p cf-shell` **0 errors**（余 1 项既有 cf-shell unused import warning）。
+- backlog：`qidi_build_concise::BashConciseTool` 在 `full`/`report` 下仍会用 concise 文本覆写 `output_for_prompt`（此时 `receipt` 仍为 `Some`），造成 prompt 轨与 CCO 轨分叉。默认 `off` 下无影响（concise 覆写的正是 legacy 形态）；**若重启 B2 必须先收口该路径**（concise 跳过 receipt 覆写，或让 CCO 跟随 concise 文本）。
 
 ---
 
