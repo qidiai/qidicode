@@ -368,6 +368,13 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
   - T-FEATURE：token **-201.08% / -146.31%**，墙钟 **+71.75% / +45.83%**。
 - 归因：receipt 字节减少是真的，但模型把 locator 当成“需要回读完整证据”的信号，额外 terminal/read 工具调用与上下文增长远超节省。T-SYMBOL 多数 run 无 terminal，report 模式为 `not_applicable`，其差异不能归因于 report；主要反证来自 T-TEST/T-FEATURE。
 - 结论：**B2-REPORT 当前 No-Go**。不能把“receipt 更小”直接等同于“系统更省”；在本任务分布上，locator-only report 让总 token 和墙钟显著变差。不要默认开启，不进入 E2。
+- 原因分析：
+  - full B2 的 18 个 receipt **全部比原始输出更大**，中位数 **2.74×**；元数据约占 receipt **63%**，且 `output_file`/`retained_file` 长路径重复两次。典型 `ls` 原始输出 309B，receipt 2275B。
+  - receipt 中位数约 2.3KB（粗估 ~575 token），只占整任务约 5 万 token 的 **~1%**；即使完全删掉也达不到 10% 阈值。真正的成本乘数是模型轮次重复携带上下文。
+  - report 省略了 `cargo test` 结果等可操作信息，模型回读 retained file/重跑命令：T-TEST 工具调用 **4→9**、terminal **1→4**、7 次 evidence read；T-FEATURE **6→11**、8 次 evidence read。整体模型请求 **4.13→8.2**、rounds **3.13→7.2**。
+  - 典型失败链：`cargo test` → report 只有 exit=0/无测试结果 → `read_file` 读 URL 编码路径失败 → 重跑 cargo test 3 次 → 写临时日志 → 读日志 → 清理；一次调用变 6+ 次。
+  - T-SYMBOL 多数无 terminal，report 为 `not_applicable`，其差异不能归因于 report；T-FEATURE 的小幅正收益也不足以证明稳定。
+- 改进方向：小输出透传；按工具类型做确定性摘要（cargo test 结果、git diff 统计、grep 匹配）；审计元数据留 sidecar；回读改为有界 `read_evidence(id, range, max_bytes)` 工具；后续只按整任务 token/轮次验收，不再按 receipt 字节验收。
 - 后续方向：若继续 B2，优先做“有界 evidence-read/摘要工具”或“report 内保留足够决策信息”，避免模型回读整份 retained file；B2 默认策略仍需关闭/回退，不能因 report 实验改变结论。
 - 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1/summary-report/`；report 双臂原始证据在 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1/E1-CONTROL/` 与 `E1-B/`；端到端探针在 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/e1-report-probe/`；full B2 对照见 `e1-b-full-20261126/`。
 
