@@ -349,8 +349,6 @@ impl TerminalBackend for AcpTerminalAdapter {
             pid: None,
             // ACP terminals do not produce local capture evidence (E1-B1).
             capture: None,
-            // ... nor receipt identifying metadata (E1-B2).
-            receipt_metadata: None,
         })
     }
 

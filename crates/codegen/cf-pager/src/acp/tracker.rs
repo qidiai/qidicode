@@ -3218,7 +3218,6 @@ mod tests {
             total_bytes: output_bytes.len(),
             output_delta: None,
             was_bare_echo: false,
-            receipt: None,
         };
         acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
             acp::ToolCallId::new(Arc::from(id)),
@@ -3253,7 +3252,6 @@ mod tests {
             total_bytes: output_bytes.len(),
             output_delta: None,
             was_bare_echo: false,
-            receipt: None,
         };
         acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
             acp::ToolCallId::new(Arc::from(id)),
@@ -3463,7 +3461,6 @@ mod tests {
             total_bytes: 12,
             output_delta: None,
             was_bare_echo: false,
-            receipt: None,
         };
         let value = serde_json::to_value(ToolOutput::Bash(bash)).unwrap();
         assert_eq!(
@@ -3527,7 +3524,6 @@ mod tests {
             total_bytes: 19,
             output_delta: None,
             was_bare_echo: false,
-            receipt: None,
         });
         let in_progress = acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
             acp::ToolCallId::new(Arc::from(tc_id)),
@@ -3567,7 +3563,6 @@ mod tests {
             total_bytes: 40,
             output_delta: None,
             was_bare_echo: false,
-            receipt: None,
         });
         let in_progress2 = acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
             acp::ToolCallId::new(Arc::from(tc_id)),
@@ -3601,7 +3596,6 @@ mod tests {
             total_bytes: 46,
             output_delta: None,
             was_bare_echo: false,
-            receipt: None,
         });
         let completed = acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
             acp::ToolCallId::new(Arc::from(tc_id)),
@@ -5265,7 +5259,6 @@ mod tests {
             total_bytes: output_bytes.len(),
             output_delta: None,
             was_bare_echo: false,
-            receipt: None,
         };
         acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
             acp::ToolCallId::new(Arc::from(id)),
@@ -5428,7 +5421,6 @@ mod tests {
             total_bytes: 14,
             output_delta: None,
             was_bare_echo: false,
-            receipt: None,
         };
         let tc = acp::ToolCall::new(
             acp::ToolCallId::new(Arc::from("tc1")),

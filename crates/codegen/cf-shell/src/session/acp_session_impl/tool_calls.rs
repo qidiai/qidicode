@@ -2165,10 +2165,11 @@ impl SessionActor {
         use cf_tools::util::git_detect;
         match &result.output {
             cf_tools::types::output::ToolOutput::Bash(b) if b.exit_code == 0 => {
-                // Detect over the normalized original output: a compact receipt
-                // may have replaced `output_for_prompt` and omitted the text
-                // that carries the commit/PR signals.
-                let Some(ops) = git_detect::detect_git_ops(&b.command, &b.text_for_detection())
+                // Detect over the legacy prompt track `output_for_prompt`
+                // (`exit:` header + normalized output, built by
+                // `format_default_prompt`): it always carries the command's
+                // output text, including the commit/PR signals.
+                let Some(ops) = git_detect::detect_git_ops(&b.command, &b.output_for_prompt)
                 else {
                     return;
                 };

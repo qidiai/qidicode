@@ -454,7 +454,6 @@ impl cf_tool_runtime::Tool for BashTool {
             total_bytes: result.total_bytes,
             output_delta: None,
             was_bare_echo: false,
-            receipt: None,
         }))
     }
 }
@@ -501,7 +500,6 @@ mod tests {
                     total_bytes: output.len(),
                     pid: None,
                     capture: None,
-                    receipt_metadata: None,
                 }),
             }
         }
@@ -518,7 +516,6 @@ mod tests {
                     total_bytes: output.len(),
                     pid: None,
                     capture: None,
-                    receipt_metadata: None,
                 }),
             }
         }
@@ -726,7 +723,6 @@ mod tests {
                 total_bytes: 100_000,
                 pid: None,
                 capture: None,
-                receipt_metadata: None,
             }),
         };
         let resources = make_resources(mock);
@@ -762,7 +758,6 @@ mod tests {
                 total_bytes: 0,
                 pid: None,
                 capture: None,
-                receipt_metadata: None,
             }),
         };
         let resources = make_resources(mock);
@@ -905,7 +900,6 @@ mod tests {
             total_bytes: 5,
             output_delta: None,
             was_bare_echo: false,
-            receipt: None,
         });
         let tool_output: ToolOutput = bash.into();
         assert!(matches!(tool_output, ToolOutput::Bash(_)));
@@ -1008,7 +1002,6 @@ mod tests {
                     total_bytes: 2,
                     pid: None,
                     capture: None,
-                    receipt_metadata: None,
                 })
             }
 

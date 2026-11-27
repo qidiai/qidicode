@@ -323,10 +323,12 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - retained hash 在 async flush 内经 `spawn_blocking` 对实际文件计算；`file_handle=None` 不读取陈旧文件；截断成功才记录 omitted range；write/flush/set_len/seek/metadata 错误均进入证据缺口。
 - 测试：cf-file-utils 4/0/0、terminal_capture 22/0/0、terminal 46/0/6 ignored；cf-tools 其余 2738 passed / 4 既有 `bash_streaming_progress*` 环境失败 / 1 ignored；workspace check 0 errors。
 - 独立审计：首轮 REJECT（A3b 交错偏移），R2 修复、R3 测试拆分后复审 PASS。生产文件 `terminal_capture.rs` 679 行。
-- 当前 B1 证据核心已完成；B2 模型可见 receipt 与 E1 配对实验见 §2.20–2.21。
+- 当前 B1 证据核心已完成；B2 实验历史见 §2.20–2.22；B2 代码已删除见 §2.24。
 - 审计说明：魔搭 Pro/Qwen397B 余额不足、seat-audit 402，最终独立审计由主模型异会话执行，模型独立性降级；临时 Kimi 直连 key 验证 200 后触发 429 credit balance low，未继续重试。
 
 ### 2.20 E1-B2：模型可见 terminal receipt
+
+> **历史章节：B2 代码已整套删除（§2.24）。** 本章及 §2.21–§2.23 描述的 `receipt.rs` / `ReceiptMode` / `BashOutput.receipt` / `TerminalReceipt*` 均已在 2026-11-27 移除，模型可见行为回到 legacy prompt/CCO；仅作实验历史保留。
 
 - 新增 `TerminalReceiptMetadata` / `TerminalReceipt`，local terminal 回填 task_id、command_hash、cwd、起止时间、owner、pid、output_file、total_bytes；ACP/remote backend 保持 `None`。
 - 新增 `receipt.rs`：状态头 → capture/retained 证据 → 错误窗口元数据/preview → output head/tail；`rendered` 硬上限 `DEFAULT_TOOL_OUTPUT_BYTES`（40_000 bytes），UTF-8 安全，prompt 与 CCO 共用同一 receipt。
@@ -380,8 +382,10 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 
 ### 2.23 B2 默认关闭：保留 opt-in 实验开关（2026-11-27）
 
+> **B2 代码已整套删除，本章保留为实验历史。** 模型可见 receipt（full/report）、`QIDI_TERMINAL_RECEIPT_MODE`、`BashOutput.receipt`、`TerminalReceipt`/`TerminalReceiptMetadata`、`receipt_metadata` 与全部跨 crate 构造点已于 2026-11-27 移除，见 §2.24。
+
 - 决策：full B2 与 B2-REPORT 两轮 E1 均未达收益门槛（§2.21/§2.22），因此 **停止 B2 模型可见 receipt 的默认行为**。`QIDI_TERMINAL_RECEIPT_MODE` 默认值由 `full` 改为 `off`。
-- 保留不删：B1 capture 证据（`TerminalRunResult.capture` 照常采集，SHA-256/bytes/omitted ranges/error windows 全部保留）、terminal 死循环修复、`receipt.rs` full renderer 与 `report.rs` report renderer 全部保留在代码中。
+- 删除前状态：B1 capture 证据（`TerminalRunResult.capture` 照常采集，SHA-256/bytes/omitted ranges/error windows 全部保留）、terminal 死循环修复、`receipt.rs` full renderer 与 `report.rs` report renderer 当时仍在代码中；**renderer 已在 §2.24 整套删除**。
 - 行为矩阵：
 
   | env | mode | 模型可见行为 |
@@ -392,14 +396,32 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
   | 其它任意值 | Off + 每进程一条 warning | legacy，并记录非法值 `"invalid terminal receipt mode; terminal receipt disabled"` |
 
 - 实现：`ReceiptMode` 增加 `Off`；新增纯函数 `classify(Option<&str>) -> (ReceiptMode, bool /*known*/)`，`parse` 与 `from_env` 全部走它（单一白名单，无第二份映射、无第二个拼写判定函数）。`render_for_mode` 改为返回 `Option<TerminalReceipt>`（`Off => None`，无 `unreachable!`、无空 receipt）；新增 `apply_receipt_tracks(&mut BashOutput, normalized, mode, capture, metadata)` 作为 prompt/CCO 唯一接线点：`Off` 或 capture/metadata 缺失 → `format_default_prompt(bash)`（与 `capture=None` 分支同一条 legacy 叶子，逐字节一致），`Full`/`Report` 且证据齐全 → 仅 `Some(receipt)` 时覆盖双轨。
-- 显式开启方式：`QIDI_TERMINAL_RECEIPT_MODE=full`（复现旧 full 行为）或 `=report`（复现 report 实验臂）。
-- **E1 control 约定（重要）**：历史证据与 pinned control binary `9e09ab31` 不受影响。若后续实验以**当前代码**为 control，必须显式 `QIDI_TERMINAL_RECEIPT_MODE=full` 才能复现旧 full 行为（report 臂显式 `=report`）——**unset 现在等于 legacy，不再等于 full**。若 control 仍用 pinned `9e09ab31`，该二进制不读此 env，unset 即可。禁止再把 unset 当成 full。
+- 显式开启方式（历史）：`QIDI_TERMINAL_RECEIPT_MODE=full`（复现旧 full 行为）或 `=report`（复现 report 实验臂）；**该环境变量与 renderer 已随 §2.24 删除，不再生效**。
+- **E1 control 约定（历史）**：历史证据与 pinned control binary `9e09ab31` 不受影响。旧 full 行为**只能**由 pinned binary `9e09ab31` 复现；当前代码已删除 `QIDI_TERMINAL_RECEIPT_MODE` 读取点与 renderer，任何 env 取值都等于 legacy。后续 E1 若需 full 对照，必须使用 pinned 旧二进制，不能再靠环境变量开启。
 - 后续若重启 B2，先按 §2.22 的改进方向（小输出透传、按工具类型确定性摘要、有界 `read_evidence`），并以显式 env 做 A/B，不要改回默认开启。
 - 验证（2026-11-27，C 盘 target `C:/qidi-cfshell-test` + `RUSTC_WRAPPER=''`）：`implementations::qidi_build::bash::tests`（跳过 `bash_streaming_progress`）**144/0/0**；`receipt` **71/0/0**；`types::output::tests` **82/0/0**；`computer::local::terminal`（`QIDI_SHELL` 未设）**72/0/7**；`terminal_capture` **25/0/0**；`foreground_capture_sets_receipt_and_unifies_prompt_and_cco` 在 off/full/report 三种 env 下各 **1/1/1** 通过（Off 臂比对 legacy prompt 与 capture-less CCO 逐字节一致，并校验 `output_file=<session>/terminal/<tool_call_id>.log`）；`cargo check -p cf-tools -p cf-shell` **0 errors**（余 1 项既有 cf-shell unused import warning）。
 - release exe 已替换在位：`qidi 0.1.220-alpha.4 (30aec04c) [alpha]`，SHA256 `d0fd07eadfc15eb722acaa5c5bfc6593d4840318ad0ce6fdf30181e3641522ec`。真实 headless 三态探针 PASS：off 工具结果 23B（`exit: 0` legacy）、full 1259B（`[terminal receipt]`）、report 1040B（`[terminal report]`），三种模式均完成 `MODE_PROBE_DONE`。
 - 空间收尾：删除 `C:\qidi-release`（13GB）、`C:\qidi-cfshell-test\debug\incremental`（13GB）与 E1 fixture target（243MB），C 盘恢复约 36GB 可用；G 盘约 75GB 可用。新 exe 保留在 `C:/qidi-b2off.exe` 与在位路径。
 - ADM 吸收方案已落 `docs/absorption/adm-context-compaction-absorption-2026-11-27.md`（提交 `30aec04c`）：入口压缩、五条 Rail、确定性事实块、稳定归档编号、混合召回、固定前缀预算；后续若重做 B2，按该方案的自适应透传/工具特异性摘要/有界证据读取路线，不重启通用 receipt。
 - backlog：`qidi_build_concise::BashConciseTool` 在 `full`/`report` 下仍会用 concise 文本覆写 `output_for_prompt`（此时 `receipt` 仍为 `Some`），造成 prompt 轨与 CCO 轨分叉。默认 `off` 下无影响（concise 覆写的正是 legacy 形态）；**若重启 B2 必须先收口该路径**（concise 跳过 receipt 覆写，或让 CCO 跟随 concise 文本）。
+
+### 2.24 B2 代码整套删除：模型可见 receipt 退场，B1 证据保留（2026-11-27）
+
+- 决策：full B2 与 B2-REPORT 两轮 E1 均 No-Go（§2.21/§2.22），用户裁定**整套删除模型可见 receipt**，避免约 4k 行新增代码/测试与跨 crate 字段的长期维护；B1 capture 证据、terminal 死循环修复、E1 证据目录与 ADM 吸收方案全部保留。
+- 删除范围（代码 **22 个 crate 文件、+142 / −3881 行**，`git diff --numstat HEAD -- crates ':!crates/codegen/cf-telemetry'` 收尾实测；已排除他人并行改动的 3 个 cf-telemetry 测试文件。文档 2 个文件另行 +29/−5）：
+  - renderer 模块：`implementations/qidi_build/bash/receipt.rs`（612 行）与 `bash/receipt/`（`report.rs` 594、`report/tests.rs` 849、`tests.rs` 592）。
+  - `bash/mod.rs`：`mod receipt`、receipt imports、`fallback_receipt`、`render_for_mode`、`apply_receipt_tracks`、`ReceiptMode` 接线与 receipt 专用测试（−854/+85）。
+  - `types/output.rs`：`BashOutput.receipt` 字段与 serde/schemars 属性、`text_for_detection()`、CCO 的 receipt 分支（恢复 legacy `self.output` + `[truncated: …]` 追加）、receipt/detection 测试与 `receipt: None` 字面量。
+  - `computer/types.rs`：`TerminalReceiptMetadata`、`TerminalReceipt`、`TerminalRunResult.receipt_metadata`。
+  - `computer/local/terminal.rs`：`receipt_metadata()` 方法、`unix_ms()`、`TerminalRunResult` 填充与 `TerminalReceiptMetadata` import。
+  - 构造点清理：`git grep` 命中的 **13 个文件、共 33 行** `receipt: None` / `receipt_metadata: None` 构造行 —— cf-pager 9（`acp/tracker.rs` 8 + `app/acp_handler/tests/mod.rs` 1）、cf-shell 8（`terminal/adapter.rs` 的 `receipt_metadata: None` 1、`terminal/streaming_local_terminal.rs` 2、`acp_conversion.rs` / `cost_events_progress_tests.rs` / `tool_dispatch.rs` / `auto_wake_suppression_tests.rs` / `notification_bridge.rs` 各 1）、cf-tools 15（`qidi_build/bash/mod.rs` 7、`opencode/bash/mod.rs` 7、`qidi_build_concise/bash.rs` 1）、cf-workspace 1。`types/output.rs` 的最后一处 `receipt: None` 随文件整体回滚 pre-B2 一并消失，不计入该 33 行口径。
+  - `cf-shell/src/session/acp_session_impl/tool_calls.rs`：`record_git_pr_signals` 恢复 `detect_git_ops(&b.command, &b.output_for_prompt)`。
+- 保留：`terminal_capture.rs` 与 `terminal_capture/tests.rs`（B1）、`TerminalCaptureSummary`、`TerminalRunResult.capture`、`cf-file-utils::StreamingSha256`、terminal 死循环修复（`find_source_diagnostic` 索引前进）及两条回归测试、legacy `format_default_prompt` / `make_output_for_prompt` / legacy CCO。
+- 模型可见行为：run() 中在 `BashOutput` 字面量之后显式 `bash.output_for_prompt = format_default_prompt(&bash)`；CCO 回到 legacy「原文 + `[truncated: …]`」；Git/PR detection 读 `output_for_prompt`。`types/output.rs` 恢复后与 pre-B2（`1ef7939b`）**逐字节一致**（`git diff 1ef7939b -- types/output.rs` 为空）。
+- 引用清零：`git grep -E 'TerminalReceipt|receipt_metadata|text_for_detection|ReceiptMode|render_for_mode|apply_receipt_tracks|QIDI_TERMINAL_RECEIPT_MODE' -- 'crates/**/*.rs'` = **0 行**；`git grep 'receipt: None'` = **0 行**。
+- 回归（2026-11-27，C 盘 target `C:/qidi-cfshell-test` + `RUSTC_WRAPPER=''` + `CARGO_PROFILE_TEST_DEBUG=0`）：`cargo check --workspace --tests` **0 errors**；`implementations::qidi_build::bash::tests`（跳过 `bash_streaming_progress`）**134/0/0**；`types::output::tests` **74/0/0**；`computer::local::terminal`（`QIDI_SHELL` 未设）**72/0/7**；`terminal_capture` **25/0/0**（含 `ls_timestamp_colon_digit_terminates_and_is_not_a_source_diagnostic`、`ingest_ls_la_timestamp_output_terminates_and_keeps_evidence`）；`cf-shell --lib`（按 AGENTS §12 跳过既有环境项）**5724/0/7**。历史测试已去 receipt 误导并重命名为 `foreground_capture_preserves_legacy_prompt_and_cco` / `foreground_without_capture_uses_legacy_prompt_and_cco`（本体与 B1 locator/legacy oracle 不变）；新增 detection 回归锁 `util::git_detect::tests::successful_bash_output_prompt_track_carries_git_pr_signals`（构造 `exit_code=0`、`output_for_prompt = format_default_prompt(...)` 的 `BashOutput`，断言仍检出 commit + PR URL/编号）。
+- release exe 指纹：**待指挥官构建**（本会话未构建 release、未跑 headless probe）。
+- backlog（Phase 1 前复核）：B1 capture 证据（`TerminalRunResult.capture`、`terminal_capture::*`、`StreamingSha256`/retained-file hash）**当前已无生产消费者**——模型可见 receipt 删除后无人读取；保留用于后续 Phase 1 观测。若 Phase 1 最终不接入，需要重新评估流式 SHA-256 与 retained-file hash 的运行时成本（每个前台命令的额外哈希/窗口提取/文件读回），再决定是否降级为按需开启。
 
 ---
 
@@ -584,7 +606,7 @@ S3b-1 已完成，剩余：
 
 - fallback / rework 事件；
 - compaction 关联；
-- terminal receipt 证据（B1/B2 已完成，待 release exe 与 E1 臂验证）；
+- B1 capture 证据保留；B2 模型可见 receipt 已删除（§2.24）；
 - final 任务成本聚合。
 
 ---
@@ -603,7 +625,7 @@ S3b-1 已完成，剩余：
 
 1. fallback / rework；
 2. compaction task/parent/observation 关联；
-3. terminal capture hash 与 truncated receipt（B1/B2 已实现，待 exe/E1 臂）；
+3. B1 terminal capture hash 证据已保留；B2 模型可见 receipt 已删除（§2.24）；
 4. final 聚合；
 5. collector 数据完整率达标。
 

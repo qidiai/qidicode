@@ -1,5 +1,7 @@
 # ADM 上下文与工具输出处理吸收方案（2026-11-27）
 
+> **2026-11-27 更新：B2 代码已整套移除。** 模型可见 terminal receipt（full/report renderer、`QIDI_TERMINAL_RECEIPT_MODE`、`BashOutput.receipt`、`TerminalReceipt*` 类型、`receipt_metadata`）已从代码删除，模型可见行为回到 legacy prompt/CCO；B1 capture 证据（`TerminalRunResult.capture`、`terminal_capture`、`StreamingSha256`）与 terminal 死循环修复保留。本文后续路线（入口压缩、分层事实、有界证据读取、工具特异性摘要）仍为权威方向，文中对 B2 receipt 的描述仅作历史背景。
+
 ## 0. 结论
 
 ADM 的做法不是“给 terminal 输出套一个结构化 receipt”，而是**工具结果入口压缩 + 分层上下文 + 确定性事实 + 可寻址归档 + 混合召回 + 固定前缀预算**。qidicode 的 B2 full/report 两轮 E1 已证明通用 receipt 路线不达标；本方案吸收 ADM 的分层思想，但明确不复制其全部复杂度。
@@ -111,10 +113,9 @@ tool result
 
 ## 5. 分阶段实施建议
 
-### Phase 0：B2 默认关闭（已实施）
+### Phase 0（已废弃）：B2 默认关闭
 
-- `QIDI_TERMINAL_RECEIPT_MODE=off` 默认；full/report 仅显式 opt-in。
-- B1 capture 与 terminal 修复保留。
+> 2026-11-27 更新：B2 模型可见 receipt 代码已整套删除，`QIDI_TERMINAL_RECEIPT_MODE` 不再存在；本节仅记录当时的过渡决策，后续以本吸收方案的 Phase 1 起继续。
 
 ### Phase 1：只加观测，不改行为
 

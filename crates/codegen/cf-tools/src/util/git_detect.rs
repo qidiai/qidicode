@@ -152,6 +152,48 @@ mod tests {
         assert_eq!(pr.number, Some(12345));
     }
 
+    /// Regression lock for the B2 deletion: detection runs over the model-visible
+    /// prompt track (`BashOutput.output_for_prompt`, the legacy
+    /// `format_default_prompt` leaf), which must keep carrying the commit/PR
+    /// signals for successful foreground commands.
+    #[test]
+    fn successful_bash_output_prompt_track_carries_git_pr_signals() {
+        use crate::types::output::BashOutput;
+
+        let raw = "https://github.com/xai-org/example/pull/12345\n";
+        let mut bash = BashOutput {
+            output: raw.as_bytes().to_vec(),
+            output_for_prompt: String::new(),
+            exit_code: 0,
+            command: "git commit -m 'x' && gh pr create --fill".to_string(),
+            truncated: false,
+            signal: None,
+            timed_out: false,
+            description: None,
+            current_dir: "/tmp".to_string(),
+            output_file: "/tmp/out.log".to_string(),
+            total_bytes: raw.len(),
+            output_delta: None,
+            was_bare_echo: false,
+        };
+        // The same leaf `BashTool::run` assigns to `output_for_prompt`.
+        bash.output_for_prompt =
+            crate::implementations::qidi_build::bash::format_default_prompt(&bash);
+        assert!(bash.output_for_prompt.starts_with("exit: 0\n"));
+        assert_eq!(bash.exit_code, 0);
+
+        let ops = detect_git_ops(&bash.command, &bash.output_for_prompt)
+            .expect("git/PR signals must survive on the prompt track");
+        assert!(ops.committed);
+        assert!(!ops.pr_merged);
+        let pr = ops.pr_created.expect("`gh pr create` detected");
+        assert_eq!(
+            pr.url.as_deref(),
+            Some("https://github.com/xai-org/example/pull/12345")
+        );
+        assert_eq!(pr.number, Some(12345));
+    }
+
     #[test]
     fn pr_create_web_has_no_url() {
         let ops = detect_git_ops("gh pr create --web", "exit: 0\nOpening browser...\n").unwrap();

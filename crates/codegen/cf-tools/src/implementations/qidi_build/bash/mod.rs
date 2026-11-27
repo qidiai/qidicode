@@ -42,13 +42,6 @@ use crate::types::resources::{
 use crate::types::template_renderer::TemplateRenderer;
 use crate::types::tool::{ToolKind, ToolNamespace};
 
-pub(crate) mod receipt;
-
-use crate::DEFAULT_TOOL_OUTPUT_BYTES;
-use crate::computer::types::{TerminalCaptureSummary, TerminalReceipt, TerminalReceiptMetadata};
-use receipt::report::{REPORT_BUDGET_BYTES, render_report_fallback, render_report_receipt};
-use receipt::{ReceiptMode, ReceiptRenderError, render_fallback, render_receipt};
-
 #[derive(thiserror::Error, Debug)]
 pub enum BashError {
     #[error("Failed to spawn command: {0}")]
@@ -500,145 +493,6 @@ pub(crate) fn format_default_prompt(bash: &BashOutput) -> String {
             None => format!("exit: {}{}", bash.exit_code, annotations(bash)),
         };
         format!("{}\n{}", header, output_str)
-    }
-}
-
-/// Build a fallback [`TerminalReceipt`] when [`render_receipt`] fails
-/// (E1-B2). The legacy default prompt is compressed and combined with a
-/// fallback marker by [`receipt::render_fallback`] (single honest exit: marker
-/// never truncated, dropped legacy bytes declared as `legacy_omitted_bytes`,
-/// error-window previews flagged as omitted). Never an empty summary, never raw
-/// output.
-fn fallback_receipt(
-    bash: &BashOutput,
-    capture: &TerminalCaptureSummary,
-    metadata: &TerminalReceiptMetadata,
-    err: &ReceiptRenderError,
-) -> TerminalReceipt {
-    let legacy = format_default_prompt(bash);
-    let (rendered, render_error_windows_truncated) = render_fallback(
-        &legacy,
-        err,
-        capture,
-        metadata,
-        bash.truncated,
-        DEFAULT_TOOL_OUTPUT_BYTES,
-    );
-    TerminalReceipt {
-        capture: capture.clone(),
-        metadata: metadata.clone(),
-        rendered,
-        render_error_windows_truncated,
-    }
-}
-
-/// Render the model-visible receipt for `mode` (E1-B2 / E1-B2-REPORT).
-///
-/// The single place that knows both renderers, so `BashTool::run` stays a
-/// one-line call and the modes cannot drift:
-///
-/// - [`ReceiptMode::Off`] — `None`: no receipt at all (production default since
-///   the default-off decision; the caller keeps the legacy tracks).
-/// - [`ReceiptMode::Full`] — [`render_receipt`] at
-///   [`DEFAULT_TOOL_OUTPUT_BYTES`]; on failure the legacy
-///   [`fallback_receipt`] (byte-for-byte the pre-REPORT behaviour).
-/// - [`ReceiptMode::Report`] — [`render_report_receipt`] at
-///   [`REPORT_BUDGET_BYTES`]; on failure [`render_report_fallback`], which
-///   never contains raw output or the legacy prompt. The structured flag comes
-///   from the fallback itself (it always suppresses window previews).
-fn render_for_mode(
-    mode: ReceiptMode,
-    normalized_output: &str,
-    bash: &BashOutput,
-    capture: &TerminalCaptureSummary,
-    metadata: &TerminalReceiptMetadata,
-) -> Option<TerminalReceipt> {
-    let receipt = match mode {
-        // Default: nothing to render; the caller keeps the legacy tracks.
-        ReceiptMode::Off => return None,
-        ReceiptMode::Full => match render_receipt(
-            normalized_output,
-            bash.exit_code,
-            bash.signal.as_deref(),
-            bash.timed_out,
-            bash.truncated,
-            capture,
-            metadata,
-            DEFAULT_TOOL_OUTPUT_BYTES,
-        ) {
-            Ok(receipt) => receipt,
-            Err(err) => fallback_receipt(bash, capture, metadata, &err),
-        },
-        ReceiptMode::Report => match render_report_receipt(
-            normalized_output,
-            bash.exit_code,
-            bash.signal.as_deref(),
-            bash.timed_out,
-            bash.truncated,
-            capture,
-            metadata,
-            REPORT_BUDGET_BYTES,
-        ) {
-            Ok(receipt) => receipt,
-            Err(err) => {
-                let (rendered, render_error_windows_truncated) = render_report_fallback(
-                    &err,
-                    bash.exit_code,
-                    bash.signal.as_deref(),
-                    bash.timed_out,
-                    bash.truncated,
-                    capture,
-                    metadata,
-                    REPORT_BUDGET_BYTES,
-                );
-                TerminalReceipt {
-                    capture: capture.clone(),
-                    metadata: metadata.clone(),
-                    rendered,
-                    render_error_windows_truncated,
-                }
-            }
-        },
-    };
-    Some(receipt)
-}
-
-/// Apply the model-visible prompt/CCO tracks for `mode` (E1-B2, default off).
-///
-/// Single wiring point for `BashTool::run`, so the two tracks can never
-/// disagree and the legacy leaf is used uniformly:
-///
-/// - [`ReceiptMode::Off`], or missing capture/metadata (ACP/remote backends) →
-///   `output_for_prompt = format_default_prompt(bash)`, `receipt = None`. This
-///   is the same legacy leaf the pre-B2 code and the `capture=None` branch use,
-///   so the bytes are identical to the legacy oracle.
-/// - [`ReceiptMode::Full`] / [`ReceiptMode::Report`] with capture + metadata
-///   present → [`render_for_mode`]; only a `Some(receipt)` replaces the tracks
-///   (`output_for_prompt = receipt.rendered`, `receipt = Some(..)`).
-pub(crate) fn apply_receipt_tracks(
-    bash: &mut BashOutput,
-    normalized: &str,
-    mode: ReceiptMode,
-    capture: Option<&TerminalCaptureSummary>,
-    metadata: Option<&TerminalReceiptMetadata>,
-) {
-    let rendered = match (capture, metadata) {
-        (Some(capture), Some(metadata)) => {
-            render_for_mode(mode, normalized, bash, capture, metadata)
-        }
-        _ => None,
-    };
-
-    match rendered {
-        Some(receipt) => {
-            bash.output_for_prompt = receipt.rendered.clone();
-            bash.receipt = Some(receipt);
-        }
-        None => {
-            // Legacy leaf: never leave the bare normalized text as prompt.
-            bash.output_for_prompt = format_default_prompt(bash);
-            bash.receipt = None;
-        }
     }
 }
 
@@ -2405,7 +2259,7 @@ impl cf_tool_runtime::Tool for BashTool {
 
             let normalized_output = BashOutput::make_output_for_prompt(&result.combined_output);
             let mut bash = BashOutput {
-                output_for_prompt: normalized_output.clone(),
+                output_for_prompt: normalized_output,
                 output: result.combined_output.into_bytes(),
                 exit_code: result.exit_code.unwrap_or(-1),
                 command: input.command,
@@ -2418,23 +2272,12 @@ impl cf_tool_runtime::Tool for BashTool {
                 total_bytes: result.total_bytes,
                 output_delta: None,
                 was_bare_echo: false,
-                receipt: None,
             };
-            // E1-B2: the local backend fills capture evidence + receipt
-            // metadata; `apply_receipt_tracks` decides whether the structured
-            // receipt becomes the single source for BOTH the prompt track and
-            // the CCO track. Mode comes from `QIDI_TERMINAL_RECEIPT_MODE`,
-            // which defaults to `off`: legacy `format_default_prompt` tracks
-            // byte-for-byte (the pre-B2 production behaviour). `full` /
-            // `report` are opt-in experiments. Capture evidence itself is
-            // always collected, so B1 data is never lost.
-            apply_receipt_tracks(
-                &mut bash,
-                &normalized_output,
-                ReceiptMode::from_env(),
-                result.capture.as_ref(),
-                result.receipt_metadata.as_ref(),
-            );
+            // Model-visible prompt track: the legacy `format_default_prompt`
+            // leaf (pre-B2 behaviour), derived from the literal above. B1
+            // capture evidence stays on `result.capture` and is never rendered
+            // into the model-visible output.
+            bash.output_for_prompt = format_default_prompt(&bash);
 
             // Bare `echo "<msg>"` usage (common model anti-pattern for "just output something").
             // We tag it for statistics (qidi_build backend) and can surface an educational
@@ -2449,12 +2292,13 @@ impl cf_tool_runtime::Tool for BashTool {
             // Counter spans for commit / PR create / PR merge. The shell
             // independently runs the same detector over the tool result for
             // PR-metric session signals (see `record_git_pr_signals`).
-            // Detection always reads `text_for_detection()`: in report mode the
-            // prompt track is a compact receipt that may omit the raw output
-            // entirely, which must not blind the Git/PR signals.
+            // Detection reads the model-visible prompt track: the normalized
+            // output plus the `exit:` header.
             if bash.exit_code == 0
-                && let Some(ops) =
-                    crate::util::git_detect::detect_git_ops(&bash.command, &bash.text_for_detection())
+                && let Some(ops) = crate::util::git_detect::detect_git_ops(
+                    &bash.command,
+                    &bash.output_for_prompt,
+                )
             {
                 if ops.committed {
                     tracing::info_span!("git.commit", tool_name = "run_terminal_cmd")
@@ -2616,7 +2460,6 @@ mod tests {
                     total_bytes: output.len(),
                     pid: None,
                     capture: None,
-                    receipt_metadata: None,
                 }),
                 bg_task_id: "task-1".to_string(),
                 bg_output_file: PathBuf::from("/tmp/bg.log"),
@@ -2637,7 +2480,6 @@ mod tests {
                     total_bytes: output.len(),
                     pid: None,
                     capture: None,
-                    receipt_metadata: None,
                 }),
                 bg_task_id: "task-1".to_string(),
                 bg_output_file: PathBuf::from("/tmp/bg.log"),
@@ -2668,7 +2510,6 @@ mod tests {
                     total_bytes: 0,
                     pid: None,
                     capture: None,
-                    receipt_metadata: None,
                 }),
                 bg_task_id: task_id.to_string(),
                 bg_output_file: PathBuf::from(format!("/tmp/{}.log", task_id)),
@@ -2685,7 +2526,7 @@ mod tests {
         }
 
         /// Mock returning an arbitrary foreground result (used to exercise the
-        /// E1-B2 receipt wiring with capture evidence + metadata).
+        /// B1 capture-evidence path).
         fn from_result(result: TerminalRunResult) -> Self {
             Self {
                 foreground_result: Ok(result),
@@ -3347,72 +3188,8 @@ mod tests {
         }
     }
 
-    // ─── E1-B2 receipt wiring ───────────────────────────────────────────────
-
-    fn test_capture_summary(output_len: u64) -> TerminalCaptureSummary {
-        TerminalCaptureSummary {
-            capture_hash: Some("capture-layer-hash".to_string()),
-            capture_bytes: output_len,
-            capture_complete: true,
-            capture_incomplete_reason: None,
-            retained_file_hash: Some("retained-layer-hash".to_string()),
-            retained_bytes: Some(output_len),
-            evidence_incomplete: false,
-            evidence_incomplete_reasons: vec![],
-            omitted_ranges: vec![],
-            error_windows: vec![],
-            error_windows_truncated: false,
-            stream_order: "actor_observed".to_string(),
-        }
-    }
-
-    fn test_receipt_metadata() -> TerminalReceiptMetadata {
-        TerminalReceiptMetadata {
-            task_id: "call-receipt".to_string(),
-            command_hash: "cmd-hash".to_string(),
-            cwd: "/tmp".to_string(),
-            start_time_unix_ms: 111,
-            end_time_unix_ms: Some(222),
-            owner_session_id: Some("owner-1".to_string()),
-            pid: Some(7),
-            output_file: "/tmp/test.log".to_string(),
-            total_bytes: 11,
-        }
-    }
-
-    /// Metadata whose four identifying fields are all empty; the renderer
-    /// rejects this as [`ReceiptRenderError::EmptyMetadata`], driving fallback.
-    fn empty_receipt_metadata() -> TerminalReceiptMetadata {
-        TerminalReceiptMetadata {
-            task_id: String::new(),
-            command_hash: String::new(),
-            cwd: String::new(),
-            start_time_unix_ms: 0,
-            end_time_unix_ms: None,
-            owner_session_id: None,
-            pid: None,
-            output_file: String::new(),
-            total_bytes: 0,
-        }
-    }
-
-    fn captured_result(output: &str, exit_code: i32) -> TerminalRunResult {
-        TerminalRunResult {
-            combined_output: output.to_string(),
-            exit_code: Some(exit_code),
-            truncated: false,
-            signal: None,
-            timed_out: false,
-            output_file: PathBuf::from("/tmp/test.log"),
-            total_bytes: output.len(),
-            pid: Some(7),
-            capture: Some(test_capture_summary(output.len() as u64)),
-            receipt_metadata: Some(test_receipt_metadata()),
-        }
-    }
-
-    /// Minimal `BashOutput` for direct renderer/detection tests (never run
-    /// through the tool, so no terminal resources are needed).
+    /// Minimal `BashOutput` for the legacy prompt oracle (never run through
+    /// the tool, so no terminal resources are needed).
     fn bash_fixture(output: &str, command: &str) -> BashOutput {
         BashOutput {
             output_for_prompt: BashOutput::make_output_for_prompt(output),
@@ -3428,321 +3205,41 @@ mod tests {
             total_bytes: output.len(),
             output_delta: None,
             was_bare_echo: false,
-            receipt: None,
-        }
-    }
-
-    // ─── E1-B2 receipt mode (default off, opt-in full/report) ───────────────
-
-    #[test]
-    fn receipt_mode_parse_maps_env_values_to_off_full_or_report() {
-        // Production default: unset / empty / whitespace / explicit off -> Off.
-        assert_eq!(ReceiptMode::parse(None), ReceiptMode::Off);
-        assert_eq!(ReceiptMode::parse(Some("")), ReceiptMode::Off);
-        assert_eq!(ReceiptMode::parse(Some("   ")), ReceiptMode::Off);
-        assert_eq!(ReceiptMode::parse(Some("off")), ReceiptMode::Off);
-        assert_eq!(ReceiptMode::parse(Some(" off \n")), ReceiptMode::Off);
-        // Opt-in experiments keep their exact spellings.
-        assert_eq!(ReceiptMode::parse(Some("full")), ReceiptMode::Full);
-        assert_eq!(ReceiptMode::parse(Some("report")), ReceiptMode::Report);
-        assert_eq!(ReceiptMode::parse(Some(" report \n")), ReceiptMode::Report);
-        // Anything else is invalid -> Off (pure parser: no logging here).
-        for invalid in ["FULL", "Report", "REPORT", "rep", "concise", "1", "true"] {
-            assert_eq!(
-                ReceiptMode::parse(Some(invalid)),
-                ReceiptMode::Off,
-                "{invalid} must fall back to off (legacy tracks)"
-            );
-        }
-        // Tests never touch the environment; `from_env` is exercised in prod.
-    }
-
-    #[test]
-    fn receipt_mode_classify_known_flag_marks_accepted_spellings_only() {
-        // Accepted spellings -> known.
-        for (value, expected) in [
-            (None, ReceiptMode::Off),
-            (Some(""), ReceiptMode::Off),
-            (Some("   "), ReceiptMode::Off),
-            (Some("off"), ReceiptMode::Off),
-            (Some(" full "), ReceiptMode::Full),
-            (Some("report"), ReceiptMode::Report),
-        ] {
-            assert_eq!(
-                ReceiptMode::classify(value),
-                (expected, true),
-                "known spelling {value:?}"
-            );
-        }
-        // Every unknown spelling is both Off *and* not known (so `from_env`
-        // warns); case-sensitive, so `FULL` is invalid, not Full.
-        assert!(ReceiptMode::classify(Some("off")).1);
-        assert!(!ReceiptMode::classify(Some("FULL")).1);
-        assert!(!ReceiptMode::classify(Some("Off")).1);
-        assert_eq!(
-            ReceiptMode::classify(Some("FULL")),
-            (ReceiptMode::Off, false)
-        );
-        assert_eq!(
-            ReceiptMode::classify(Some("bogus")),
-            (ReceiptMode::Off, false)
-        );
-    }
-
-    #[test]
-    fn render_for_mode_report_unifies_prompt_and_cco_tracks() {
-        let bash = bash_fixture("hello world\n", "echo hello");
-        let capture = test_capture_summary(bash.output.len() as u64);
-        let metadata = test_receipt_metadata();
-
-        let receipt = render_for_mode(
-            ReceiptMode::Report,
-            &bash.output_for_prompt,
-            &bash,
-            &capture,
-            &metadata,
-        )
-        .expect("report mode must render a receipt");
-
-        assert!(
-            receipt.rendered.starts_with("[terminal report]\n"),
-            "report must open with its marker: {}",
-            receipt.rendered
-        );
-        assert!(
-            receipt.rendered.len() <= REPORT_BUDGET_BYTES,
-            "report {} > {} bytes",
-            receipt.rendered.len(),
-            REPORT_BUDGET_BYTES
-        );
-        assert!(!receipt.rendered.contains("[terminal receipt]"), "wrong renderer");
-
-        // Mirror the `BashTool::run` wiring and check both tracks agree.
-        let mut bash = bash;
-        bash.output_for_prompt = receipt.rendered.clone();
-        bash.receipt = Some(receipt.clone());
-        assert_eq!(bash.output_for_prompt, receipt.rendered);
-        let cco = cf_tool_runtime::ToolOutput::chat_completion_output(&bash)
-            .expect("cco present")
-            .result
-            .expect("result")
-            .code_execution_result
-            .expect("code result")
-            .stdout;
-        assert_eq!(cco, receipt.rendered);
-
-        // Off is the default and must not render anything; full is opt-in.
-        assert!(
-            render_for_mode(
-                ReceiptMode::Off,
-                &bash.output_for_prompt,
-                &bash,
-                &capture,
-                &metadata,
-            )
-            .is_none(),
-            "off mode must not render a receipt"
-        );
-        let full = render_for_mode(
-            ReceiptMode::Full,
-            &bash.output_for_prompt,
-            &bash,
-            &capture,
-            &metadata,
-        )
-        .expect("full mode must render a receipt");
-        assert!(
-            full.rendered.starts_with("[terminal receipt]"),
-            "{}",
-            full.rendered
-        );
-    }
-
-    #[test]
-    fn render_for_mode_report_metadata_failure_uses_compact_report_fallback() {
-        let bash = bash_fixture("legacy raw output that must never appear\n", "echo hi");
-        let capture = test_capture_summary(bash.output.len() as u64);
-
-        let receipt = render_for_mode(
-            ReceiptMode::Report,
-            &bash.output_for_prompt,
-            &bash,
-            &capture,
-            &empty_receipt_metadata(),
-        )
-        .expect("report mode must render a fallback receipt");
-
-        let r = &receipt.rendered;
-        assert!(r.starts_with("[terminal report]\nfallback |"), "{r}");
-        // Never the legacy full fallback marker, never the legacy prompt text.
-        assert!(!r.contains("receipt fallback"), "{r}");
-        assert!(!r.contains("legacy raw output"), "{r}");
-        assert!(!r.contains("[output]"), "{r}");
-        assert!(r.len() <= REPORT_BUDGET_BYTES, "{} > budget", r.len());
-        // The fallback always suppresses window previews.
-        assert!(receipt.render_error_windows_truncated);
-    }
-
-    #[test]
-    fn detection_text_survives_report_receipt_omission() {
-        // >256 B output with the PR URL in the middle: the report receipt omits
-        // the text, but Git/PR detection must still see it.
-        let mut raw = String::from("creating pull request\n");
-        raw.push_str(&"x".repeat(200));
-        raw.push_str("\nhttps://github.com/o/r/pull/4242\n");
-        raw.push_str(&"y".repeat(200));
-        raw.push('\n');
-        assert!(raw.len() > 256);
-
-        let mut bash = bash_fixture(&raw, "gh pr create --fill");
-        let capture = test_capture_summary(raw.len() as u64);
-        let receipt = render_for_mode(
-            ReceiptMode::Report,
-            &bash.output_for_prompt,
-            &bash,
-            &capture,
-            &test_receipt_metadata(),
-        )
-        .expect("report mode must render a receipt");
-        bash.output_for_prompt = receipt.rendered.clone();
-        bash.receipt = Some(receipt);
-
-        // The model-visible prompt really lost the URL...
-        assert!(
-            !bash.output_for_prompt.contains("https://github.com/o/r/pull/4242"),
-            "report should have omitted the raw trace"
-        );
-        // ...but detection over the rebuilt normalized output still finds it.
-        let detection = bash.text_for_detection();
-        assert!(detection.contains("https://github.com/o/r/pull/4242"), "{detection}");
-        let ops = crate::util::git_detect::detect_git_ops(&bash.command, &detection)
-            .expect("PR creation must still be detected");
-        let pr = ops.pr_created.expect("pr_created");
-        assert_eq!(
-            pr.url.as_deref(),
-            Some("https://github.com/o/r/pull/4242")
-        );
-        // Detection text never leaks back into the prompt track.
-        assert_eq!(
-            bash.output_for_prompt,
-            bash.receipt.as_ref().expect("receipt").rendered
-        );
-    }
-
-    /// Re-apply an explicit mode to a `bash` produced by `Tool::run`, after
-    /// restoring the pre-render normalized prompt (so the legacy leaf cannot
-    /// double-header). Lets renderer tests run under an explicit mode instead
-    /// of the ambient `QIDI_TERMINAL_RECEIPT_MODE` (default `off`).
-    fn rerender_with_explicit_mode(
-        bash: &mut BashOutput,
-        raw: &str,
-        mode: ReceiptMode,
-        capture: &TerminalCaptureSummary,
-        metadata: &TerminalReceiptMetadata,
-    ) {
-        let normalized = BashOutput::make_output_for_prompt(raw);
-        bash.output_for_prompt = normalized.clone();
-        bash.receipt = None;
-        apply_receipt_tracks(bash, &normalized, mode, Some(capture), Some(metadata));
-    }
-
-    #[test]
-    fn apply_receipt_tracks_three_states() {
-        // Same input in every arm; only the explicit mode differs.
-        let raw = "hello world\n";
-        let normalized = BashOutput::make_output_for_prompt(raw);
-        let capture = test_capture_summary(raw.len() as u64);
-        let metadata = test_receipt_metadata();
-
-        // ── Off: no receipt, legacy leaf (not the bare normalized text) ──
-        let mut off = bash_fixture(raw, "echo hello");
-        apply_receipt_tracks(
-            &mut off,
-            &normalized,
-            ReceiptMode::Off,
-            Some(&capture),
-            Some(&metadata),
-        );
-        assert!(off.receipt.is_none(), "off must not attach a receipt");
-        assert_eq!(
-            off.output_for_prompt,
-            format_default_prompt(&bash_fixture(raw, "echo hello")),
-            "off must use the legacy format_default_prompt leaf"
-        );
-        assert_eq!(off.output_for_prompt, "exit: 0\nhello world\n");
-        assert_ne!(
-            off.output_for_prompt, normalized,
-            "off is not the bare text"
-        );
-
-        // Capture-less legacy path (ACP/remote) must be byte-identical.
-        let mut no_capture = bash_fixture(raw, "echo hello");
-        apply_receipt_tracks(&mut no_capture, &normalized, ReceiptMode::Off, None, None);
-        assert!(no_capture.receipt.is_none());
-        assert_eq!(
-            off.output_for_prompt, no_capture.output_for_prompt,
-            "off with capture must match the capture-less legacy bytes"
-        );
-        // Missing evidence with an opt-in mode also falls back to legacy.
-        let mut missing = bash_fixture(raw, "echo hello");
-        apply_receipt_tracks(
-            &mut missing,
-            &normalized,
-            ReceiptMode::Full,
-            Some(&capture),
-            None,
-        );
-        assert!(missing.receipt.is_none());
-        assert_eq!(missing.output_for_prompt, off.output_for_prompt);
-
-        // ── Full / Report: explicit opt-in still renders both tracks ──
-        for (mode, marker) in [
-            (ReceiptMode::Full, "[terminal receipt]"),
-            (ReceiptMode::Report, "[terminal report]"),
-        ] {
-            let mut bash = bash_fixture(raw, "echo hello");
-            apply_receipt_tracks(
-                &mut bash,
-                &normalized,
-                mode,
-                Some(&capture),
-                Some(&metadata),
-            );
-            let receipt = bash
-                .receipt
-                .clone()
-                .unwrap_or_else(|| panic!("{mode:?} must render a receipt"));
-            assert!(
-                receipt.rendered.starts_with(marker),
-                "{mode:?} must open with {marker}: {}",
-                receipt.rendered
-            );
-            assert_eq!(
-                bash.output_for_prompt, receipt.rendered,
-                "{mode:?} prompt track"
-            );
-            let cco = cf_tool_runtime::ToolOutput::chat_completion_output(&bash)
-                .expect("cco present")
-                .result
-                .expect("result")
-                .code_execution_result
-                .expect("code result")
-                .stdout;
-            assert_eq!(cco, receipt.rendered, "{mode:?} CCO track");
         }
     }
 
     #[tokio::test]
-    async fn foreground_capture_sets_receipt_and_unifies_prompt_and_cco() {
-        // Run-level test: it verifies the wiring only. Which track shape the
-        // receipt produces is decided by `QIDI_TERMINAL_RECEIPT_MODE`, so the
-        // assertions branch on `ReceiptMode::from_env()` instead of assuming
-        // the test process environment; the `off` default itself is locked by
-        // the pure `classify(None)` unit test.
-        let resources = make_resources(MockTerminal::from_result(captured_result(
-            "hello world\n",
-            0,
-        )));
+    async fn foreground_capture_preserves_legacy_prompt_and_cco() {
+        // Run-level oracle: B1 capture evidence is present (the local backend
+        // always fills it), yet the model-visible tracks must be the legacy
+        // pre-B2 ones — `format_default_prompt` for the prompt and the raw
+        // output for the CCO — byte-for-byte identical to the capture-less
+        // path.
+        let captured = TerminalRunResult {
+            combined_output: "hello world\n".to_string(),
+            exit_code: Some(0),
+            truncated: false,
+            signal: None,
+            timed_out: false,
+            output_file: PathBuf::from("/tmp/test.log"),
+            total_bytes: "hello world\n".len(),
+            pid: Some(7),
+            capture: Some(crate::computer::types::TerminalCaptureSummary {
+                capture_hash: Some("capture-layer-hash".to_string()),
+                capture_bytes: "hello world\n".len() as u64,
+                capture_complete: true,
+                capture_incomplete_reason: None,
+                retained_file_hash: Some("retained-layer-hash".to_string()),
+                retained_bytes: Some("hello world\n".len() as u64),
+                evidence_incomplete: false,
+                evidence_incomplete_reasons: vec![],
+                omitted_ranges: vec![],
+                error_windows: vec![],
+                error_windows_truncated: false,
+                stream_order: "actor_observed".to_string(),
+            }),
+        };
+        let resources = make_resources(MockTerminal::from_result(captured));
         let result = cf_tool_runtime::Tool::run(
             &BashTool,
             test_ctx_with_call_id(resources.into_shared(), "call-1"),
@@ -3754,7 +3251,7 @@ mod tests {
         let BashToolOutput::Foreground(bash) = result else {
             panic!("expected foreground");
         };
-        // B1 evidence file locator is independent of the receipt mode.
+        // B1 evidence file locator is filled independently of capture content.
         assert!(
             !bash.output_file.is_empty(),
             "output_file must be populated"
@@ -3767,83 +3264,56 @@ mod tests {
             "output_file must be <session>/terminal/<tool_call_id>.log"
         );
 
-        match ReceiptMode::from_env() {
-            ReceiptMode::Off => {
-                // Default: legacy tracks, byte-for-byte the no-capture path.
-                assert!(bash.receipt.is_none(), "off must not attach a receipt");
-                assert_eq!(bash.output_for_prompt, "exit: 0\nhello world\n");
-                assert_eq!(
-                    bash.output_for_prompt,
-                    format_default_prompt(&bash_fixture("hello world\n", "echo hello"))
-                );
+        // Legacy prompt track: single `exit:` header + the output body.
+        assert_eq!(bash.output_for_prompt, "exit: 0\nhello world\n");
+        assert_eq!(
+            bash.output_for_prompt,
+            format_default_prompt(&bash_fixture("hello world\n", "echo hello"))
+        );
+        let prompt = crate::types::output::ToolOutput::Bash(bash.clone()).to_prompt_format();
+        assert_eq!(prompt, bash.output_for_prompt);
 
-                // CCO oracle: with no receipt the CCO is rebuilt from the raw
-                // output (not from `output_for_prompt`), so it must be the raw
-                // bytes and match the capture-less legacy path exactly.
-                let cco = cf_tool_runtime::ToolOutput::chat_completion_output(&bash)
-                    .expect("cco present")
-                    .result
-                    .expect("result")
-                    .code_execution_result
-                    .expect("code result")
-                    .stdout;
-                assert_eq!(cco, "hello world\n", "off CCO must be the raw output");
-                assert!(
-                    !cco.contains("[terminal receipt]") && !cco.starts_with("exit: 0"),
-                    "off CCO must not carry receipt/prompt markers: {cco}"
-                );
+        // CCO track is rebuilt from the raw output (no prompt markers).
+        let cco = cf_tool_runtime::ToolOutput::chat_completion_output(&bash)
+            .expect("cco present")
+            .result
+            .expect("result")
+            .code_execution_result
+            .expect("code result")
+            .stdout;
+        assert_eq!(cco, "hello world\n", "CCO must be the raw output");
 
-                // Same 口径 as the legacy capture-less run (ACP/remote path).
-                let legacy_resources = make_resources(MockTerminal::success("hello world\n", 0));
-                let legacy = cf_tool_runtime::Tool::run(
-                    &BashTool,
-                    test_ctx(legacy_resources.into_shared()),
-                    make_input("echo hello"),
-                )
-                .await
-                .unwrap();
-                let BashToolOutput::Foreground(legacy) = legacy else {
-                    panic!("expected foreground");
-                };
-                assert!(legacy.receipt.is_none());
-                let legacy_cco = cf_tool_runtime::ToolOutput::chat_completion_output(&legacy)
-                    .expect("cco present")
-                    .result
-                    .expect("result")
-                    .code_execution_result
-                    .expect("code result")
-                    .stdout;
-                assert_eq!(
-                    cco, legacy_cco,
-                    "off CCO must match the capture-less legacy CCO byte-for-byte"
-                );
-            }
-            _ => {
-                let receipt = bash
-                    .receipt
-                    .clone()
-                    .expect("full/report must attach a receipt");
-                // Prompt track == receipt.rendered.
-                assert_eq!(bash.output_for_prompt, receipt.rendered);
-                // to_prompt_format() returns the same text.
-                let prompt =
-                    crate::types::output::ToolOutput::Bash(bash.clone()).to_prompt_format();
-                assert_eq!(prompt, receipt.rendered);
-                // CCO track uses the same rendered receipt (structured, not raw).
-                let cco = cf_tool_runtime::ToolOutput::chat_completion_output(&bash)
-                    .expect("cco present")
-                    .result
-                    .expect("result")
-                    .code_execution_result
-                    .expect("code result")
-                    .stdout;
-                assert_eq!(cco, receipt.rendered);
-            }
-        }
+        // Same 口径 as the legacy capture-less run (ACP/remote path).
+        let legacy_resources = make_resources(MockTerminal::success("hello world\n", 0));
+        let legacy = cf_tool_runtime::Tool::run(
+            &BashTool,
+            test_ctx(legacy_resources.into_shared()),
+            make_input("echo hello"),
+        )
+        .await
+        .unwrap();
+        let BashToolOutput::Foreground(legacy) = legacy else {
+            panic!("expected foreground");
+        };
+        assert_eq!(
+            bash.output_for_prompt, legacy.output_for_prompt,
+            "capture path prompt must match the capture-less legacy prompt"
+        );
+        let legacy_cco = cf_tool_runtime::ToolOutput::chat_completion_output(&legacy)
+            .expect("cco present")
+            .result
+            .expect("result")
+            .code_execution_result
+            .expect("code result")
+            .stdout;
+        assert_eq!(
+            cco, legacy_cco,
+            "capture path CCO must match the capture-less legacy CCO byte-for-byte"
+        );
     }
 
     #[tokio::test]
-    async fn foreground_without_capture_uses_legacy_prompt_and_no_receipt() {
+    async fn foreground_without_capture_uses_legacy_prompt_and_cco() {
         let resources = make_resources(MockTerminal::success("legacy\n", 0));
         let result = cf_tool_runtime::Tool::run(
             &BashTool,
@@ -3855,255 +3325,9 @@ mod tests {
         let BashToolOutput::Foreground(bash) = result else {
             panic!("expected foreground");
         };
-        assert!(bash.receipt.is_none(), "no receipt without capture");
         // Legacy default prompt: single `exit:` header + the output body.
         assert_eq!(bash.output_for_prompt, "exit: 0\nlegacy\n");
         assert!(bash.output_for_prompt.starts_with("exit: 0"));
-    }
-
-    #[test]
-    fn fallback_receipt_has_evidence_range_marker() {
-        // Build `bash` the way `BashTool::run` does *before* applying the
-        // renderer (output_for_prompt = normalized, unformatted), so the
-        // fallback's legacy prompt has a single `exit:` header.
-        let bash = BashOutput {
-            output: b"legacy output\n".to_vec(),
-            output_for_prompt: BashOutput::make_output_for_prompt("legacy output\n"),
-            exit_code: 0,
-            command: "echo".to_string(),
-            truncated: true,
-            signal: None,
-            timed_out: false,
-            description: None,
-            current_dir: "/tmp".to_string(),
-            output_file: "/tmp/out.log".to_string(),
-            total_bytes: 14,
-            output_delta: None,
-            was_bare_echo: false,
-            receipt: None,
-        };
-        let mut capture = test_capture_summary(14);
-        capture.capture_complete = false;
-        let metadata = test_receipt_metadata();
-        let err = ReceiptRenderError::BudgetTooSmall {
-            required: 9999,
-            budget: 10,
-        };
-        let receipt = fallback_receipt(&bash, &capture, &metadata, &err);
-        let r = &receipt.rendered;
-        // Legacy prompt preserved (single header) …
-        assert!(r.starts_with("exit: 0"), "{r}");
-        assert_eq!(r.matches("exit: 0").count(), 1, "single legacy header: {r}");
-        // … plus an evidence-range fallback marker carrying all required facts.
-        assert!(r.contains("receipt fallback"), "{r}");
-        assert!(r.contains("budget too small"), "{r}");
-        assert!(r.contains("capture_complete=false"), "{r}");
-        // The marker's retained_file is the metadata's output_file.
-        assert!(r.contains("retained_file=/tmp/test.log"), "{r}");
-        assert!(r.contains("truncated=true"), "{r}");
-    }
-
-    #[test]
-    fn fallback_receipt_caps_over_40k_keeps_markers_and_omission() {
-        // Legacy prompt far exceeds the hard cap (100k of body).
-        let big = "A".repeat(100_000);
-        let bash = BashOutput {
-            output: big.clone().into_bytes(),
-            output_for_prompt: BashOutput::make_output_for_prompt(&big),
-            exit_code: 0,
-            command: "cat big".to_string(),
-            truncated: false,
-            signal: None,
-            timed_out: false,
-            description: None,
-            current_dir: "/tmp".to_string(),
-            output_file: "/tmp/out.log".to_string(),
-            total_bytes: big.len(),
-            output_delta: None,
-            was_bare_echo: false,
-            receipt: None,
-        };
-        let metadata = test_receipt_metadata();
-        let err = ReceiptRenderError::BudgetTooSmall {
-            required: 9999,
-            budget: 10,
-        };
-        let receipt = fallback_receipt(&bash, &test_capture_summary(0), &metadata, &err);
-        let r = &receipt.rendered;
-        // Hard 40k cap honoured.
-        assert!(
-            r.len() <= crate::DEFAULT_TOOL_OUTPUT_BYTES,
-            "fallback {} exceeds cap {}",
-            r.len(),
-            crate::DEFAULT_TOOL_OUTPUT_BYTES
-        );
-        // Legacy prompt is a UTF-8-safe prefix (still the exit header).
-        assert!(r.starts_with("exit: 0"), "{r}");
-        // Full fallback marker + retained locator survive.
-        assert!(r.contains("receipt fallback"), "{r}");
-        assert!(r.contains("retained_file=/tmp/test.log"), "{r}");
-        assert!(r.contains("truncated=false"), "{r}");
-        // Compressed legacy bytes are declared with an explicit byte count.
-        assert!(
-            r.contains("legacy_omitted_bytes="),
-            "legacy_omitted_bytes key required: {r}"
-        );
-        assert!(
-            !r.contains("legacy_omitted_bytes=0"),
-            "an over-40k legacy prompt must declare a non-zero omission: {r}"
-        );
-    }
-
-    #[tokio::test]
-    async fn foreground_empty_metadata_falls_back_same_source_no_raw_leak() {
-        // capture=Some + metadata present but empty -> EmptyMetadata -> fallback.
-        let raw = "\u{1b}[31mRAW_SECRET\u{1b}[0m\n";
-        let capture = test_capture_summary(raw.len() as u64);
-        let metadata = empty_receipt_metadata();
-        let result = TerminalRunResult {
-            combined_output: raw.to_string(),
-            exit_code: Some(0),
-            truncated: false,
-            signal: None,
-            timed_out: false,
-            output_file: PathBuf::from("/tmp/test.log"),
-            total_bytes: raw.len(),
-            pid: Some(7),
-            capture: Some(capture.clone()),
-            receipt_metadata: Some(metadata.clone()),
-        };
-        let resources = make_resources(MockTerminal::from_result(result));
-        let out = cf_tool_runtime::Tool::run(
-            &BashTool,
-            test_ctx(resources.into_shared()),
-            make_input("echo raw"),
-        )
-        .await
-        .unwrap();
-        let BashToolOutput::Foreground(mut bash) = out else {
-            panic!("expected foreground");
-        };
-        // Renderer semantics under an explicit mode (default is `off`).
-        rerender_with_explicit_mode(&mut bash, raw, ReceiptMode::Full, &capture, &metadata);
-        let receipt = bash.receipt.clone().expect("fallback receipt must be Some");
-        // Prompt track == receipt.rendered.
-        assert_eq!(bash.output_for_prompt, receipt.rendered);
-        // CCO track uses the exact same text.
-        let cco = cf_tool_runtime::ToolOutput::chat_completion_output(&bash)
-            .expect("cco present")
-            .result
-            .expect("result")
-            .code_execution_result
-            .expect("code result")
-            .stdout;
-        assert_eq!(cco, receipt.rendered);
-        // Fallback marker + the EmptyMetadata reason are visible.
-        assert!(
-            receipt.rendered.contains("receipt fallback"),
-            "{}",
-            receipt.rendered
-        );
-        assert!(
-            receipt.rendered.contains("receipt metadata is empty"),
-            "{}",
-            receipt.rendered
-        );
-        // No raw (un-normalized) ANSI bytes leak into the model-visible text.
-        assert!(
-            !receipt.rendered.contains('\u{1b}'),
-            "raw escape bytes leaked: {:?}",
-            receipt.rendered
-        );
-    }
-
-    #[tokio::test]
-    async fn foreground_over_40k_legacy_fallback_caps_and_keeps_markers() {
-        // R2 N7: end-to-end fallback with >40k legacy output. An extreme
-        // `retained_file` path (60k) forces `render_receipt` to report
-        // BudgetTooSmall, driving the fallback (and its compact-locator branch).
-        let ansi = "\u{1b}[31m";
-        let body = format!("{ansi}{}\u{1b}[0m", "A".repeat(60_000));
-        let mut metadata = test_receipt_metadata();
-        metadata.output_file = "/tmp/".repeat(12_000); // ~60k path
-        let full_path = metadata.output_file.clone();
-        let capture = test_capture_summary(body.len() as u64);
-        let result = TerminalRunResult {
-            combined_output: body.clone(),
-            exit_code: Some(0),
-            truncated: false,
-            signal: None,
-            timed_out: false,
-            output_file: PathBuf::from("/tmp/test.log"),
-            total_bytes: body.len(),
-            pid: Some(7),
-            capture: Some(capture.clone()),
-            receipt_metadata: Some(metadata.clone()),
-        };
-        let resources = make_resources(MockTerminal::from_result(result));
-        let out = cf_tool_runtime::Tool::run(
-            &BashTool,
-            test_ctx(resources.into_shared()),
-            make_input("cat big"),
-        )
-        .await
-        .unwrap();
-        let BashToolOutput::Foreground(mut bash) = out else {
-            panic!("expected foreground");
-        };
-        // Renderer semantics under an explicit mode (default is `off`).
-        rerender_with_explicit_mode(&mut bash, &body, ReceiptMode::Full, &capture, &metadata);
-        let receipt = bash.receipt.clone().expect("fallback receipt must be Some");
-        // Prompt track == receipt.rendered.
-        assert_eq!(
-            bash.output_for_prompt, receipt.rendered,
-            "prompt track must equal receipt.rendered"
-        );
-        // CCO track uses the exact same text.
-        let cco = cf_tool_runtime::ToolOutput::chat_completion_output(&bash)
-            .expect("cco present")
-            .result
-            .expect("result")
-            .code_execution_result
-            .expect("code result")
-            .stdout;
-        assert_eq!(cco, receipt.rendered, "CCO must equal receipt.rendered");
-        // Hard cap honoured.
-        assert!(
-            receipt.rendered.len() <= crate::DEFAULT_TOOL_OUTPUT_BYTES,
-            "fallback {} exceeds cap {}",
-            receipt.rendered.len(),
-            crate::DEFAULT_TOOL_OUTPUT_BYTES
-        );
-        // Fallback marker + retained locator + legacy omission amount present.
-        assert!(
-            receipt.rendered.contains("receipt fallback"),
-            "fallback marker required: {}",
-            &receipt.rendered[..receipt.rendered.len().min(200)]
-        );
-        assert!(
-            receipt.rendered.contains("retained_file="),
-            "retained locator key required"
-        );
-        assert!(
-            receipt.rendered.contains("legacy_omitted_bytes=")
-                && !receipt.rendered.contains("legacy_omitted_bytes=0"),
-            "non-zero legacy_omitted_bytes required"
-        );
-        // The extreme path is shortened, and the marker says so.
-        assert!(
-            receipt.rendered.contains("locator_truncated=true"),
-            "shortened locator must be flagged"
-        );
-        // Full path preserved in the structured metadata (not lost by shortening).
-        assert_eq!(
-            receipt.metadata.output_file, full_path,
-            "full retained path must remain in metadata"
-        );
-        // No raw ANSI leakage.
-        assert!(
-            !receipt.rendered.contains('\u{1b}'),
-            "raw escape bytes leaked into model-visible text"
-        );
     }
 
     #[tokio::test]
@@ -4470,7 +3694,6 @@ mod tests {
             total_bytes: output.len(),
             output_delta: None,
             was_bare_echo: false,
-            receipt: None,
         };
         bash.output_for_prompt = format_default_prompt(&bash);
         bash

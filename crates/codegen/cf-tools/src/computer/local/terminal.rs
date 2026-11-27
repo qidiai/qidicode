@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
@@ -21,7 +21,7 @@ use crate::computer::local::cgroup::{
 use crate::computer::local::terminal_capture::CaptureEvidence;
 use crate::computer::types::{
     BackgroundHandle, CaptureIncompleteReason, CaptureStatus, CaptureStream, ComputerError,
-    KillOutcome, TaskSnapshot, TerminalBackend, TerminalReceiptMetadata, TerminalRunRequest,
+    KillOutcome, TaskSnapshot, TerminalBackend, TerminalRunRequest,
     TerminalRunResult,
 };
 use crate::notification::types::{BashNotificationBase, BashOutputChunk, ToolNotificationHandle};
@@ -319,14 +319,6 @@ struct ProcessState {
     file_error: Option<String>,
 }
 
-/// Convert a wall-clock `SystemTime` to Unix epoch milliseconds, falling back
-/// to `0` when the clock is before the epoch (E1-B2 receipt metadata).
-fn unix_ms(t: SystemTime) -> u64 {
-    t.duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 fn record_file_error(file_error: &mut Option<String>, msg: String) {
     if file_error.is_none() {
         *file_error = Some(msg);
@@ -378,25 +370,6 @@ impl ProcessState {
             // Use the PID fixed at spawn time: `child.id()` is `None` after reap.
             pid: self.pid,
             capture: Some(self.capture.to_summary(self.file_error.as_deref())),
-            receipt_metadata: Some(self.receipt_metadata()),
-        }
-    }
-
-    /// Build the receipt identifying metadata (E1-B2) from this process's
-    /// state. `command_hash` covers the actual executed command
-    /// (`self.command`, which may be isolation-wrapped); the model-facing
-    /// command text still comes from `BashOutput.command`.
-    fn receipt_metadata(&self) -> TerminalReceiptMetadata {
-        TerminalReceiptMetadata {
-            task_id: self.tool_call_id.clone(),
-            command_hash: cf_file_utils::sha256_hex(self.command.as_bytes()),
-            cwd: self.cwd.clone(),
-            start_time_unix_ms: unix_ms(self.start_wall_time),
-            end_time_unix_ms: self.end_wall_time.map(unix_ms),
-            owner_session_id: self.owner_session_id.clone(),
-            pid: self.pid,
-            output_file: self.output_file.to_string_lossy().to_string(),
-            total_bytes: self.total_bytes as u64,
         }
     }
 

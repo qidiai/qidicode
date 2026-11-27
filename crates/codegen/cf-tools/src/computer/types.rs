@@ -164,55 +164,6 @@ pub struct TerminalCaptureSummary {
     pub stream_order: String,
 }
 
-/// Identifying metadata for a terminal receipt (E1-B2).
-///
-/// Separated from [`TerminalCaptureSummary`] so the model-visible receipt can
-/// carry both the *what ran* facts (this struct) and the *what was captured*
-/// evidence (the summary). Every field is filled from the actor's
-/// `ProcessState` at result-build time; `command_hash` is SHA-256 of the actual
-/// executed command (`ProcessState.command`), while the model-visible command
-/// text continues to come from `BashOutput.command` / `display_command`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct TerminalReceiptMetadata {
-    /// Task id in the foreground range: `ProcessState.tool_call_id`.
-    pub task_id: String,
-    /// SHA-256 (lowercase hex) of the executed command string.
-    pub command_hash: String,
-    /// Working directory the command ran in.
-    pub cwd: String,
-    /// Unix epoch milliseconds of process start (0 when the platform clock is
-    /// before the epoch).
-    pub start_time_unix_ms: u64,
-    /// Unix epoch milliseconds of process end, `None` while still running.
-    pub end_time_unix_ms: Option<u64>,
-    /// Session that owns the process, when known.
-    pub owner_session_id: Option<String>,
-    /// PID of the spawned shell, when the backend surfaces one.
-    pub pid: Option<u32>,
-    /// Actual retained output-file path string.
-    pub output_file: String,
-    /// Total bytes captured for this run.
-    pub total_bytes: u64,
-}
-
-/// Structured model-visible receipt for a foreground terminal run (E1-B2).
-///
-/// Built by the receipt renderer from the capture summary + metadata and then
-/// mirrored into both `BashOutput.output_for_prompt` and
-/// `BashOutput.receipt.rendered`, so the prompt track and the
-/// chat-completion-output track share a single compact source of truth.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct TerminalReceipt {
-    /// Capture evidence summary carried over verbatim from the run result.
-    pub capture: TerminalCaptureSummary,
-    /// Identifying metadata carried over verbatim from the run result.
-    pub metadata: TerminalReceiptMetadata,
-    /// The final rendered receipt text (≤ the renderer budget).
-    pub rendered: String,
-    /// `true` when the renderer had to suppress/compress error-window
-    /// previews to fit the budget (the windows themselves are never removed).
-    pub render_error_windows_truncated: bool,
-}
 
 // ============================================================================
 // File system trait
@@ -327,9 +278,6 @@ pub struct TerminalRunResult {
     /// Capture evidence summary (E1-B1). `Some` for the local terminal
     /// backend; `None` for backends that do not produce it.
     pub capture: Option<TerminalCaptureSummary>,
-    /// Receipt identifying metadata (E1-B2). `Some` for the local terminal
-    /// backend (foreground); `None` for backends that do not produce it.
-    pub receipt_metadata: Option<TerminalReceiptMetadata>,
 }
 
 /// Returned by `TerminalBackend::run_background` — gives the caller the task_id
