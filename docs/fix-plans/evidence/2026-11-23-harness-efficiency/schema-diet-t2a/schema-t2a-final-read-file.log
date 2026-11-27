@@ -1,0 +1,104 @@
+warning: unused import: `PathBuf`
+ --> crates\codegen\cf-tools\src\implementations\lsp\tests.rs:2:23
+  |
+2 | use std::path::{Path, PathBuf};
+  |                       ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cf-tools` (lib test) generated 1 warning (run `cargo fix --lib -p cf-tools --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 1.13s
+     Running unittests src\lib.rs (C:/qidi-cfshell-test\debug\deps\cf_tools-a60602ad3b30c3d0.exe)
+
+running 89 tests
+test implementations::qidi_build::read_file::tests::extract_decade_line_numbered_in_addition_to_first ... ok
+test implementations::qidi_build::read_file::tests::extract_empty_only_window_still_anchored ... ok
+test implementations::qidi_build::read_file::tests::extract_file_content_lines_compaction_reread_scenario ... ok
+test implementations::qidi_build::read_file::tests::extract_file_content_lines_full_file ... ok
+test implementations::qidi_build::read_file::tests::extract_file_content_lines_negative_offset ... ok
+test implementations::qidi_build::read_file::tests::extract_file_content_lines_negative_one_no_trailing_newline_stable ... ok
+test implementations::qidi_build::read_file::tests::extract_file_content_lines_with_offset_and_limit ... ok
+test implementations::qidi_build::read_file::tests::extract_first_line_always_numbered_small_read ... ok
+test implementations::qidi_build::read_file::tests::extract_first_visible_line_numbered_with_offset ... ok
+test implementations::qidi_build::read_file::tests::extract_leaves_non_data_uri_lines_untouched ... ok
+test implementations::qidi_build::read_file::tests::compress_undecodable_format_fails_closed ... ok
+test implementations::qidi_build::read_file::tests::compress_oversized_garbage_user_message_is_non_legacy ... ok
+test implementations::qidi_build::read_file::tests::current_read_file_not_found_returns_structured_not_found ... ok
+test implementations::qidi_build::read_file::tests::current_read_file_is_directory_returns_structured_error ... ok
+test implementations::qidi_build::read_file::tests::legacy_read_file_not_found_returns_exact_historical_message ... ok
+test implementations::qidi_build::read_file::tests::legacy_read_file_directory_returns_exact_historical_message ... ok
+test implementations::qidi_build::read_file::tests::compress_small_image_returns_unchanged ... ok
+test implementations::qidi_build::read_file::tests::legacy_read_file_allows_gitignored_files ... ok
+test implementations::qidi_build::read_file::tests::parse_comma_separated_mixed ... ok
+test implementations::qidi_build::read_file::tests::parse_deduplicates_and_sorts ... ok
+test implementations::qidi_build::read_file::tests::parse_open_ended_range ... ok
+test implementations::qidi_build::read_file::tests::parse_page_range_clamps_open_end ... ok
+test implementations::qidi_build::read_file::tests::parse_page_range_inclusive ... ok
+test implementations::qidi_build::read_file::tests::parse_page_range_max_pages_ok ... ok
+test implementations::qidi_build::read_file::tests::parse_page_range_range_clamped_to_doc_end ... ok
+test implementations::qidi_build::read_file::tests::parse_page_range_rejects_beyond_count ... ok
+test implementations::qidi_build::read_file::tests::parse_page_range_rejects_empty ... ok
+test implementations::qidi_build::read_file::tests::parse_page_range_rejects_only_commas ... ok
+test implementations::qidi_build::read_file::tests::parse_page_range_rejects_invalid_number ... ok
+test implementations::qidi_build::read_file::tests::parse_page_range_rejects_start_gt_end ... ok
+test implementations::qidi_build::read_file::tests::parse_page_range_rejects_too_many_pages ... ok
+test implementations::qidi_build::read_file::tests::parse_page_range_rejects_zero ... ok
+test implementations::qidi_build::read_file::tests::parse_page_range_single_page_doc ... ok
+test implementations::qidi_build::read_file::tests::parse_page_range_whitespace_tolerance ... ok
+test implementations::qidi_build::read_file::tests::parse_page_range_zero_page_doc ... ok
+test implementations::qidi_build::read_file::tests::parse_single_page ... ok
+test implementations::qidi_build::read_file::tests::extract_captures_short_inline_base64_image_without_truncation_pressure ... ok
+test implementations::qidi_build::read_file::tests::pdf_not_caught_by_binary_guard ... ok
+test implementations::qidi_build::read_file::tests::extract_captures_long_inline_base64_image_before_truncation ... ok
+test implementations::qidi_build::read_file::tests::pdf_detection_by_magic_bytes ... ok
+test implementations::qidi_build::read_file::tests::pdf_detection_by_extension ... ok
+test implementations::qidi_build::read_file::tests::read_file_absolute_path ... ok
+test implementations::qidi_build::read_file::tests::read_file_allows_gitignored_by_extension ... ok
+test implementations::qidi_build::read_file::tests::read_file_allows_gitignored_files_by_default ... ok
+test implementations::qidi_build::read_file::tests::read_file_allowed_when_not_gitignored ... ok
+test implementations::qidi_build::read_file::tests::read_file_basic ... ok
+test implementations::qidi_build::read_file::tests::read_file_blocked_when_respect_gitignore_enabled ... ok
+test implementations::qidi_build::read_file::tests::read_file_binary_by_content ... ok
+test implementations::qidi_build::read_file::tests::read_file_binary_rejected ... ok
+test implementations::qidi_build::read_file::tests::read_file_empty ... ok
+test implementations::qidi_build::read_file::tests::read_file_concise_output ... ok
+test implementations::qidi_build::read_file::tests::read_file_input_accepts_negative_offset_json ... ok
+test implementations::qidi_build::read_file::tests::read_file_offset_description_unchanged ... ok
+test implementations::qidi_build::read_file::tests::read_file_no_gitignore_filter_allows_all ... ok
+test implementations::qidi_build::read_file::tests::read_file_pdf_text_path_is_terminal_only ... ok
+test implementations::qidi_build::read_file::tests::read_file_streaming_suppressed_when_gate_off ... ok
+test implementations::qidi_build::read_file::tests::read_file_streams_formatted_text_prefix ... ok
+test implementations::qidi_build::read_file::tests::read_file_streams_oversized_line_without_cap_break ... ok
+test implementations::qidi_build::read_file::tests::read_file_concurrent_text_and_pdf_text_do_not_cross_talk ... ok
+test implementations::qidi_build::read_file::tests::read_file_with_offset_and_limit ... ok
+test implementations::qidi_build::read_file::tests::read_file_trailing_newline ... ok
+test implementations::qidi_build::read_file::tests::reread_file_from_disk_partial_range ... ok
+test implementations::qidi_build::read_file::tests::resolve_read_start_line_negative_no_trailing_newline ... ok
+test implementations::qidi_build::read_file::tests::resolve_read_start_line_negative_trailing_newline ... ok
+test implementations::qidi_build::read_file::tests::resolve_read_start_line_very_negative_clamps_to_one ... ok
+test implementations::qidi_build::read_file::tests::resolve_read_start_line_zero_is_one ... ok
+test implementations::qidi_build::read_file::tests::reread_file_from_disk_for_compaction ... ok
+test implementations::qidi_build::read_file::tests::skill_file_ignores_offset_and_limit ... ok
+test implementations::qidi_build::read_file::tests::single_line_payload_reads_in_full_by_default ... ok
+test implementations::qidi_build::read_file::tests::stored_read_offset_drops_negatives ... ok
+test implementations::qidi_build::read_file::tests::test_extract_file_content_lines_basic ... ok
+test implementations::qidi_build::read_file::tests::test_extract_file_content_lines_with_offset ... ok
+test implementations::qidi_build::read_file::tests::test_extract_file_content_lines_with_offset_and_limit ... ok
+test implementations::qidi_build::read_file::tests::test_is_image_returns_false_for_non_image_mime_types ... ok
+test implementations::qidi_build::read_file::tests::test_is_image_returns_true_for_image_mime_types ... ok
+test implementations::qidi_build::read_file::tests::test_is_image_with_empty_mime_type ... ok
+test implementations::qidi_build::read_file::tests::oversized_single_line_hint_suppressed_without_execute_tool ... ok
+test implementations::qidi_build::read_file::tests::oversized_narrowed_window_single_line_gets_shell_hint ... ok
+test implementations::qidi_build::read_file::tests::oversized_multi_line_gets_standard_guidance ... ok
+test implementations::qidi_build::read_file::tests::token_limit_error_references_grep ... ok
+test implementations::qidi_build::read_file::tests::skill_file_skips_token_limit ... ok
+test implementations::qidi_build::read_file::tests::token_limit_error_when_range_specified_gives_better_message ... ok
+test implementations::qidi_build::read_file::tests::oversized_single_line_gets_shell_hint ... ok
+test implementations::qidi_build::read_file::tests::pdf_size_gate_rejects_oversized ... ok
+test implementations::qidi_build::read_file::tests::compress_flat_color_picks_png ... ok
+test implementations::qidi_build::read_file::tests::read_file_pdf_image_path_is_terminal_only ... ok
+test implementations::qidi_build::read_file::tests::compress_large_noisy_image_picks_jpeg ... ok
+test implementations::qidi_build::read_file::tests::compress_oversized_image_preserves_aspect_ratio ... ok
+test implementations::qidi_build::read_file::tests::compress_output_never_exceeds_payload_limit ... ok
+
+test result: ok. 89 passed; 0 failed; 0 ignored; 0 measured; 2723 filtered out; finished in 19.91s

@@ -1,0 +1,25 @@
+Code-path evidence: builtin_search_surface clones the finalized model-facing definition, not stored input_schema.
+--- registry/dynamic_tools.rs:145-157 ---
+pub fn builtin_search_surface(
+    partition: &DefsPartition,
+) -> Vec<crate::types::resources::BuiltinToolEntry> {
+    partition
+        .imported_pool
+        .iter()
+        .map(|(client_name, def)| crate::types::resources::BuiltinToolEntry {
+            client_name: client_name.clone(),
+            description: def.function.description.clone().unwrap_or_default(),
+            input_schema: def.function.parameters.clone(),
+        })
+        .collect()
+}
+--- search_tool MCP row uses external input_schema ---
+fn builtin_tool_json(entry: &crate::types::resources::BuiltinToolEntry) -> serde_json::Value {
+    serde_json::json!({
+        "tool_name": entry.client_name,
+        "callable_name": entry.client_name,
+        "description": truncate_description(&entry.description),
+        "score": 1.0,
+        "input_schema": entry.input_schema,
+    })
+}

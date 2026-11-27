@@ -1,0 +1,220 @@
+{
+  "qidi_exit": 0,
+  "model": "mock",
+  "tool_count": 33,
+  "tool_names": [
+    "ask_user_question",
+    "browser_click",
+    "browser_navigate",
+    "browser_read",
+    "browser_snapshot",
+    "browser_type",
+    "deploy_skill",
+    "enter_plan_mode",
+    "exit_plan_mode",
+    "get_command_or_subagent_output",
+    "grep",
+    "image_edit",
+    "image_gen",
+    "kill_command_or_subagent",
+    "list_dir",
+    "monitor",
+    "qidi_build_ImageToVideo",
+    "qidi_build_SchedulerCreate",
+    "qidi_build_UpdateGoal",
+    "read_file",
+    "reference_to_video",
+    "run_terminal_command",
+    "scheduler_delete",
+    "scheduler_list",
+    "search_replace",
+    "search_tool",
+    "skill",
+    "spawn_subagent",
+    "think",
+    "todo_write",
+    "use_tool",
+    "wait_commands_or_subagents",
+    "write"
+  ],
+  "schema": {
+    "bytes": 42380,
+    "tokens_floor": 10595,
+    "tokens_ceil": 10595
+  },
+  "system_prompt": {
+    "chars": 3834,
+    "bytes": 3844,
+    "tokens_floor": 961,
+    "tokens_ceil": 961,
+    "sha256": "31cef6ec737e80558f05714980156796e391e096c814ef576dd14a01c56ca7ba"
+  },
+  "tools_sha256": "57430371ac645e7bb6eda04d76a86d4a877de62ad05bd2ae86a1d69ed34deeae",
+  "per_tool": {
+    "run_terminal_command": {
+      "bytes": 2914,
+      "tokens_floor": 728,
+      "tokens_ceil": 729
+    },
+    "read_file": {
+      "bytes": 1600,
+      "tokens_floor": 400,
+      "tokens_ceil": 400
+    },
+    "search_replace": {
+      "bytes": 1213,
+      "tokens_floor": 303,
+      "tokens_ceil": 304
+    },
+    "list_dir": {
+      "bytes": 767,
+      "tokens_floor": 191,
+      "tokens_ceil": 192
+    },
+    "grep": {
+      "bytes": 2104,
+      "tokens_floor": 526,
+      "tokens_ceil": 526
+    },
+    "kill_command_or_subagent": {
+      "bytes": 717,
+      "tokens_floor": 179,
+      "tokens_ceil": 180
+    },
+    "todo_write": {
+      "bytes": 1213,
+      "tokens_floor": 303,
+      "tokens_ceil": 304
+    },
+    "get_command_or_subagent_output": {
+      "bytes": 1401,
+      "tokens_floor": 350,
+      "tokens_ceil": 351
+    },
+    "wait_commands_or_subagents": {
+      "bytes": 1112,
+      "tokens_floor": 278,
+      "tokens_ceil": 278
+    },
+    "spawn_subagent": {
+      "bytes": 5848,
+      "tokens_floor": 1462,
+      "tokens_ceil": 1462
+    },
+    "qidi_build_SchedulerCreate": {
+      "bytes": 1242,
+      "tokens_floor": 310,
+      "tokens_ceil": 311
+    },
+    "scheduler_delete": {
+      "bytes": 442,
+      "tokens_floor": 110,
+      "tokens_ceil": 111
+    },
+    "scheduler_list": {
+      "bytes": 303,
+      "tokens_floor": 75,
+      "tokens_ceil": 76
+    },
+    "monitor": {
+      "bytes": 1411,
+      "tokens_floor": 352,
+      "tokens_ceil": 353
+    },
+    "search_tool": {
+      "bytes": 782,
+      "tokens_floor": 195,
+      "tokens_ceil": 196
+    },
+    "use_tool": {
+      "bytes": 877,
+      "tokens_floor": 219,
+      "tokens_ceil": 220
+    },
+    "qidi_build_UpdateGoal": {
+      "bytes": 1089,
+      "tokens_floor": 272,
+      "tokens_ceil": 273
+    },
+    "deploy_skill": {
+      "bytes": 1511,
+      "tokens_floor": 377,
+      "tokens_ceil": 378
+    },
+    "skill": {
+      "bytes": 1073,
+      "tokens_floor": 268,
+      "tokens_ceil": 269
+    },
+    "enter_plan_mode": {
+      "bytes": 721,
+      "tokens_floor": 180,
+      "tokens_ceil": 181
+    },
+    "exit_plan_mode": {
+      "bytes": 753,
+      "tokens_floor": 188,
+      "tokens_ceil": 189
+    },
+    "ask_user_question": {
+      "bytes": 1543,
+      "tokens_floor": 385,
+      "tokens_ceil": 386
+    },
+    "think": {
+      "bytes": 1023,
+      "tokens_floor": 255,
+      "tokens_ceil": 256
+    },
+    "browser_navigate": {
+      "bytes": 903,
+      "tokens_floor": 225,
+      "tokens_ceil": 226
+    },
+    "browser_snapshot": {
+      "bytes": 668,
+      "tokens_floor": 167,
+      "tokens_ceil": 167
+    },
+    "browser_click": {
+      "bytes": 602,
+      "tokens_floor": 150,
+      "tokens_ceil": 151
+    },
+    "browser_type": {
+      "bytes": 852,
+      "tokens_floor": 213,
+      "tokens_ceil": 213
+    },
+    "browser_read": {
+      "bytes": 627,
+      "tokens_floor": 156,
+      "tokens_ceil": 157
+    },
+    "image_gen": {
+      "bytes": 1016,
+      "tokens_floor": 254,
+      "tokens_ceil": 254
+    },
+    "image_edit": {
+      "bytes": 1732,
+      "tokens_floor": 433,
+      "tokens_ceil": 433
+    },
+    "qidi_build_ImageToVideo": {
+      "bytes": 1653,
+      "tokens_floor": 413,
+      "tokens_ceil": 414
+    },
+    "reference_to_video": {
+      "bytes": 2046,
+      "tokens_floor": 511,
+      "tokens_ceil": 512
+    },
+    "write": {
+      "bytes": 588,
+      "tokens_floor": 147,
+      "tokens_ceil": 147
+    }
+  }
+}

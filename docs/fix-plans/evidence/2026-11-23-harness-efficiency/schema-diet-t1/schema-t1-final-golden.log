@@ -1,0 +1,28 @@
+warning: unused import: `reasoning_pregenerate::*`
+   --> crates\codegen\cf-shell\src\session\acp_session.rs:145:5
+    |
+145 | use reasoning_pregenerate::*;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `EnterPlanModeTool` and `ExitPlanModeTool`
+   --> crates\codegen\cf-shell\src\session\acp_session_tests\dynamic_tools_phase_a_tests.rs:455:9
+    |
+455 |         EnterPlanModeTool, ExitPlanModeTool, ReadFileTool,
+    |         ^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^
+
+warning: unused import: `super::*`
+    --> crates\codegen\cf-shell\src\terminal\streaming_local_terminal.rs:1357:9
+     |
+1357 |     use super::*;
+     |         ^^^^^^^^
+
+warning: `cf-shell` (lib test) generated 3 warnings (run `cargo fix --lib -p cf-shell --tests` to apply 3 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 2.02s
+     Running unittests src\lib.rs (C:/qidi-cfshell-test\debug\deps\cf_shell-0505be7bddf86881.exe)
+
+running 1 test
+test session::acp_session::dynamic_tools_phase_a_tests::a3_flag_polarities_off_matches_golden_on_matches_resident ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5758 filtered out; finished in 1.27s

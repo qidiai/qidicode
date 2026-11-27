@@ -1,0 +1,47 @@
+   Compiling cf-agent v0.1.0 (G:\qidicode\crates\codegen\cf-agent)
+    Finished `test` profile [unoptimized] target(s) in 23.20s
+     Running unittests src\lib.rs (C:/qidi-cfshell-test\debug\deps\cf_agent-b4729db9326f9300.exe)
+
+running 40 tests
+test builder::tests::build_task_description_user_entry_is_raw ... ok
+test builder::tests::build_task_description_contains_header_and_footer ... ok
+test builder::tests::build_task_description_contains_resume_from_guidance ... ok
+test builder::tests::build_task_description_lists_public_model_slugs ... ok
+test builder::tests::build_task_description_handles_empty_model_catalog ... ok
+test builder::tests::build_task_description_user_template_syntax_verbatim ... ok
+test builder::tests::build_task_description_uses_template_variables ... ok
+test builder::tests::build_task_description_shadowed_builtin_uses_user_desc ... ok
+test builder::tests::build_task_description_builtin_includes_tools ... ok
+test builder::tests::child_task_description_is_concise ... ok
+test builder::tests::hosted_tool_gating ... ok
+test builder::tests::curated_empty_toolset_fails_agent_build ... ok
+test builder::tests::ask_user_question_allowlist_builds_without_plan_tools ... ok
+test builder::tests::bare_agent_allows_all_spawns ... ok
+test builder::tests::mcp_prefixed_allowlist_entry_keeps_mcp_access ... ok
+test builder::tests::disallowed_agent_type_strips_from_allowed ... ok
+test builder::tests::claude_tool_names_map_to_grok_equivalents ... ok
+test builder::tests::agent_type_restricted_to_listed_types ... ok
+test builder::tests::hosted_tools_only_xsearch_when_web_search_disabled ... ok
+test builder::tests::hosted_tools_populated_when_backend_search_and_web_search_enabled ... ok
+test builder::tests::disallowed_web_search_strips_function_and_hosted_tools ... ok
+test builder::tests::hosted_tools_empty_when_backend_search_disabled ... ok
+test builder::tests::shell_lsp_ask_and_task_tool_names_map ... ok
+test builder::tests::session_tools_allowed_clamp ... ok
+test builder::tests::plan_mode_injected_ask_user_question_receives_params ... ok
+test builder::tests::task_model_guidance_resolves_model_param_override ... ok
+test builder::tests::registered_but_absent_web_tools_do_not_fall_back ... ok
+test builder::tests::plugin_style_agent_file_maps_claude_tools ... ok
+test builder::tests::read_and_skill_allowlist_keeps_single_read_file ... ok
+test builder::tests::session_clamp_binds_when_own_allowlist_falls_back ... ok
+test builder::tests::skill_allowlist_maps_to_read ... ok
+test builder::tests::restrictive_allowlist_keeps_mcp_access ... ok
+test builder::tests::requested_enabled_web_tools_survive_allowlist ... ok
+test builder::tests::spawning_blocked_disables_all_background_bash_modes ... ok
+test builder::tests::tool_search_allowlist_maps_to_search_tool ... ok
+test builder::tests::unmappable_allowlist_falls_back_to_full_toolset ... ok
+test builder::tests::write_tool_not_reinjected_when_write_disabled ... ok
+test builder::tests::session_clamp_intersects_own_allowlist ... ok
+test builder::tests::spawning_blocked_or_unrestricted ... ok
+test builder::tests::pager_flag_combinations_satisfy_tool_invariants ... ok
+
+test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 522 filtered out; finished in 9.68s

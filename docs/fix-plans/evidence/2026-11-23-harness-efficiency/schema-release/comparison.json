@@ -1,0 +1,229 @@
+{
+  "old_schema": {
+    "bytes": 42380,
+    "tokens_floor": 10595,
+    "tokens_ceil": 10595
+  },
+  "new_schema": {
+    "bytes": 34402,
+    "tokens_floor": 8600,
+    "tokens_ceil": 8601
+  },
+  "schema_delta_tokens": -1994,
+  "old_tool_count": 33,
+  "new_tool_count": 33,
+  "old_system_prompt": {
+    "chars": 3834,
+    "bytes": 3844,
+    "tokens_floor": 961,
+    "tokens_ceil": 961,
+    "sha256": "31cef6ec737e80558f05714980156796e391e096c814ef576dd14a01c56ca7ba"
+  },
+  "new_system_prompt": {
+    "chars": 3834,
+    "bytes": 3844,
+    "tokens_floor": 961,
+    "tokens_ceil": 961,
+    "sha256": "31cef6ec737e80558f05714980156796e391e096c814ef576dd14a01c56ca7ba"
+  },
+  "rows": [
+    {
+      "tool": "ask_user_question",
+      "old": 386,
+      "new": 280,
+      "delta": -106
+    },
+    {
+      "tool": "browser_click",
+      "old": 151,
+      "new": 131,
+      "delta": -20
+    },
+    {
+      "tool": "browser_navigate",
+      "old": 226,
+      "new": 205,
+      "delta": -21
+    },
+    {
+      "tool": "browser_read",
+      "old": 157,
+      "new": 137,
+      "delta": -20
+    },
+    {
+      "tool": "browser_snapshot",
+      "old": 167,
+      "new": 147,
+      "delta": -20
+    },
+    {
+      "tool": "browser_type",
+      "old": 213,
+      "new": 194,
+      "delta": -19
+    },
+    {
+      "tool": "deploy_skill",
+      "old": 378,
+      "new": 204,
+      "delta": -174
+    },
+    {
+      "tool": "enter_plan_mode",
+      "old": 181,
+      "new": 160,
+      "delta": -21
+    },
+    {
+      "tool": "exit_plan_mode",
+      "old": 189,
+      "new": 169,
+      "delta": -20
+    },
+    {
+      "tool": "get_command_or_subagent_output",
+      "old": 351,
+      "new": 255,
+      "delta": -96
+    },
+    {
+      "tool": "grep",
+      "old": 526,
+      "new": 366,
+      "delta": -160
+    },
+    {
+      "tool": "image_edit",
+      "old": 433,
+      "new": 414,
+      "delta": -19
+    },
+    {
+      "tool": "image_gen",
+      "old": 254,
+      "new": 235,
+      "delta": -19
+    },
+    {
+      "tool": "kill_command_or_subagent",
+      "old": 180,
+      "new": 160,
+      "delta": -20
+    },
+    {
+      "tool": "list_dir",
+      "old": 192,
+      "new": 173,
+      "delta": -19
+    },
+    {
+      "tool": "monitor",
+      "old": 353,
+      "new": 229,
+      "delta": -124
+    },
+    {
+      "tool": "qidi_build_ImageToVideo",
+      "old": 414,
+      "new": 394,
+      "delta": -20
+    },
+    {
+      "tool": "qidi_build_SchedulerCreate",
+      "old": 311,
+      "new": 290,
+      "delta": -21
+    },
+    {
+      "tool": "qidi_build_UpdateGoal",
+      "old": 273,
+      "new": 253,
+      "delta": -20
+    },
+    {
+      "tool": "read_file",
+      "old": 400,
+      "new": 268,
+      "delta": -132
+    },
+    {
+      "tool": "reference_to_video",
+      "old": 512,
+      "new": 491,
+      "delta": -21
+    },
+    {
+      "tool": "run_terminal_command",
+      "old": 729,
+      "new": 481,
+      "delta": -248
+    },
+    {
+      "tool": "scheduler_delete",
+      "old": 111,
+      "new": 90,
+      "delta": -21
+    },
+    {
+      "tool": "scheduler_list",
+      "old": 76,
+      "new": 56,
+      "delta": -20
+    },
+    {
+      "tool": "search_replace",
+      "old": 304,
+      "new": 231,
+      "delta": -73
+    },
+    {
+      "tool": "search_tool",
+      "old": 196,
+      "new": 143,
+      "delta": -53
+    },
+    {
+      "tool": "skill",
+      "old": 269,
+      "new": 237,
+      "delta": -32
+    },
+    {
+      "tool": "spawn_subagent",
+      "old": 1462,
+      "new": 1257,
+      "delta": -205
+    },
+    {
+      "tool": "think",
+      "old": 256,
+      "new": 152,
+      "delta": -104
+    },
+    {
+      "tool": "todo_write",
+      "old": 304,
+      "new": 284,
+      "delta": -20
+    },
+    {
+      "tool": "use_tool",
+      "old": 220,
+      "new": 142,
+      "delta": -78
+    },
+    {
+      "tool": "wait_commands_or_subagents",
+      "old": 278,
+      "new": 258,
+      "delta": -20
+    },
+    {
+      "tool": "write",
+      "old": 147,
+      "new": 118,
+      "delta": -29
+    }
+  ]
+}

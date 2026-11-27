@@ -1,0 +1,61 @@
+warning: unused import: `PathBuf`
+ --> crates\codegen\cf-tools\src\implementations\lsp\tests.rs:2:23
+  |
+2 | use std::path::{Path, PathBuf};
+  |                       ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cf-tools` (lib test) generated 1 warning (run `cargo fix --lib -p cf-tools --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 1.15s
+     Running unittests src\lib.rs (C:/qidi-cfshell-test\debug\deps\cf_tools-a60602ad3b30c3d0.exe)
+
+running 46 tests
+test types::schema::tests::i64_missing_is_none ... ok
+test types::schema::tests::boilerplate_allowlist_matches_production_list ... ok
+test types::schema::tests::rejects_non_finite_float ... ok
+test types::schema::tests::i64_null_is_none ... ok
+test types::schema::tests::i64_accepts_positive_integer ... ok
+test types::schema::tests::i64_accepts_negative_integer ... ok
+test types::schema::tests::i64_accepts_whole_float ... ok
+test types::schema::tests::i64_accepts_negative_whole_float ... ok
+test types::schema::tests::i64_accepts_string_integer ... ok
+test types::schema::tests::i64_accepts_string_negative ... ok
+test types::schema::tests::i64_accepts_string_whole_float ... ok
+test types::schema::tests::strip_schema_boilerplate_keeps_middle_constrained_description ... ok
+test types::schema::tests::strip_schema_boilerplate_keeps_five_informative_descriptions ... ok
+test types::schema::tests::strip_schema_boilerplate_leaves_nested_descriptions_untouched ... ok
+test types::schema::tests::strip_schema_boilerplate_keeps_unknown_tool_and_multi_sentence_descriptions ... ok
+test types::schema::tests::u32_null_is_none ... ok
+test types::schema::tests::u32_missing_is_none ... ok
+test types::schema::tests::strip_schema_boilerplate_removes_all_ten_boilerplate_descriptions ... ok
+test types::schema::tests::u32_accepts_string_whole_float ... ok
+test types::schema::tests::u32_accepts_integer ... ok
+test types::schema::tests::u32_accepts_whole_float ... ok
+test types::schema::tests::u32_accepts_string_integer ... ok
+test types::schema::tests::strip_schema_boilerplate_non_object_is_noop ... ok
+test types::schema::tests::u32_rejects_string_negative ... ok
+test types::schema::tests::u32_rejects_above_max ... ok
+test types::schema::tests::u32_rejects_negative ... ok
+test types::schema::tests::i64_rejects_fractional_float ... ok
+test types::schema::tests::u32_rejects_string_fractional_float ... ok
+test types::schema::tests::u32_rejects_float_above_f64_integer_precision ... ok
+test types::schema::tests::u32_rejects_negative_float ... ok
+test types::schema::tests::u32_rejects_fractional_float ... ok
+test types::schema::tests::i64_rejects_non_numeric_string ... ok
+test types::schema::tests::u32_rejects_non_numeric_string ... ok
+test types::schema::tests::strip_schema_boilerplate_removes_schema_and_title_only ... ok
+test types::schema::tests::u64_missing_is_none ... ok
+test types::schema::tests::u64_accepts_integer ... ok
+test types::schema::tests::u64_accepts_whole_float ... ok
+test types::schema::tests::u64_accepts_string_whole_float ... ok
+test types::schema::tests::u64_null_is_none ... ok
+test types::schema::tests::u64_rejects_fractional_float ... ok
+test types::schema::tests::u64_rejects_negative ... ok
+test types::schema::tests::u64_rejects_negative_float ... ok
+test types::schema::tests::u64_rejects_above_max ... ok
+test types::schema::tests::usize_rejects_negative ... ok
+test types::schema::tests::usize_rejects_fractional ... ok
+test types::schema::tests::usize_accepts_negative_zero_float ... ok
+
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 2766 filtered out; finished in 0.02s

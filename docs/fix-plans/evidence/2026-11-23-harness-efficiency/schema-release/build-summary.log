@@ -1,0 +1,4 @@
+Command: cargo build --release -p cf-pager-bin --bin qidi -j 4
+Environment: AWS_LC_SYS_PREBUILT_NASM=1, RUSTC_WRAPPER empty, CARGO_TARGET_DIR=G:\qidicode\target
+Result: Finished `release` profile [optimized] target(s) in 20m 12s
+Warning: cf-shell unused import reasoning_pregenerate::* (pre-existing)

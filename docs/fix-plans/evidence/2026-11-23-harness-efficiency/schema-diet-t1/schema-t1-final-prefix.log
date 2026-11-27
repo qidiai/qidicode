@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized] target(s) in 1.80s
+     Running tests\prefix_budget.rs (C:/qidi-cfshell-test\debug\deps\prefix_budget-c376a2a60ea30023.exe)
+
+running 5 tests
+test projection_drops_boilerplate_root_descriptions ... ok
+test prefix_budget_gate_fires ... ok
+test prefix_budget_gate_holds ... ok
+test per_tool_schema_ledger_holds ... ok
+test defs_signature_matches_baseline ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.13s

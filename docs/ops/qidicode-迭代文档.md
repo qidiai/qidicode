@@ -560,6 +560,16 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 回归：C 盘 target `C:/qidi-cfshell-test`、`RUSTC_WRAPPER=''`、`CARGO_PROFILE_TEST_DEBUG=0` 下，`cargo test -p cf-agent --test prefix_budget -- --nocapture` 为 **6 passed / 0 failed / 0 ignored**；上述 golden 单测为 **1 passed / 0 failed**；`cargo check --workspace --tests` 为 **0 errors**。
 - 未验证/边界：未跑 E1、未构建 release exe；MCP 外部 schema 与存储 `input_schema` 仍不在计费面。
 
+### 2.30 Tool schema diet release：新 exe 真实请求实测（2026-11-28）
+
+- 构建：`cargo build --release -p cf-pager-bin --bin qidi -j 4` 完成，产物 `qidi 0.1.220-alpha.4 (d9673178) [alpha]`，SHA256 `87d97705033f1a8f784c916aa896884dd6a339ad9b7c3e2bdd7988457e027d9d`，大小 127M，耗时 20m12s。旧在位 exe `6eb94ae8` 保留为 `target/release/qidi.exe.bak-6eb94ae8-20261128`。
+- 实测方法：使用隔离 `QIDI_HOME` + 本地 mock OpenAI-compatible server，让**真实 headless exe** 发起主推理请求并捕获线上 `tools` payload；不是测试 fixture 估算。旧、新 exe 使用同一探针、同一 mock 模型与同一 prompt。
+- 真实请求结果：工具数 **33 → 33**；schema **10595 → 8601 tokens（−1994，约 −18.8%）**；system prompt **961 tokens**，旧、新 SHA256 完全一致（`31cef6ec...ca7ba`）。单工具降幅前列：`run_terminal_command` 729→481、`spawn_subagent` 1462→1257、`deploy_skill` 378→204、`think` 256→152、`monitor` 353→229、`grep` 526→366。
+- 口径说明：prefix fixture 的 29 工具/6563 tokens 与真实 exe 的 33 工具/8601 tokens 是两套独立口径；真实 exe 额外包含 `image_gen`、`image_edit`、`qidi_build_ImageToVideo`、`reference_to_video`，且 agent 定义/序列化细节不同，不能直接相加或互相替代。
+- E1 判定：**本轮不重跑 E1**。理由是只改工具描述与字段文档，结构签名、default 实际值、工具集合与 system prompt 均未变化；真实 exe 已证明 schema 下降且请求可正常完成。若后续修改参数名、默认值、工具集合或执行逻辑，必须重新跑 E1。
+- 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/schema-release/`；原始探针脚本与请求留在 `target/tmp/schema-release/`。
+- 边界：探针使用本地 mock，不代表外部真实模型质量；未跑 E1；MCP 外部 schema 与存储 `input_schema` 仍不在本片计费面。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则

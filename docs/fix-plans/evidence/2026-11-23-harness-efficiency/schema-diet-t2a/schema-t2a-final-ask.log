@@ -1,0 +1,79 @@
+warning: unused import: `PathBuf`
+ --> crates\codegen\cf-tools\src\implementations\lsp\tests.rs:2:23
+  |
+2 | use std::path::{Path, PathBuf};
+  |                       ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cf-tools` (lib test) generated 1 warning (run `cargo fix --lib -p cf-tools --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 1.13s
+     Running unittests src\lib.rs (C:/qidi-cfshell-test\debug\deps\cf_tools-a60602ad3b30c3d0.exe)
+
+running 64 tests
+test implementations::qidi_build::ask_user_question::format::tests::format_cancel ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_chat_about_this_none_answered ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_chat_about_this_mixed ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_chat_about_this_all_answered ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_accepted_empty ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_accepted_multi_select ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_accepted_single_no_annotations ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_accepted_special_chars ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_accepted_partial ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_accepted_freeform_only ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_accepted_preview_and_notes ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_accepted_multiple_with_annotations ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_id_keyed_freeform_dismissal_uses_notes_without_selected_prefix ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_id_keyed_freeform_without_notes_is_dropped ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_id_keyed_no_answers_emits_header_only ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_id_keyed_multi_select_inferred_csv ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_id_keyed_single_question_single_select_matches_capture ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_id_keyed_three_questions_matches_capture ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_skip_interview_all_answered ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_id_keyed_unanswered_questions_are_omitted ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_skip_interview_mixed ... ok
+test implementations::qidi_build::ask_user_question::format::tests::format_skip_interview_no_indentation ... ok
+test implementations::qidi_build::ask_user_question::tests::empty_questions_handled ... ok
+test implementations::qidi_build::ask_user_question::tests::fallback_ask_single_question ... ok
+test implementations::qidi_build::ask_user_question::tests::fallback_sends_notification ... ok
+test implementations::qidi_build::ask_user_question::tests::tool_is_read_only ... ok
+test implementations::qidi_build::ask_user_question::tests::tool_kind_is_ask_user ... ok
+test implementations::qidi_build::ask_user_question::tests::tool_name_and_description ... ok
+test implementations::qidi_build::ask_user_question::tests::validate_duplicate_question_text ... ok
+test implementations::qidi_build::ask_user_question::tests::wait_budget_mapping ... ok
+test implementations::qidi_build::ask_user_question::tests::channel_drop_returns_error ... ok
+test implementations::qidi_build::ask_user_question::tests::transport_error_not_cancel ... ok
+test implementations::qidi_build::ask_user_question::tests::answer_before_timeout_still_succeeds ... ok
+test implementations::qidi_build::ask_user_question::tests::timeout_disabled_waits_beyond_default_budget ... ok
+test implementations::qidi_build::ask_user_question::tests::input_deserializes_from_json ... ok
+test implementations::qidi_build::ask_user_question::tests::blocking_round_trip_accepted ... ok
+test implementations::qidi_build::ask_user_question::tests::blocking_times_out_after_default_budget_for_batch ... ok
+test implementations::qidi_build::ask_user_question::tests::input_accepts_snake_case_multi_select ... ok
+test implementations::qidi_build::ask_user_question::tests::short_params_timeout_fires_with_cancel_text ... ok
+test implementations::qidi_build::ask_user_question::tests::blocking_round_trip_cancelled ... ok
+test implementations::qidi_build::ask_user_question::types::tests::annotation_includes_present_fields ... ok
+test implementations::qidi_build::ask_user_question::types::tests::annotation_omits_none_fields ... ok
+test implementations::qidi_build::ask_user_question::types::tests::deserialize_cancelled ... ok
+test implementations::qidi_build::ask_user_question::types::tests::ext_request_serializes_camel_case ... ok
+test implementations::qidi_build::ask_user_question::types::tests::ext_response_cancelled_serializes ... ok
+test implementations::qidi_build::ask_user_question::types::tests::ext_response_chat_about_this_serializes ... ok
+test implementations::qidi_build::ask_user_question::types::tests::ext_request_round_trips ... ok
+test implementations::qidi_build::ask_user_question::tests::model_schema_advertises_snake_case_multi_select ... ok
+test implementations::qidi_build::ask_user_question::types::tests::ext_response_accepted_omits_empty_annotations ... ok
+test implementations::qidi_build::ask_user_question::types::tests::ext_response_accepted_serializes_tagged ... ok
+test implementations::qidi_build::ask_user_question::types::tests::ext_response_skip_interview_serializes ... ok
+test implementations::qidi_build::ask_user_question::types::tests::deserialize_chat_about_this_empty_partials ... ok
+test implementations::qidi_build::ask_user_question::types::tests::mode_round_trips ... ok
+test implementations::qidi_build::ask_user_question::types::tests::into_response_cancelled ... ok
+test implementations::qidi_build::ask_user_question::types::tests::into_response_skip_interview_carries_questions ... ok
+test implementations::qidi_build::ask_user_question::types::tests::into_response_chat_about_this_carries_questions ... ok
+test implementations::qidi_build::ask_user_question::types::tests::mode_serializes_as_snake_case ... ok
+test implementations::qidi_build::ask_user_question::types::tests::into_response_accepted ... ok
+test implementations::qidi_build::ask_user_question::types::tests::deserialize_accepted_old_string_format ... ok
+test implementations::qidi_build::ask_user_question::types::tests::deserialize_accepted_without_annotations ... ok
+test implementations::qidi_build::ask_user_question::types::tests::deserialize_accepted_mixed_string_and_vec ... ok
+test implementations::qidi_build::ask_user_question::types::tests::accepted_answers_preserve_insertion_order ... ok
+test implementations::qidi_build::ask_user_question::types::tests::ext_response_round_trips_all_variants ... ok
+test implementations::qidi_build::ask_user_question::types::tests::deserialize_accepted_from_raw_json ... ok
+
+test result: ok. 64 passed; 0 failed; 0 ignored; 0 measured; 2748 filtered out; finished in 0.02s

@@ -1,0 +1,27 @@
+    Finished `test` profile [unoptimized] target(s) in 0.53s
+     Running unittests src\lib.rs (C:/qidi-cfshell-test\debug\deps\cf_tool_types-8ae24e59a47ddf27.exe)
+
+running 21 tests
+test task::tests::builtin_subagent_by_name_finds_builtins_only ... ok
+test task::tests::build_task_description_includes_isolation_paragraph ... ok
+test task::tests::build_task_description_substitutes_names_and_lists_agents ... ok
+test task::tests::kill_task_matches_cli_default_posix ... ok
+test task::tests::is_terminal_by_status ... ok
+test task::tests::is_terminal_not_found_and_multi ... ok
+test task::tests::render_tools_substitutes_naming_with_bare_kind_fallback ... ok
+test task::tests::builtin_subagent_catalog_names_and_descriptor_conversion ... ok
+test task::tests::kill_task_matches_cli_default_windows ... ok
+test task::tests::kill_task_subagent_only_toolbox ... ok
+test task::tests::prompt_templates_reference_tools_via_by_kind_placeholders ... ok
+test task::tests::build_task_description_preserves_template_placeholders ... ok
+test task::tests::sanitize_optional_arg_moves_when_no_trim ... ok
+test task::tests::task_output_matches_cli_default ... ok
+test task::tests::task_output_subagent_only_toolbox ... ok
+test task::tests::task_tool_input_defaults_background_true ... ok
+test task::tests::task_tool_input_model_none_skips_serialize ... ok
+test task::tests::task_tool_input_model_omitted_is_none ... ok
+test task::tests::task_tool_input_model_parses_explicit ... ok
+test task::tests::wait_tasks_matches_cli_default ... ok
+test task::tests::wait_tasks_subagent_only_toolbox ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 72 filtered out; finished in 0.00s

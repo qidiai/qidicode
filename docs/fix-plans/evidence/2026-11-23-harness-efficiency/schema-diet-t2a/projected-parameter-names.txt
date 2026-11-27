@@ -1,0 +1,5 @@
+Projected model-facing parameter names (T1 schema_after.json; T2a structural signature lock confirms no parameter rename).
+run_terminal_command: ['command', 'timeout', 'description', 'background', 'deny_patterns']
+  background_present=True
+spawn_subagent: ['prompt', 'description', 'subagent_type', 'background', 'capability_mode', 'isolation', 'resume_from', 'cwd', 'model']
+  background_present=True

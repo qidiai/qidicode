@@ -1,0 +1,34 @@
+warning: unused import: `reasoning_pregenerate::*`
+   --> crates\codegen\cf-shell\src\session\acp_session.rs:145:5
+    |
+145 | use reasoning_pregenerate::*;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cf-shell` (lib) generated 1 warning (run `cargo fix --lib -p cf-shell` to apply 1 suggestion)
+   Compiling cf-pager v0.1.220-alpha.4 (G:\qidicode\crates\codegen\cf-pager)
+    Finished `test` profile [unoptimized] target(s) in 59.93s
+     Running unittests src\lib.rs (C:/qidi-cfshell-test\debug\deps\cf_pager-da84e48adec91cc7.exe)
+
+running 18 tests
+test docs::tests::get_howto_doc_delegates_to_find_doc ... ok
+test docs::tests::all_titles_covers_both_tables ... ok
+test slash::commands::docs::tests::aliases_and_metadata ... ok
+test slash::commands::docs::tests::howto_aliases_open_list ... ok
+test docs::tests::list_howto_titles_returns_all ... ok
+test docs::tests::default_howto_entries_includes_all_user_guide_docs ... ok
+test docs::tests::user_guide_entries_are_valid ... ok
+test docs::tests::user_guide_entries_have_no_duplicates ... ok
+test docs::tests::find_doc_is_case_insensitive ... ok
+test docs::tests::tool_usage_reference_is_registered_and_sectioned ... ok
+test slash::commands::docs::tests::bare_docs_opens_howto_guides ... ok
+test docs::tests::extract_writes_docs_and_cleans_stale ... ok
+test slash::commands::docs::tests::suggest_args_includes_web_and_titles ... ok
+test slash::commands::docs::tests::title_opens_guide ... ok
+test slash::commands::docs::tests::unknown_target_errors ... ok
+test slash::commands::docs::tests::web_opens_build_docs_url ... ok
+test views::modal::doc_picker_tip_tests::fit_docs_tip_prefers_path_and_never_overflows ... ok
+test views::settings_modal::tests::docs_footer_tip_is_centered ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 7064 filtered out; finished in 0.10s

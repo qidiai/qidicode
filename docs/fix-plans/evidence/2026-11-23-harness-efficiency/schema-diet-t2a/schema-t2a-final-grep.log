@@ -1,0 +1,53 @@
+warning: unused import: `PathBuf`
+ --> crates\codegen\cf-tools\src\implementations\lsp\tests.rs:2:23
+  |
+2 | use std::path::{Path, PathBuf};
+  |                       ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cf-tools` (lib test) generated 1 warning (run `cargo fix --lib -p cf-tools --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 1.12s
+     Running unittests src\lib.rs (C:/qidi-cfshell-test\debug\deps\cf_tools-a60602ad3b30c3d0.exe)
+
+running 38 tests
+test implementations::qidi_build::grep::ripgrep::tests::unavailable_notice_names_the_workaround ... ok
+test implementations::qidi_build::grep::tests::accept_rg_stdout_chunk_stops_at_byte_budget ... ok
+test implementations::qidi_build::grep::tests::accept_rg_stdout_chunk_line_budget_includes_ascii_newline_boundary ... ok
+test implementations::qidi_build::grep::tests::accept_rg_stdout_chunk_stops_at_line_budget ... ok
+test implementations::qidi_build::grep::tests::accept_rg_stdout_chunk_byte_cap_snaps_to_utf8_boundary ... ok
+test implementations::qidi_build::grep::tests::grep_search_input_deserializes_output_mode_variants ... ok
+test implementations::qidi_build::grep::tests::body_streamer_matches_card_body_with_bytecap_footer ... ok
+test implementations::qidi_build::grep::tests::body_streamer_keeps_final_crlf_segment_like_str_lines ... ok
+test implementations::qidi_build::grep::tests::body_streamer_matches_card_body_count_and_files_modes ... ok
+test implementations::qidi_build::grep::tests::grep_search_input_schema_omits_output_mode ... ok
+test implementations::qidi_build::grep::tests::grep_timeout_output_is_error_with_guidance ... ok
+test implementations::qidi_build::grep::tests::grep_timeout_secs_platform_defaults ... ok
+test implementations::qidi_build::grep::tests::resolve_effective_head_limit_defaults_when_omitted ... ok
+test implementations::qidi_build::grep::tests::test_count_matches ... ok
+test implementations::qidi_build::grep::tests::test_format_content_output_not_truncated ... ok
+test implementations::qidi_build::grep::tests::test_format_content_output_truncated ... ok
+test implementations::qidi_build::grep::tests::test_parse_file_matches ... ok
+test implementations::qidi_build::grep::tests::test_parse_numbered_line_prefix ... ok
+test implementations::qidi_build::grep::tests::test_trim_line ... ok
+test implementations::qidi_build::grep::ripgrep::tests::probe_rejects_missing_binary ... ok
+test implementations::qidi_build::grep::tests::deny_read_globs_exclude_in_subdir_search_root ... ok
+test implementations::qidi_build::grep::tests::deny_read_globs_spare_glob_boundary_lookalikes ... ok
+test implementations::qidi_build::grep::tests::tool_grep_spawn_failure_error_visible_in_stdout ... ok
+test implementations::qidi_build::grep::tests::grep_streaming_body_matches_card_body_when_truncated ... ok
+test implementations::qidi_build::grep::tests::tool_name_and_description ... ok
+test implementations::qidi_build::grep::tests::grep_streaming_body_matches_card_body ... ok
+test implementations::qidi_build::grep::tests::grep_streaming_suppressed_when_gate_off ... ok
+test implementations::qidi_build::grep::tests::no_deny_globs_does_not_block_denied_looking_files ... ok
+test implementations::qidi_build::grep::tests::tool_grep_count_mode ... ok
+test implementations::qidi_build::grep::tests::tool_grep_files_with_matches_mode ... ok
+test implementations::qidi_build::grep::tests::tool_grep_head_limit_exact_fit_not_truncated ... ok
+test implementations::qidi_build::grep::tests::tool_grep_finds_matches ... ok
+test implementations::qidi_build::grep::tests::tool_grep_head_limit_truncates ... ok
+test implementations::qidi_build::grep::tests::tool_grep_no_matches ... ok
+test implementations::qidi_build::grep::tests::tool_grep_with_path_subdir ... ok
+test implementations::qidi_build::grep::tests::tool_uses_params_for_truncation ... ok
+test implementations::qidi_build::grep::tests::tool_works_through_runtime_trait ... ok
+test implementations::qidi_build::grep::tests::deny_read_globs_exclude_denied_files ... ok
+
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 2774 filtered out; finished in 0.29s
