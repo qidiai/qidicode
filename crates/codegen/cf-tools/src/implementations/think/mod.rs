@@ -41,6 +41,43 @@ mod tests {
         assert_eq!(desc.name, THINK_TOOL_NAME);
     }
 
+    /// T2b-A2 (new): the one-sentence description must keep the decompose-first
+    /// purpose, the record-reasoning purpose, and the "free to call" encouragement.
+    #[test]
+    fn think_tool_description_is_compact_and_keeps_free_usage() {
+        use crate::types::tool_metadata::ToolMetadata;
+        let desc = ToolMetadata::description_template(&ThinkImpl);
+        assert!(
+            desc.contains("decompose"),
+            "lost decompose-first purpose:\n{desc}"
+        );
+        assert!(
+            desc.contains("Record your internal reasoning"),
+            "lost record-reasoning purpose:\n{desc}"
+        );
+        assert!(
+            desc.contains("no side effects"),
+            "lost no-side-effects note:\n{desc}"
+        );
+        assert!(
+            desc.contains("call it freely"),
+            "lost free-call encouragement:\n{desc}"
+        );
+        assert!(
+            !desc.contains('\n'),
+            "description must be a single sentence paragraph:\n{desc}"
+        );
+        assert_eq!(
+            desc.matches('.').count(),
+            1,
+            "description must contain exactly one sentence-ending period:\n{desc}"
+        );
+        assert!(
+            desc.ends_with('.'),
+            "description must end with its single period:\n{desc}"
+        );
+    }
+
     /// Taxonomy/capability intent: think is a read-only scratchpad in the
     /// QidiBuild namespace, never a mutating tool.
     #[test]

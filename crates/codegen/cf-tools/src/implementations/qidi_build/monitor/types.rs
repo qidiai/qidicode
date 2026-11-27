@@ -31,34 +31,28 @@ pub const MAX_RESULT_SIZE_CHARS: usize = 10_000;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct MonitorInput {
-    /// Shell command or script. Each stdout line is an event; exit ends the watch.
-    #[schemars(
-        description = "Shell command or script. Each stdout line is an event; exit ends the watch."
-    )]
+    /// Shell command or script.
+    #[schemars(description = "Shell command or script.")]
     pub command: String,
 
-    /// Short human-readable description of what you are monitoring (shown in every notification).
-    #[schemars(
-        description = "Short human-readable description of what you are monitoring (shown in every notification)."
-    )]
+    /// Description label shown in notifications.
+    #[schemars(description = "Description label shown in notifications.")]
     pub description: String,
 
-    /// Kill the monitor after this deadline (ms). Ignored when persistent is true.
-    /// Default: 36000000 (10 hr). Max: 36000000 (10 hr).
+    /// Kill deadline in ms. Default/max: 36000000; ignored when persistent.
     #[serde(default)]
     #[schemars(
-        description = "Kill the monitor after this deadline (ms). Default: 36000000 (10 hr)."
+        description = "Kill deadline in ms. Default/max: 36000000; ignored when persistent."
     )]
     pub timeout_ms: Option<u64>,
 
-    /// Run for the lifetime of the session (no timeout). Use for session-length watches.
-    /// Stop with kill_command_or_subagent.
+    /// Run until killed or session end; ignores timeout_ms.
     #[serde(
         default,
         deserialize_with = "crate::types::schema::deserialize_lenient_option_bool"
     )]
     #[schemars(
-        description = "Run for the lifetime of the session (no timeout).${%- if tools.by_kind.kill_task_action %} Stop with ${{ tools.by_kind.kill_task_action }}.${%- endif %}"
+        description = "Run until killed or session end; ignores timeout_ms.${%- if tools.by_kind.kill_task_action %} Stop with ${{ tools.by_kind.kill_task_action }}.${%- endif %}"
     )]
     pub persistent: Option<bool>,
 }

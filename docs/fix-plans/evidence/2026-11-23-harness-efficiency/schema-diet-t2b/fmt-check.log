@@ -1,0 +1,5 @@
+Command: cargo fmt --all -- --check
+Exit code: 1
+Result: repository-wide pre-existing formatting differences remain.
+T2b verification: the second run contained no format diff for the T2b-added lines in prefix_budget.rs, monitor/tool.rs, monitor/types.rs, think/tool.rs, search_tool/types.rs, use_tool/mod.rs, or cf-tool-types/src/task.rs.
+Full raw output was inspected locally and intentionally not committed because it is 22k lines of unrelated pre-existing diffs.

@@ -47,17 +47,14 @@ pub const MAX_SKILL_NAME_LEN: usize = 64;
 /// Input for the `deploy_skill` tool.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct DeploySkillInput {
-    /// Directory holding the staged skill. Must exist and contain `SKILL.md`.
+    /// Staged skill directory; no path may escape it.
     pub staging_dir: String,
-    /// Skill name. Must match `^[a-z0-9][a-z0-9-]{0,63}$`.
+    /// Skill name.
     pub name: String,
-    /// Overwrite an existing skill whose content differs. The existing
-    /// directory is backed up first. Defaults to `false`.
+    /// Back up and overwrite differing content.
     #[serde(default)]
     pub force: bool,
-    /// Explicit declaration of human approval for this deployment. Required
-    /// and non-empty. Phase 1: a declarative audit record only — the enforced
-    /// gate is the path-level `Ask` permission rule, not this string.
+    /// Required record of human approval.
     pub approval_note: String,
 }
 
@@ -466,14 +463,10 @@ impl crate::types::tool_metadata::ToolMetadata for DeploySkillTool {
     }
 
     fn description_template(&self) -> &str {
-        "Deploy a staged skill into the user skills directory \
-         (`<grok_home>/skills/user-<name>/`). `staging_dir` must be a directory containing a \
-         `SKILL.md` (optionally with `scripts/` and other files); it is validated so no member \
-         escapes the staging root. If a skill with the same name already exists, an identical \
-         `SKILL.md` makes the call a no-op, while different content is an error unless \
-         `force=true`, in which case the existing directory is moved to \
-         `<grok_home>/evolution/backups/`. `approval_note` is required: record the human \
-         approval that authorizes this deployment."
+        "Deploy a staged skill. `staging_dir` must contain `SKILL.md`. Identical content is a \
+         no-op; different content requires `force=true`, which backs up the existing skill before \
+         overwrite. `approval_note` must record human approval.\n\
+         Details: ~/.qidi/docs/user-guide/25-tool-usage-reference.md (section: deploy_skill)"
     }
 }
 
@@ -811,5 +804,68 @@ mod tests {
         // 2024-01-01T00:00:00Z == 1704067200
         let stamp = utc_timestamp(UNIX_EPOCH + std::time::Duration::from_secs(1_704_067_200));
         assert_eq!(stamp, "20240101-000000");
+    }
+
+    // ── schema diet / manual pointer ───────────────────────────────
+
+    /// Tool schema diet T2b: the long deployment contract lives in the bundled
+    /// user-guide `## deploy_skill` section. The schema must keep the binding
+    /// constraints (`staging_dir`, `approval_note`, `force`), backup semantics,
+    /// the T1 root doc, and the exact `Details:` pointer.
+    #[test]
+    fn description_keeps_constraints_and_points_at_manual() {
+        use crate::types::tool_metadata::ToolMetadata;
+        let desc = DeploySkillTool.description_template();
+        for needle in [
+            "staging_dir",
+            "approval_note",
+            "force",
+            "SKILL.md",
+            "no-op",
+            "backs up",
+        ] {
+            assert!(
+                desc.contains(needle),
+                "deploy_skill description lost the {needle:?} contract"
+            );
+        }
+        assert!(
+            !desc.contains("evolution/backups"),
+            "backup location belongs in the manual, not the compact schema"
+        );
+
+        let schema = crate::registry::types::generate_schema::<DeploySkillInput>();
+        assert_eq!(
+            schema["description"], "Input for the `deploy_skill` tool.",
+            "T1 root documentation must remain exact"
+        );
+        let properties = &schema["properties"];
+        assert!(
+            properties["staging_dir"]["description"]
+                .as_str()
+                .expect("staging_dir description")
+                .contains("no path may escape"),
+            "staging path containment must remain documented"
+        );
+        assert!(
+            properties["force"]["description"]
+                .as_str()
+                .expect("force description")
+                .contains("Back up and overwrite differing content"),
+            "force must retain backup-before-overwrite semantics"
+        );
+        assert!(
+            properties["approval_note"]["description"]
+                .as_str()
+                .expect("approval_note description")
+                .contains("Required record of human approval"),
+            "approval_note must retain human-approval semantics"
+        );
+        assert!(
+            desc.trim_end().ends_with(
+                "Details: ~/.qidi/docs/user-guide/25-tool-usage-reference.md (section: deploy_skill)"
+            ),
+            "deploy_skill description must end with the exact manual pointer, got:\n{desc}"
+        );
     }
 }

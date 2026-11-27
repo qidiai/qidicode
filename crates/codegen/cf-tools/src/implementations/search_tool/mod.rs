@@ -656,6 +656,41 @@ mod tests {
         );
     }
 
+    /// T2b-A2 (new): the condensed field docs keep the search semantics and
+    /// examples the model needs (query) plus the default limit.
+    #[test]
+    fn input_schema_docs_are_condensed() {
+        use crate::types::tool_metadata::ToolMetadata;
+        let schema = serde_json::to_value(schemars::schema_for!(SearchToolInput)).unwrap();
+        let query = schema["properties"]["query"]["description"]
+            .as_str()
+            .expect("query description must exist");
+        assert!(
+            query.contains("tool names"),
+            "query doc lost matching targets:\n{query}"
+        );
+        assert!(
+            query.contains("linear create issue") && query.contains("slack read thread history"),
+            "query doc lost examples:\n{query}"
+        );
+        let limit = schema["properties"]["limit"]["description"]
+            .as_str()
+            .expect("limit description must exist");
+        assert!(
+            limit.contains("Maximum results to return (default 5)"),
+            "limit doc lost the default:\n{limit}"
+        );
+        let desc = SearchTool.description_template();
+        assert!(
+            desc.contains("Search for MCP tools by keyword and retrieve their input schemas."),
+            "top-level search semantics changed:\n{desc}"
+        );
+        assert!(
+            desc.contains("If status is \"partial\", some servers may still be connecting."),
+            "partial-status hint changed:\n{desc}"
+        );
+    }
+
     /// B-0/B-1: built-in hidden tools are surfaced (with full schema) even
     /// when no MCP index is present, and each returned tool is recorded in
     /// the append-only unlock state (C-11).

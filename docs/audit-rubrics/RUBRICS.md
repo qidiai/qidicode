@@ -62,6 +62,7 @@
 - **证据**：AGENTS.md 初版两处硬错误（"pre-commit 钩子"不存在、quant-platform 路径失真）被双审计抓出；修订见 `11b2c60`
 - **证据**（半套交付）：`count_search_call` doc 自称「C-9 cap telemetry」而 cap 执法不存在——代码留半套、文档无人认领被判最差结局；4 方审计列唯一阻塞项，补执法+兜底+契约测试见 `2b2d717e`（2026-10-11 K2.7 独立审计 B-1）
 - **证据**（跨模块引用来源追真）：qidi-relay 吸收规格 v1 的"同款/已有"引用成链失实——把主账号池 Client 当外部 provider 构造点（proxy.py L273/452/1397 实属主池，真实点在 _open_stream 一带）、把 admin 面板展示缓存（`_provider_cache` 120s TTL）当转发路径缓存（实为 mtime 即时失效）、把 stats._save 非原子直写当"原子写同款"范本、竞品分析的错误引用被规格原样继承加重；双席审计（GLM-5.3-222 + KIMI-K3-222，2026-10-14）15 处抽查 5 处失实全集中在跨模块归属，返工为 absorb-spec v2。**规则强化：规格中每一条"同款/已有/同处"引用，定稿前必须打开目标文件核验归属与语义，禁止从上游文档转抄**。审计报告 `qidiwork-docs/审计评审/2026-10-14-吸收方案双席审计-qidi-relay.md`
+- **补充（2026-11-28，Tool schema diet T2b 审计）**：预算/计数类文档的每个派生数字必须从**最终实测**重算；返工后若单个工具实测变化，必须同步表格 Δ、per-tool ledger 上限、分项合计与聚合差额，不能只改总数。本轮 think 单句返工使实测 162→152，文档曾残留 Δ=-64、ledger=179、七工具合计 476；指挥官读 diff 后以算术抓出并修正为 Δ=-74、ledger=168、合计 486。
 
 ### R-006 补充（2026-11-05）【文档】行号/引用必须当轮从**当前工作树**取——照抄旧提交/上文坐标系 = 系统性指错位置
 - **触发**：任务书/审计规格/台账引用任何 `文件:行号` 时
@@ -304,6 +305,8 @@
 - **实证**：2026-11-23 qidicode symbol 查询 panic——`GraphSymbolBackend` 四个 async 方法直调 `*_blocking`，`CodeIndexStatusReq::execute` 直调 `get_file_count/get_stats`；只修首处会遗漏同级路径。修复后 `cf-workspace --lib` 由指挥官于 2026-11-23 实测 1394 passed / 0 failed / 1 ignored
 
 ## 变更记录
+
+- 2026-11-28：R-006 补充（预算/计数文档的派生数字必须在返工后从最终实测全量重算）——来源：Tool schema diet T2b 审计，think 单句返工后 Δ/ledger/合计残留旧值，由指挥官读 diff 抓出。
 
 - 2026-11-26：R-037 补充（压缩/截断/fallback 渲染必须逐分支保留省略标记与 retained locator；fallback 与正常渲染共用字节硬上限；极小预算必须显式 Err 或带标记 fallback）——来源：E1-B2 terminal receipt R1/R2 审计返工
 

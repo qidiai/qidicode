@@ -127,3 +127,65 @@ portable:
   `read_file`, `list_dir` tools instead of invoking them.
 - Output above the configured byte limit is truncated before it is returned;
   stream large outputs to a file and read it in windows instead.
+
+## deploy_skill
+
+Installs a staged skill into `<grok_home>/skills/user-<name>/`. It is the
+sanctioned channel for installing a user skill: direct `Edit`-class writes into
+the skills tree are separately gated to `Ask`, so this tool is the only
+supported path and the only one that emits a structured deployment audit event.
+
+`staging_dir` must be a directory containing a `SKILL.md` (optionally with
+`scripts/`, tests, and other files). The name (`name`) must match
+`^[a-z0-9][a-z0-9-]{0,63}$`.
+
+### Bounds
+
+At most 200 files, each at most 1 MiB, with a total of at most 10 MiB. Exceeding
+any bound rejects the call before anything is written.
+
+### Staging validation
+
+Every staged member is validated so none escapes the staging root: a member with
+`..`, an absolute/drive path, or a symlink is rejected. A staging directory
+without `SKILL.md` is rejected.
+
+### Existing skill / `force`
+
+If a skill with the same name already exists:
+
+- An identical `SKILL.md` (same SHA-256) makes the call a no-op — no writes.
+- Different content is an error unless `force: true`, in which case the existing
+  directory is first moved to `<grok_home>/evolution/backups/<ts>-<name>/` and
+  then vetted content is installed. The publish step is all-or-nothing, so a
+  half-written tree is never observed by a later redeploy.
+
+### Approval model (`approval_note`)
+
+`approval_note` is required and must be non-empty. It is a *declarative* record
+written into the session event log; it is **not** a cryptographic token. The
+actual approval gate is the path-level `Ask` permission rule, which forces a
+user prompt before the tool ever runs.
+
+## monitor
+
+Starts a background monitor that streams events from a long-running script. Each
+stdout line becomes an event, so you can keep working while notifications arrive
+in the chat; the process exiting ends the watch.
+
+### Output volume
+
+Every stdout line becomes a message in the conversation, so write selective
+filters. In pipes use `grep --line-buffered` — plain `grep` buffers its output
+and delays events by minutes.
+
+### Lifecycle
+
+- `persistent: true` runs for the lifetime of the session (no timeout); stop it
+  with `kill_command_or_subagent`. Use it for session-length watches such as PR
+  monitoring or log tails.
+- Otherwise the monitor stops at `timeout_ms` (default 10h / 36000000 ms). A
+  `timeout_ms` above the maximum is rejected unless `persistent` is set.
+
+Stdout lines stream as events while the process is alive; completion wakes you
+via the task-completed notification, so do not poll or sleep-wait on a monitor.

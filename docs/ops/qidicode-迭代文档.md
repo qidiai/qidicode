@@ -528,6 +528,28 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 已知限制：随包手册指针按默认 `QIDI_HOME=~/.qidi` 写死为 `~/.qidi/docs/user-guide/25-tool-usage-reference.md`；把 `QIDI_HOME` 指到别处的会话必须自行把该前缀映射到实际目录才能打开手册（`read_file` 不剥 `#fragment`、也不做 home 展开假设）。T2c 可评估把指针改为运行期动态路径。
 - 未验证：未做 T2b 与 T2c；未跑 E1 30 run；未构建 release exe；未跑 cf-shell 全量（归指挥官收尾）；手册正文未做真人可读性评审；disabled 模板的约 26 token 增量未纳入上述 fixture 预算；MCP 外部 schema 未实测。
 
+### 2.28 Tool schema diet T2b：剩余 7 工具描述去重 + 7200/8500 中间门（2026-11-28）
+
+- 范围：只做剩余 7 个工具 `deploy_skill` / `monitor` / `get_command_or_subagent_output` / `think` / `search_replace` / `use_tool` / `search_tool` 的描述去重与长说明外迁；随包手册新增 `deploy_skill`、`monitor` 两节。本片**不做 T2c、不跑 E1、不构建 release**。
+- 七工具 T2a → T2b 实测（`estimate_tokens(compact JSON 单工具)`）：
+
+| 工具 | T2a | T2b | Δ | T2b ledger 上限 |
+|---|---:|---:|---:|---:|
+| deploy_skill | 345 | 203 | -142 | 224 |
+| monitor | 334 | 229 | -105 | 252 |
+| get_command_or_subagent_output | 316 | 254 | -62 | 280 |
+| think | 226 | 152 | -74 | 168 |
+| search_replace | 270 | 230 | -40 | 253 |
+| use_tool | 185 | 142 | -43 | 157 |
+| search_tool | 163 | 143 | -20 | 158 |
+
+- 聚合：schema **7084 → 6563（−521，约 −7.4%）**，prefix **8128 → 7607（−521）**，prompt **1044**，工具数 **29**。七工具行合计减少 486；`run_terminal_command` 当前 fixture 实测 **439**，相对 T2a Windows+Git Bash 实测 473 再少 34，余下 1 token 为聚合估算/数组口径差。`run_terminal_command` 的 521 ceiling 继续覆盖当前 fixture、T2a Git Bash 与 native Unix 估算约 490 三个分支。
+- 硬门：`SCHEMA_BUDGET_TOKENS` 7400 → **7200**，`PREFIX_BUDGET_TOKENS` 10500 → **8500**；结构签名 **29/29 零差异**；root 样板命中 **0**，真信息根描述保留 **5**。最终 schema 7000 仍归 T2c。
+- 手册与指针：`deploy_skill` schema 末尾保留精确指针 `Details: ~/.qidi/docs/user-guide/25-tool-usage-reference.md (section: deploy_skill)`；`monitor` **不新增指针**，但保留一行输出量警告。手册保留 `grep --line-buffered` 与“stdout 每一行都会成为消息”的输出量纪律，避免监控命令把上下文刷爆。
+- 首轮偏差与返工：首轮 `deploy_skill` 348、`use_tool` 190 微涨，且共有四个工具未达规划值；返工后七工具全部达到上表实测值。教训：**字段级 schemars 文档也是 token 主成本，不能只压工具顶层描述**。
+- 回归（C 盘 target `C:/qidi-cfshell-test` + `RUSTC_WRAPPER=''` + `CARGO_PROFILE_TEST_DEBUG=0`）：prefix_budget 6/0/0；cf-agent builder 40/0/0；cf-tool-types task 21/0/0；cf-tools schema 46/0/0；bash 213/0/0；task_output 34/0/0；deploy 15/0/0；monitor 32/0/0；think 6/0/0；search_replace 108/0/0；use_tool 47/0/0；search_tool 26/0/0；cf-pager docs 19/0/0；cargo check --workspace --tests 0 errors。原始日志归档于 docs/fix-plans/evidence/2026-11-23-harness-efficiency/schema-diet-t2b/；全仓 cargo fmt --check 仍有既有差异，本轮新增行未出现在格式 diff 中。
+- 未验证/边界：未做 T2c、未跑 E1、未构建 release；MCP 外部 schema 与存储 `input_schema` 不在计费面；自定义 `QIDI_HOME` 的指针路径限制仍存在。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则

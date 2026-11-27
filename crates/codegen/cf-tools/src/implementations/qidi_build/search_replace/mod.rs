@@ -59,8 +59,8 @@ impl SearchReplaceVersion {
 pub(crate) const DESCRIPTION_FULL: &str = r#"Replace an exact string in a file.
 
 - Read the file with `${{ tools.by_kind.read }}` before editing it.
-- `${{ tools.by_kind.read }}` prefixes each line with "LINE_NUMBER→". That prefix is not part of the file: match only what comes after the →, with its exact indentation.
-- `${{ params.edit.old_string }}` must match exactly one place in the file. If it appears more than once, add surrounding lines to make it unique, or set `${{ params.edit.replace_all }}` to change every occurrence (handy for renaming an identifier)."#;
+- `${{ tools.by_kind.read }}` prefixes lines with "LINE_NUMBER→"; omit that prefix and keep exact indentation.
+- `${{ params.edit.old_string }}` must match exactly once; add surrounding context or set `${{ params.edit.replace_all }}` to replace every occurrence."#;
 /// Input for the search_replace tool.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct SearchReplaceInput {
@@ -880,6 +880,25 @@ mod tests {
                 assert_eq!(content, "goodbye world\n");
             }
             other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+    /// T2b-A2 (new): full variant keeps the read-before-edit contract and the
+    /// "LINE_NUMBER→" prefix guidance.
+    #[test]
+    fn description_full_keeps_read_before_edit_contract() {
+        use crate::types::tool_metadata::ToolMetadata;
+        let desc = SearchReplaceTool.description_template();
+        for needle in [
+            "LINE_NUMBER",
+            "Read the file with",
+            "before editing it.",
+            "must match exactly once",
+            "replace_all",
+        ] {
+            assert!(
+                desc.contains(needle),
+                "DESCRIPTION_FULL lost {needle:?}, got:\n{desc}"
+            );
         }
     }
     #[tokio::test]

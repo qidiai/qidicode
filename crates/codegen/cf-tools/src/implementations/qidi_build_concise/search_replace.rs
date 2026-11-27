@@ -5,9 +5,9 @@ use crate::implementations::qidi_build::search_replace::{SearchReplaceInput, run
 /// Concise description — no read-before-edit enforcement, simplified formatting guidance.
 const DESCRIPTION_CONCISE: &str = r#"Replace an exact string in a file.
 
-- Do not include the "LINE_NUMBER→" prefixes from file reads in ${{ params.edit.old_string }} or ${{ params.edit.new_string }}; keep the exact indentation.
-- ${{ params.edit.old_string }} must match exactly one place in the file. If it appears more than once, add surrounding lines to make it unique, or set ${{ params.edit.replace_all }} to change every occurrence (handy for renaming an identifier).
-- To create a new file, set ${{ params.edit.old_string }} to an empty string."#;
+- Omit "LINE_NUMBER→" prefixes from ${{ params.edit.old_string }} and ${{ params.edit.new_string }}; keep exact indentation.
+- ${{ params.edit.old_string }} must match exactly once; add surrounding context or set ${{ params.edit.replace_all }} to replace every occurrence.
+- Create a file with an empty ${{ params.edit.old_string }}."#;
 use crate::types::output::SearchReplaceOutput;
 use crate::types::requirements::{Expr, ToolRequirement};
 use crate::types::tool::{ToolKind, ToolNamespace};
@@ -140,6 +140,32 @@ mod tests {
             old_string: old.to_string(),
             new_string: new.to_string(),
             replace_all: false,
+        }
+    }
+
+    /// T2b-A2 (new): concise variant never mentions the full-variant
+    /// read-before-edit guidance but keeps the "LINE_NUMBER→" prefix note.
+    #[test]
+    fn description_concise_has_no_read_before_edit_contract() {
+        use crate::types::tool_metadata::ToolMetadata;
+        let desc = SearchReplaceConciseTool.description_template();
+        assert!(
+            !desc.contains("Read the file with"),
+            "concise must not contain the full read guidance:\n{desc}"
+        );
+        assert!(
+            !desc.contains("before editing it."),
+            "concise must not contain the full read guidance:\n{desc}"
+        );
+        assert!(
+            desc.contains("LINE_NUMBER→"),
+            "concise must keep the prefix note:\n{desc}"
+        );
+        for needle in ["must match exactly once", "replace_all"] {
+            assert!(
+                desc.contains(needle),
+                "concise lost the uniqueness/replace-all constraint {needle:?}:\n{desc}"
+            );
         }
     }
 

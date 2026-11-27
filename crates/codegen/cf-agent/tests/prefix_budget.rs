@@ -23,28 +23,28 @@ use cf_token_estimation::estimate_tokens;
 use cf_tools::computer::local::LocalTerminalBackend;
 use cf_tools::notification::ToolNotificationHandle;
 
-/// Measured 2026-11-27 on the fixture below (`-- --nocapture`):
-/// `prompt = 1044 tokens`, `schemas = 7084 tokens`, `total = 8128 tokens`,
+/// Measured 2026-11-28 on the fixture below (`-- --nocapture`):
+/// `prompt = 1044 tokens`, `schemas = 6563 tokens`, `total = 7607 tokens`,
 /// 29 projected tools, 1 task-catalog normalization hit; measurements are
 /// identical across repeated renders/serializations in the same build.
 ///
 /// Diet history (schema / total): T0 8464 / 9508, T1 7764 / 8808,
-/// T2a 7084 / 8128. The total stays at 10500 for the staged gate — the final
-/// 7000-schema / 8500-prefix gates land in T2c per
+/// T2a 7084 / 8128, T2b 6563 / 7607. T2b's total gate is 8500 — the final
+/// 7000-schema gate lands in T2c per
 /// `target/tmp/e1/spec-tool-schema-diet-t2.md` v5.
 ///
 /// `run_terminal_command` branches its kill/`&` guidance on the selected
-/// shell. The committed numbers are the local Windows+Git Bash fixture render
-/// (that tool = 473); a PowerShell-selected rerun measures 7050 / 8094 with
-/// that tool = 439. Native Unix is estimated ~17 tokens higher for that tool
-/// (≈490), still below the 521 ceiling and both aggregate gates.
-const PREFIX_BUDGET_TOKENS: u64 = 10500;
+/// shell. The current fixture render measures 439 for that tool; an earlier
+/// T2a Windows+Git Bash render measured 473. Native Unix is estimated ~17
+/// tokens higher than that T2a value (≈490). The 521 ceiling covers all three
+/// cases, and each remains below both aggregate gates.
+const PREFIX_BUDGET_TOKENS: u64 = 8500;
 
-/// Intermediate hard gate for Tool schema diet step 2a (T2a). T1 measured
-/// 7764 schema tokens; deduping the Top-5 descriptions and moving their long
-/// form into the bundled user guide lands 7084. 7400 is T2a's staged ceiling —
-/// the final 7000 gate belongs to T2c.
-const SCHEMA_BUDGET_TOKENS: u64 = 7400;
+/// Intermediate hard gate for Tool schema diet step 2b (T2b). T2a measured
+/// 7084 schema tokens; deduping the remaining seven descriptions and moving
+/// their long form into the bundled user guide lands 6563. 7200 is T2b's
+/// staged ceiling — the final 7000 gate belongs to T2c.
+const SCHEMA_BUDGET_TOKENS: u64 = 7200;
 
 /// Anti-degenerate floor for the projected tool set. The measured projection
 /// (2026-11-26) exposes 29 builtin tools; 20 leaves headroom for legitimate
@@ -61,16 +61,17 @@ const REQUIRED_TOOLS: [&str; 4] = [
     "ask_user_question",
 ];
 
-/// Per-tool compact-schema token ledger, measured 2026-11-27 on the fixture
+/// Per-tool compact-schema token ledger, measured 2026-11-28 on the fixture
 /// projection (`estimate_tokens` over `serde_json::to_string` of one tool
 /// definition, same source as the aggregate). Each ceiling is
 /// `ceil(measured × 1.1)` so a single tool cannot silently regrow while the
 /// aggregate stays under budget; the comment records
-/// `measured before diet → after T1 boilerplate strip → after T2a dedupe`.
+/// `measured before diet → after T1 boilerplate strip → after T2a dedupe →
+/// after T2b dedupe`.
 ///
 /// The aggregate is measured separately (`SCHEMA_BUDGET_TOKENS`); this table
 /// is the "per-tool account" the T1 spec asks for, and it is the audit trail
-/// for the ≈700-token saving.
+/// for the staged schema savings.
 const PER_TOOL_TOKEN_CEILING: [(&str, u64); 29] = [
     ("ask_user_question", 307),              // 385 → 351 → 279
     ("browser_click", 143),                  // 150 → 130
@@ -78,27 +79,27 @@ const PER_TOOL_TOKEN_CEILING: [(&str, u64); 29] = [
     ("browser_read", 151),                   // 156 → 137
     ("browser_snapshot", 161),               // 167 → 146
     ("browser_type", 213),                   // 213 → 193
-    ("deploy_skill", 380),                   // 377 → 345
+    ("deploy_skill", 224),                   // 377 → 345 → 203
     ("enter_plan_mode", 176),                // 180 → 160
     ("exit_plan_mode", 185),                 // 188 → 168
-    ("get_command_or_subagent_output", 348), // 350 → 316
+    ("get_command_or_subagent_output", 280), // 350 → 316 → 254
     ("grep", 402),                           // 526 → 506 → 365
     ("kill_command_or_subagent", 175),       // 179 → 159
     ("list_dir", 191),                       // 191 → 173
-    ("monitor", 368),                        // 352 → 334
+    ("monitor", 252),                        // 352 → 334 → 229
     ("qidi_build:SchedulerCreate", 318),     // 310 → 289
     ("qidi_build:UpdateGoal", 278),          // 272 → 252
     ("read_file", 294),                      // 400 → 381 → 267
     ("run_terminal_command", 521),           // 673 → 639 → 473
     ("scheduler_delete", 98),                // 110 → 89
     ("scheduler_list", 61),                  // 75 → 55
-    ("search_replace", 297),                 // 303 → 270
-    ("search_tool", 180),                    // 195 → 163
+    ("search_replace", 253),                 // 303 → 270 → 230
+    ("search_tool", 158),                    // 195 → 163 → 143
     ("skill", 260),                          // 268 → 236
     ("spawn_subagent", 874),                 // 999 → 980 → 794
-    ("think", 249),                          // 255 → 226
+    ("think", 168),                          // 255 → 226 → 152
     ("todo_write", 313),                     // 303 → 284
-    ("use_tool", 204),                       // 219 → 185
+    ("use_tool", 157),                       // 219 → 185 → 142
     ("wait_commands_or_subagents", 283),     // 278 → 257
     ("write", 129),                          // 147 → 117
 ];
@@ -508,9 +509,9 @@ async fn prefix_budget_gate_holds() {
         panic!("{msg}");
     }
 
-    // Tool schema diet staged gate (T2a): tool schemas alone must stay under
-    // the T2a ceiling (7400) even though the total prefix budget is still the
-    // staged 10500 until T2c lands the final 7000/8500 pair.
+    // Tool schema diet staged gate (T2b): tool schemas alone must stay under
+    // the T2b ceiling (7200). The total prefix gate is now 8500; the final
+    // 7000-schema gate belongs to T2c.
     if let Some(msg) = schema_budget_violation(first.schema_tokens, SCHEMA_BUDGET_TOKENS) {
         panic!("{msg}");
     }
@@ -781,10 +782,10 @@ async fn prefix_budget_gate_fires() {
     );
 }
 
-/// Tool schema diet T2a: the long-form prose lives in the bundled user guide,
-/// so the projection must carry the stable base path *and* the per-tool section
-/// names. A silent path change would strand the model on a pointer it cannot
-/// resolve, and nothing else in the suite would notice.
+/// Tool schema diet T2a/T2b: the long-form prose lives in the bundled user
+/// guide, so the projection must carry the stable base path *and* the per-tool
+/// section names. A silent path change would strand the model on a pointer it
+/// cannot resolve, and nothing else in the suite would notice.
 #[tokio::test]
 async fn tool_usage_doc_pointer_is_projected() {
     let tmp = tempfile::TempDir::new().expect("tempdir workspace");
@@ -803,7 +804,7 @@ async fn tool_usage_doc_pointer_is_projected() {
         "projected schema must carry the bundled tool-usage doc base path {DOC_BASE:?}; schemas={} tokens",
         projection.schema_tokens
     );
-    for tool in ["spawn_subagent", "run_terminal_command"] {
+    for tool in ["spawn_subagent", "run_terminal_command", "deploy_skill"] {
         let pointer = format!("{DOC_BASE} (section: {tool})");
         assert!(
             projection.schema_json.contains(&pointer),

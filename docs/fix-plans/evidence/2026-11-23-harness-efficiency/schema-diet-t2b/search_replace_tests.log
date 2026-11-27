@@ -1,0 +1,123 @@
+warning: unused import: `PathBuf`
+ --> crates\codegen\cf-tools\src\implementations\lsp\tests.rs:2:23
+  |
+2 | use std::path::{Path, PathBuf};
+  |                       ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cf-tools` (lib test) generated 1 warning (run `cargo fix --lib -p cf-tools --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 1.06s
+     Running unittests src\lib.rs (C:/qidi-cfshell-test\debug\deps\cf_tools-a60602ad3b30c3d0.exe)
+
+running 108 tests
+test implementations::qidi_build::search_replace::helpers::tests::partial_expansion_dash_inside_em_dash_rejected ... ok
+test implementations::qidi_build::search_replace::helpers::tests::normalized_match_empty_pattern_returns_no_match ... ok
+test implementations::qidi_build::search_replace::helpers::tests::partial_expansion_dot_inside_ellipsis_rejected ... ok
+test implementations::qidi_build::search_replace::helpers::tests::normalized_match_em_dash ... ok
+test implementations::qidi_build::search_replace::helpers::tests::full_expansion_ellipsis_accepted ... ok
+test implementations::qidi_build::search_replace::helpers::tests::normalized_match_nbsp ... ok
+test implementations::qidi_build::search_replace::helpers::tests::normalized_match_returns_no_match_for_unrelated ... ok
+test implementations::qidi_build::search_replace::helpers::tests::normalized_match_pure_ascii_still_works ... ok
+test implementations::qidi_build::search_replace::helpers::tests::full_expansion_em_dash_accepted ... ok
+test implementations::qidi_build::search_replace::helpers::tests::normalized_match_ellipsis ... ok
+test implementations::qidi_build::search_replace::helpers::tests::normalized_match_multiple_occurrences ... ok
+test implementations::qidi_build::search_replace::helpers::tests::normalized_match_smart_quotes ... ok
+test implementations::qidi_build::search_replace::helpers::tests::partial_expansion_double_dot_inside_ellipsis_rejected ... ok
+test implementations::qidi_build::search_replace::helpers::tests::replace_normalized_matches_at_end_of_string ... ok
+test implementations::qidi_build::search_replace::helpers::tests::replace_normalized_matches_preserves_surrounding ... ok
+test implementations::qidi_build::search_replace::helpers::tests::replace_normalized_result_is_valid_utf8 ... ok
+test implementations::qidi_build::search_replace::helpers::tests::replace_normalized_matches_basic ... ok
+test implementations::qidi_build::search_replace::helpers::tests::test_replace_using_positions ... ok
+test implementations::qidi_build::search_replace::tests::confusable_hint_none_for_pure_ascii_file ... ok
+test implementations::qidi_build::search_replace::tests::confusable_hint_none_when_normalized_miss_also_fails ... ok
+test implementations::qidi_build::search_replace::helpers::tests::render_snippet_middle_of_file_contexts ... ok
+test implementations::qidi_build::search_replace::helpers::tests::render_snippet_multiline_insertion_middle ... ok
+test implementations::qidi_build::search_replace::helpers::tests::render_snippet_end_of_file_contexts ... ok
+test implementations::qidi_build::search_replace::helpers::tests::render_snippet_start_of_file_contexts ... ok
+test implementations::qidi_build::search_replace::tests::confusable_hint_guards_blank_template_names ... ok
+test implementations::qidi_build::search_replace::tests::confusable_hint_present_when_normalized_match_would_succeed ... ok
+test implementations::qidi_build::search_replace::tests::confusable_hint_omits_terminal_fallback_when_no_script_tools ... ok
+test implementations::qidi_build::search_replace::tests::confusable_hint_multi_line_match_region ... ok
+test implementations::qidi_build::search_replace::tests::confusable_hint_names_only_installed_script_tools ... ok
+test implementations::qidi_build::search_replace::tests::confusable_hint_reports_only_matched_region_lines ... ok
+test implementations::qidi_build::search_replace::tests::confusable_hint_caps_many_lines ... ok
+test implementations::qidi_build::search_replace::tests::description_full_keeps_read_before_edit_contract ... ok
+test implementations::qidi_build::search_replace::tests::create_file_under_file_path ... ok
+test implementations::qidi_build::search_replace::tests::accepts_filename_at_max_length ... ok
+test implementations::qidi_build::search_replace::tests::create_file_blocked_by_gitignore ... ok
+test implementations::qidi_build::search_replace::tests::edit_blocked_by_gitignore ... ok
+test implementations::qidi_build::search_replace::tests::basic_replacement ... ok
+test implementations::qidi_build::search_replace::tests::crlf_replace_all ... ok
+test implementations::qidi_build::search_replace::tests::crlf_single_line_match_preserves_line_endings ... ok
+test implementations::qidi_build::search_replace::tests::crlf_mixed_line_endings ... ok
+test implementations::qidi_build::search_replace::tests::crlf_multiline_match_preserves_line_endings ... ok
+test implementations::qidi_build::search_replace::tests::edit_no_gitignore_filter_allows_all ... ok
+test implementations::qidi_build::search_replace::tests::empty_old_string_blocked_when_param_set ... ok
+test implementations::qidi_build::search_replace::tests::edit_allowed_when_not_gitignored ... ok
+test implementations::qidi_build::search_replace::tests::consecutive_edits_succeed_without_prior_read ... ok
+test implementations::qidi_build::search_replace::tests::empty_old_string_overwrites_empty_file_even_with_guard ... ok
+test implementations::qidi_build::search_replace::tests::empty_old_string_creates_new_file_even_with_override_guard ... ok
+test implementations::qidi_build::search_replace::tests::fallback_exact_match_still_preferred ... ok
+test implementations::qidi_build::search_replace::tests::fallback_exact_match_wins_over_normalized ... ok
+test implementations::qidi_build::search_replace::tests::file_not_found ... ok
+test implementations::qidi_build::search_replace::tests::file_already_exists_nonempty ... ok
+test implementations::qidi_build::search_replace::tests::empty_old_string_overrides_existing_file_by_default ... ok
+test implementations::qidi_build::search_replace::tests::hint_capped_at_200_chars ... ok
+test implementations::qidi_build::search_replace::tests::harness_skip_read_before_edit_param_still_validates ... ok
+test implementations::qidi_build::search_replace::tests::hint_empty_when_keyword_not_in_file ... ok
+test implementations::qidi_build::search_replace::tests::hint_empty_when_old_string_has_no_tokens ... ok
+test implementations::qidi_build::search_replace::tests::hint_picks_longest_token_from_first_line ... ok
+test implementations::qidi_build::search_replace::tests::hint_returns_formatted_line_when_keyword_found ... ok
+test implementations::qidi_build::search_replace::tests::fallback_ellipsis ... ok
+test implementations::qidi_build::search_replace::tests::file_not_found_uses_error_kind ... ok
+test implementations::qidi_build::search_replace::tests::fallback_em_dash ... ok
+test implementations::qidi_build::search_replace::tests::fallback_multi_match_without_replace_all ... ok
+test implementations::qidi_build::search_replace::tests::legacy_file_not_found_returns_exact_historical_invalid_input ... ok
+test implementations::qidi_build::search_replace::tests::legacy_no_match_returns_exact_historical_invalid_input ... ok
+test implementations::qidi_build::search_replace::tests::fallback_multi_match_with_replace_all ... ok
+test implementations::qidi_build::search_replace::tests::fallback_nbsp ... ok
+test implementations::qidi_build::search_replace::tests::fully_randomized_names_appear_in_multiple_matches_error ... ok
+test implementations::qidi_build::search_replace::tests::fallback_preserves_surrounding_content ... ok
+test implementations::qidi_build::search_replace::tests::fallback_smart_quotes ... ok
+test implementations::qidi_build::search_replace::tests::multiple_matches_without_replace_all ... ok
+test implementations::qidi_build::search_replace::tests::new_file_creation ... ok
+test implementations::qidi_build::search_replace::tests::legacy_multiple_matches_returns_exact_historical_invalid_input ... ok
+test implementations::qidi_build::search_replace::tests::notification_emitted_on_create ... ok
+test implementations::qidi_build::search_replace::tests::rejects_directory ... ok
+test implementations::qidi_build::search_replace::tests::param_name_mapping_in_errors ... ok
+test implementations::qidi_build::search_replace::tests::rejects_filename_too_long ... ok
+test implementations::qidi_build::search_replace::tests::rejects_same_old_new ... ok
+test implementations::qidi_build::search_replace::tests::validate_path_length_allows_normal_paths ... ok
+test implementations::qidi_build::search_replace::tests::validate_path_length_catches_long_component ... ok
+test implementations::qidi_build::search_replace::tests::lf_only_file_unaffected_by_crlf_logic ... ok
+test implementations::qidi_build::search_replace::tests::legacy_edit_allowed_for_gitignored_file ... ok
+test implementations::qidi_build_concise::search_replace::tests::description_concise_has_no_read_before_edit_contract ... ok
+test implementations::qidi_build::search_replace::tests::notification_emitted_on_edit ... ok
+test implementations::qidi_build_concise::search_replace::tests::concise_tool_skips_read_guard ... ok
+test implementations::qidi_build::search_replace::tests::fallback_disabled_by_default ... ok
+test implementations::qidi_build::search_replace::tests::no_matches_no_confusable_hint_for_ascii_file ... ok
+test implementations::qidi_build::search_replace::tests::no_match_found ... ok
+test implementations::qidi_build::search_replace::tests::no_matches_message_includes_hint ... ok
+test implementations::qidi_build::search_replace::tests::no_matches_no_false_confusable_guidance ... ok
+test implementations::qidi_build::search_replace::tests::no_matches_includes_confusable_hint_for_smart_quotes ... ok
+test reminders::skill_discovery::tests::search_replace_output_still_feeds_activation_and_walk_up ... ok
+test types::output::tests::search_replace_file_already_exists_json ... ok
+test types::output::tests::search_replace_file_not_found_json ... ok
+test types::output::tests::search_replace_filename_too_long_json ... ok
+test types::output::tests::search_replace_invalid_input_json ... ok
+test types::output::tests::search_replace_multiple_matches_json ... ok
+test types::output::tests::search_replace_no_matches_json ... ok
+test types::output::tests::search_replace_no_matches_omits_file_snapshot_from_json ... ok
+test implementations::qidi_build::search_replace::tests::skip_read_before_edit_param ... ok
+test implementations::qidi_build::search_replace::tests::replace_all_mode ... ok
+test reminders::lsp_diagnostics::tests::search_replace_notifies_lsp_for_edited_file ... ok
+test registry::types::tests::search_replace_description_renders_minimum_anchor_guidance ... ok
+test implementations::qidi_build_hashline::edit::tests::output_is_tool_output_search_replace ... ok
+test implementations::qidi_build_concise::search_replace::tests::concise_replace_all_output ... ok
+test registry::types::tests::search_replace_requirement_error_mentions_read_tool ... ok
+test registry::types::tests::search_replace_field_descriptions_track_param_rename ... ok
+test registry::types::tests::search_replace_only_edit_tool_template_rendering ... ok
+test registry::types::tests::hub_dispatch_search_replace ... ok
+
+test result: ok. 108 passed; 0 failed; 0 ignored; 0 measured; 2711 filtered out; finished in 0.11s

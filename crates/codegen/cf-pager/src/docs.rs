@@ -159,7 +159,7 @@ pub static USER_GUIDE: &[Doc] = &[
     guide!(
         "25-tool-usage-reference.md",
         "Tool Usage Reference",
-        "Per-tool details for subagents and terminal commands"
+        "Per-tool details for subagents, terminal commands, skill deployment, and monitoring"
     ),
 ];
 
@@ -330,6 +330,51 @@ mod tests {
                 .iter()
                 .any(|entry| entry.title == doc.title),
             "registered tool usage reference must appear in the extracted doc list"
+        );
+    }
+
+    /// Tool schema diet T2b: `deploy_skill` and `monitor` moved their long-form
+    /// contracts into the bundled user-guide, so the sections must exist and
+    /// keep the binding prose their schema pointers name. A rename or a dropped
+    /// paragraph must fail here rather than silently stranding the pointer on
+    /// stale (or missing) prose.
+    #[test]
+    fn deploy_and_monitor_sections_are_documented() {
+        let doc = USER_GUIDE
+            .iter()
+            .find(|d| d.filename == "25-tool-usage-reference.md")
+            .expect("25-tool-usage-reference.md must be registered in USER_GUIDE");
+
+        // Extract a `## <tool>` section body (up to the next `## ` heading).
+        let section = |tool: &str| -> String {
+            let heading = format!("## {tool}");
+            let start = doc
+                .content
+                .find(&heading)
+                .unwrap_or_else(|| panic!("tool usage reference is missing {heading:?}"));
+            let rest = &doc.content[start + heading.len()..];
+            match rest.find("\n## ") {
+                Some(end) => rest[..end].to_string(),
+                None => rest.to_string(),
+            }
+        };
+
+        let deploy = section("deploy_skill");
+        for needle in ["staging_dir", "approval_note", "force"] {
+            assert!(
+                deploy.contains(needle),
+                "deploy_skill section lost the {needle:?} contract"
+            );
+        }
+
+        let monitor = section("monitor");
+        assert!(
+            monitor.contains("grep --line-buffered"),
+            "monitor section must keep the `grep --line-buffered` pipe discipline"
+        );
+        assert!(
+            monitor.contains("Every stdout line becomes a message"),
+            "monitor section must keep the stdout-message discipline"
         );
     }
 

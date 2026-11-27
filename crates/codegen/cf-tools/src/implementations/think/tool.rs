@@ -24,14 +24,10 @@ impl crate::types::tool_metadata::ToolMetadata for ThinkImpl {
     }
 
     fn description_template(&self) -> &str {
-        "Record your internal reasoning before acting. Use this tool to think through \
-         complex problems step by step BEFORE calling other tools or answering. In the \
-         `thought` parameter, write your working analysis: restate the problem, \
-         decompose it, list candidate approaches, weigh trade-offs, and settle on a \
-         plan. The tool has no side effects and returns only an acknowledgement, so \
-         call it freely whenever a structured scratchpad helps — especially when \
-         hidden reasoning is unavailable, and for multi-step plans, tricky bugs, or \
-         risky changes."
+        "Record your internal reasoning before acting: decompose complex tasks into \
+         steps first in `thought`, then settle on a plan; it has no side effects and \
+         returns only an acknowledgement, so call it freely whenever a structured \
+         scratchpad helps."
     }
 }
 

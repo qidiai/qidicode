@@ -27,11 +27,11 @@ impl crate::types::tool_metadata::ToolMetadata for MonitorTool {
     }
 
     fn description_template(&self) -> &str {
-        r#"Start a background monitor that streams events from a long-running script. Each stdout line is an event - you can keep working and notifications arrive in the chat. Exit ends the watch.
+        r#"Run a background command. Each stdout line is an event; exit ends the watch.
 
-**Output volume**: Every stdout line becomes a message in the conversation, so write selective filters. In pipes use `grep --line-buffered` (plain `grep` buffers and delays events by minutes).
+**Output volume**: Every stdout line becomes a message - use selective filters.
 
-Set `persistent: true` for session-length watches (PR monitoring, log tails) -- the monitor runs${%- if tools.by_kind.kill_task_action %} until you call ${{ tools.by_kind.kill_task_action }} or${%- endif %} until the session ends. Otherwise it stops at `timeout_ms` (default 10h)."#
+`persistent: true` runs${%- if tools.by_kind.kill_task_action %} until you call ${{ tools.by_kind.kill_task_action }} or${%- endif %} until session end; otherwise use `timeout_ms`."#
     }
 
     fn emitted_notifications(&self) -> &'static [&'static str] {
@@ -637,5 +637,56 @@ mod tests {
         );
 
         backend.kill_task(&task_id).await;
+    }
+
+    /// Tool schema diet T2b: the verbose output-volume teaching paragraph moved
+    /// to the bundled user-guide `## monitor` section. The schema keeps a
+    /// one-line output-volume warning and the stdout-event / persistent /
+    /// timeout semantics the model needs to call the tool correctly.
+    #[test]
+    fn description_keeps_stdout_semantics_and_one_line_output_warning() {
+        use crate::types::tool_metadata::ToolMetadata;
+        let desc = MonitorTool.description_template();
+        // stdout-line semantics and the lifecycle knobs stay binding.
+        assert!(
+            desc.contains("Each stdout line is an event"),
+            "got:\n{desc}"
+        );
+        assert!(desc.contains("persistent"), "got:\n{desc}");
+        assert!(desc.contains("timeout_ms"), "got:\n{desc}");
+        assert!(desc.contains("until session end"), "got:\n{desc}");
+        // A one-line output-volume warning remains (the full discipline lives
+        // in the manual); "in the conversation" is dropped from the schema.
+        assert!(desc.contains("**Output volume**"), "got:\n{desc}");
+        assert!(
+            desc.contains("Every stdout line becomes a message"),
+            "got:\n{desc}"
+        );
+
+        let schema = crate::registry::types::generate_schema::<MonitorInput>();
+        let properties = &schema["properties"];
+        assert_eq!(
+            properties["description"]["description"], "Description label shown in notifications.",
+            "description must remain the notification label"
+        );
+        let timeout = properties["timeout_ms"]["description"]
+            .as_str()
+            .expect("timeout_ms description");
+        assert!(timeout.contains("Default/max: 36000000"), "got:\n{timeout}");
+        assert!(
+            timeout.contains("ignored when persistent"),
+            "got:\n{timeout}"
+        );
+        let persistent = properties["persistent"]["description"]
+            .as_str()
+            .expect("persistent description");
+        assert!(
+            persistent.contains("Run until killed or session end"),
+            "got:\n{persistent}"
+        );
+        assert!(
+            persistent.contains("ignores timeout_ms"),
+            "got:\n{persistent}"
+        );
     }
 }

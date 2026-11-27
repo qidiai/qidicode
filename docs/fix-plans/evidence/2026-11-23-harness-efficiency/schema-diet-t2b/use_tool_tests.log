@@ -1,0 +1,63 @@
+   Compiling cf-tools v0.1.220-alpha.4 (G:\qidicode\crates\codegen\cf-tools)
+warning: unused import: `PathBuf`
+ --> crates\codegen\cf-tools\src\implementations\lsp\tests.rs:2:23
+  |
+2 | use std::path::{Path, PathBuf};
+  |                       ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cf-tools` (lib test) generated 1 warning (run `cargo fix --lib -p cf-tools --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 50.05s
+     Running unittests src\lib.rs (C:/qidi-cfshell-test\debug\deps\cf_tools-a60602ad3b30c3d0.exe)
+
+running 47 tests
+test implementations::use_tool::tests::classify_minified_blob_single_line_is_long_line_text ... ok
+test implementations::use_tool::tests::classify_bare_scalars_are_other ... ok
+test implementations::use_tool::tests::classify_invalid_json_is_other ... ok
+test implementations::use_tool::tests::classify_ignores_surrounding_whitespace ... ok
+test implementations::use_tool::tests::classify_csv_stays_plain_text ... ok
+test implementations::use_tool::tests::classify_non_json_is_plain_text_with_no_steer ... ok
+test implementations::use_tool::tests::classify_long_line_json_array ... ok
+test implementations::use_tool::tests::classify_long_line_json_warns_against_grep ... ok
+test implementations::use_tool::tests::classify_python_repr_single_line_is_long_line_text ... ok
+test implementations::use_tool::tests::description_merges_search_tool_and_schema_constraints ... ok
+test implementations::use_tool::tests::classify_pretty_json_suggests_jq_without_grep_warning ... ok
+test implementations::use_tool::tests::errors_when_inner_dispatch_not_set ... ok
+test implementations::use_tool::tests::correction_disabled_falls_back_to_generic_warning ... ok
+test implementations::use_tool::tests::gateway_catalog_collision_propagates_local_non_not_found_error ... ok
+test implementations::use_tool::tests::gateway_snake_case_error_result_maps_to_mcp_error ... ok
+test implementations::use_tool::tests::gateway_null_arguments_default_to_object ... ok
+test implementations::use_tool::tests::gateway_call_result_converts_to_model_visible_output ... ok
+test implementations::use_tool::tests::gateway_error_result_maps_to_mcp_error ... ok
+test implementations::use_tool::tests::gateway_tool_dispatches_to_gateway_call_id ... ok
+test implementations::use_tool::tests::gateway_tool_with_invalid_local_tool_id_falls_back_to_gateway ... ok
+test implementations::use_tool::tests::gateway_catalog_collision_prefers_local_dispatch_for_server_tool ... ok
+test implementations::use_tool::tests::hidden_native_relay_failure_carries_search_guidance ... ok
+test implementations::use_tool::tests::dispatches_via_ctx_inner_dispatch ... ok
+test implementations::use_tool::tests::hidden_native_tool_relays_through_inner_dispatch ... ok
+test implementations::use_tool::tests::local_server_tool_still_uses_local_dispatch_path ... ok
+test implementations::use_tool::tests::native_tool_returns_corrective_error_without_dispatching ... ok
+test implementations::use_tool::tests::native_tool_in_defs_keeps_corrective_error ... ok
+test implementations::use_tool::tests::native_tool_without_snapshot_keeps_corrective_fail_safe ... ok
+test implementations::use_tool::tests::no_snapshot_keeps_corrective_positive_assertion ... ok
+test implementations::use_tool::tests::non_json_string_passes_through ... ok
+test implementations::use_tool::tests::normalizes_string_encoded_tool_input ... ok
+test implementations::use_tool::tests::not_found_error_points_at_search_tool ... ok
+test implementations::use_tool::tests::propagates_inner_dispatch_error ... ok
+test implementations::use_tool::tests::passes_object_tool_input_unchanged ... ok
+test implementations::use_tool::tests::rejects_builtin_tool_names ... ok
+test implementations::use_tool::tests::no_snapshot_emits_warn_under_relay_eligible_conditions ... ok
+test implementations::use_tool::tests::steer_names_only_installed_tools ... ok
+test implementations::use_tool::tests::no_pipeline_no_snapshot_does_not_emit_warn ... ok
+test implementations::use_tool::tests::steer_omits_examples_when_no_query_tools_present ... ok
+test implementations::use_tool::tests::schema_allows_arbitrary_properties_for_tool_input ... ok
+test implementations::use_tool::tests::unknown_non_mcp_name_keeps_search_tool_steer ... ok
+test implementations::use_tool::tests::unregistered_name_is_not_treated_as_hidden ... ok
+test implementations::use_tool::tests::truncation_cfg_override ... ok
+test implementations::use_tool::tests::truncates_large_mcp_error_output ... ok
+test implementations::use_tool::tests::truncates_large_mcp_output ... ok
+test implementations::use_tool::tests::no_steer_when_no_dump_file_written ... ok
+test implementations::use_tool::tests::json_dump_written_as_json_with_query_steer ... ok
+
+test result: ok. 47 passed; 0 failed; 0 ignored; 0 measured; 2772 filtered out; finished in 0.03s

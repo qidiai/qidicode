@@ -1,0 +1,49 @@
+warning: unused import: `PathBuf`
+ --> crates\codegen\cf-tools\src\implementations\lsp\tests.rs:2:23
+  |
+2 | use std::path::{Path, PathBuf};
+  |                       ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cf-tools` (lib test) generated 1 warning (run `cargo fix --lib -p cf-tools --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 1.11s
+     Running unittests src\lib.rs (C:/qidi-cfshell-test\debug\deps\cf_tools-a60602ad3b30c3d0.exe)
+
+running 34 tests
+test implementations::qidi_build::task_output::terminal_command::tests::tool_name_and_description_are_subagent_free ... ok
+test implementations::qidi_build::task_output::terminal_command::tests::is_read_only ... ok
+test implementations::qidi_build::task_output::tests::capped_wait_timeout_clamps_and_defaults ... ok
+test implementations::qidi_build::task_output::tests::format_initializing_subagent_reports_status ... ok
+test implementations::qidi_build::task_output::tests::format_running_subagent_includes_progress_fields ... ok
+test implementations::qidi_build::task_output::tests::description_context_aware_for_tool_subsets ... ok
+test implementations::qidi_build::task_output::tests::empty_task_id_fails_validation ... ok
+test implementations::qidi_build::task_output::tests::current_get_task_not_found_includes_discoverability ... ok
+test implementations::qidi_build::task_output::tests::errors_when_terminal_not_in_resources ... ok
+test implementations::qidi_build::task_output::tests::deserialize_timeout_ms_controls_wait ... ok
+test implementations::qidi_build::task_output::terminal_command::tests::delegates_to_task_output_for_running_task ... ok
+test implementations::qidi_build::task_output::tests::block_waits_for_completion ... ok
+test implementations::qidi_build::task_output::terminal_command::tests::delegates_to_task_output_for_completed_task ... ok
+test implementations::qidi_build::task_output::tests::format_running_subagent_with_no_tools_shows_none_yet ... ok
+test implementations::qidi_build::task_output::tests::get_task_not_found_block_mode_lists_known_tasks ... ok
+test implementations::qidi_build::task_output::tests::get_task_not_found_lists_known_tasks ... ok
+test implementations::qidi_build::task_output::tests::get_task_not_found_no_tasks_exist ... ok
+test implementations::qidi_build::task_output::tests::get_task_completed_failed ... ok
+test implementations::qidi_build::task_output::tests::get_task_completed_success ... ok
+test implementations::qidi_build::task_output::tests::is_read_only_returns_true ... ok
+test implementations::qidi_build::task_output::tests::get_task_running ... ok
+test implementations::qidi_build::task_output::tests::tool_name_and_description ... ok
+test implementations::qidi_build::task_output::tests::one_element_task_ids_returns_single_result_not_multi ... ok
+test implementations::qidi_build::task_output::tests::legacy_get_task_not_found_exact_historical_message ... ok
+test implementations::qidi_build::task_output::tests::multi_task_ids_poll_returns_multi_result_mode_poll ... ok
+test implementations::qidi_build::task_output::tests::respects_truncation_config ... ok
+test implementations::qidi_build::task_output::wait_tasks::tests::tool_name_and_kind ... ok
+test implementations::qidi_build::task_output::tests::uses_tool_name_mapping_for_truncation_hint ... ok
+test implementations::qidi_build::task_output::wait_tasks::tests::description_mentions_key_concepts ... ok
+test implementations::qidi_build::task_output::wait_tasks::tests::rejects_empty_task_ids ... ok
+test implementations::qidi_build::task_output::wait_tasks::tests::rejects_too_many_ids ... ok
+test implementations::qidi_build::task_output::tests::get_task_subagent_running ... ok
+test implementations::qidi_build::task_output::tests::get_task_subagent_completed ... ok
+test implementations::qidi_build::task_output::tests::get_task_subagent_not_found_falls_through ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 2785 filtered out; finished in 0.01s

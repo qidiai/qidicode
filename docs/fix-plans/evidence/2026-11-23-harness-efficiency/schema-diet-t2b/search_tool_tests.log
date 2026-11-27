@@ -1,0 +1,41 @@
+warning: unused import: `PathBuf`
+ --> crates\codegen\cf-tools\src\implementations\lsp\tests.rs:2:23
+  |
+2 | use std::path::{Path, PathBuf};
+  |                       ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cf-tools` (lib test) generated 1 warning (run `cargo fix --lib -p cf-tools --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 1.09s
+     Running unittests src\lib.rs (C:/qidi-cfshell-test\debug\deps\cf_tools-a60602ad3b30c3d0.exe)
+
+running 26 tests
+test implementations::search_tool::tests::hash_value_deterministic ... ok
+test implementations::search_tool::tests::fingerprint_deterministic ... ok
+test implementations::search_tool::tests::delta_no_change_returns_none ... ok
+test implementations::search_tool::tests::hash_value_different_inputs_differ ... ok
+test implementations::search_tool::tests::hash_value_pinned_output ... ok
+test implementations::search_tool::tests::input_schema_docs_are_condensed ... ok
+test implementations::search_tool::tests::delta_removed_server_announced ... ok
+test implementations::search_tool::tests::reminder_empty_description_treated_as_none ... ok
+test implementations::search_tool::tests::delta_combined_add_and_remove ... ok
+test implementations::search_tool::tests::delta_changed_tool_count_announced ... ok
+test implementations::search_tool::tests::delta_new_server_announced ... ok
+test implementations::search_tool::tests::delta_different_tool_names_same_count_fires ... ok
+test implementations::search_tool::tests::reminder_multiline_sanitized ... ok
+test implementations::search_tool::tests::reminder_no_description ... ok
+test implementations::search_tool::tests::reminder_no_servers_returns_none ... ok
+test implementations::search_tool::tests::reminder_long_description_truncated ... ok
+test implementations::search_tool::tests::reminder_singular_tool ... ok
+test implementations::search_tool::tests::reminder_with_servers ... ok
+test implementations::search_tool::tests::truncate_exact_limit_unchanged ... ok
+test implementations::search_tool::tests::truncate_multibyte_under_char_limit_unchanged ... ok
+test implementations::search_tool::tests::truncate_short_description_unchanged ... ok
+test implementations::search_tool::tests::truncate_over_limit_adds_suffix ... ok
+test implementations::search_tool::tests::builtin_surface_surfaces_hidden_tools_and_records_unlocks ... ok
+test implementations::search_tool::tests::c9_refine_miss_returns_full_hidden_list ... ok
+test implementations::search_tool::tests::c9_call_cap_returns_full_hidden_list_after_three_calls ... ok
+test implementations::search_tool::tests::search_tool_groups_gateway_result_by_connector_name ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 2793 filtered out; finished in 0.01s

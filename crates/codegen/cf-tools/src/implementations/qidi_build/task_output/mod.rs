@@ -963,7 +963,7 @@ mod tests {
         // rendering (monitor + task + bash + read present): concrete names, no
         // leftover template markers.
         let desc = ToolMetadata::description_template(&tool);
-        assert!(desc.contains("Get output and status from a background task"));
+        assert!(desc.contains("Get output and status for background task"));
         // Must name "monitor" so the model connects polling a monitor to this tool.
         assert!(desc.contains("monitor"));
         assert!(

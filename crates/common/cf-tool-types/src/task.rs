@@ -316,14 +316,14 @@ pub const MAX_MULTI_WAIT_IDS: usize = 20;
 pub struct TaskOutputToolInput {
     /// Task IDs to query. Pass one or more; a single task is a one-element list.
     #[schemars(
-        description = "Task IDs to get output from. Pass one or more; for a single task use a one-element array. With a positive timeout_ms, multiple ids wait until all complete. Omit timeout_ms or pass 0 for a non-blocking snapshot."
+        description = "One or more task_ids; use a one-element array for one id. Multiple ids with positive timeout_ms wait for all."
     )]
     #[serde(default)]
     pub task_ids: Vec<String>,
 
     /// When set and positive, wait up to this many milliseconds; omit or `0` polls.
     #[schemars(
-        description = "Max wait time in milliseconds. A positive value waits for completion; omit or pass 0 for a non-blocking status poll."
+        description = "Wait limit in ms; positive waits, omitted or 0 polls without blocking."
     )]
     #[serde(default)]
     pub timeout_ms: Option<u64>,
@@ -984,16 +984,15 @@ pub fn build_task_output_description(naming: &TaskOutputToolNaming<'_>) -> Strin
 
     let monitor_note = monitor_task_id_note(monitor_tool);
     let read_note = match read_tool {
-        Some(r) => format!("\n- If output is large, use {r} on the output_file path"),
+        Some(r) => format!("\n- For large output, use {r} on output_file"),
         None => String::new(),
     };
 
     format!(
-        "Get output and status from a background task{target_suffix}.\n\n\
-         Usage notes:\n\
-         - Pass task_ids with one or more ids from {sources}{monitor_note}; for a single task use a one-element array. Multiple ids with a positive timeout_ms wait until all complete\n\
-         - Omit timeout_ms or pass 0 for a non-blocking status snapshot; set a positive timeout_ms to wait up to that many milliseconds, capped at ~10 min\n\
-         - Returns current output, status, and exit code if completed{read_note}"
+        "Get output and status for background task{target_suffix}.\n\n\
+         - Pass one or more task_ids from {sources}{monitor_note}; use a one-element array for one id. With multiple ids, positive timeout_ms waits for all.\n\
+         - Omit timeout_ms or use 0 for a non-blocking poll; positive values wait up to that many ms (~10 min max).\n\
+         - Completed calls return output, status, and exit code{read_note}"
     )
 }
 
@@ -1432,12 +1431,11 @@ mod tests {
         });
         assert_eq!(
             desc,
-            "Get output and status from a background task, monitor, or subagent.\n\n\
-             Usage notes:\n\
-             - Pass task_ids with one or more ids from background=true commands or background=true subagents (a monitor's task_id is returned by monitor); for a single task use a one-element array. Multiple ids with a positive timeout_ms wait until all complete\n\
-             - Omit timeout_ms or pass 0 for a non-blocking status snapshot; set a positive timeout_ms to wait up to that many milliseconds, capped at ~10 min\n\
-             - Returns current output, status, and exit code if completed\n\
-             - If output is large, use read_file on the output_file path"
+            "Get output and status for background task, monitor, or subagent.\n\n\
+             - Pass one or more task_ids from background=true commands or background=true subagents (a monitor's task_id is returned by monitor); use a one-element array for one id. With multiple ids, positive timeout_ms waits for all.\n\
+             - Omit timeout_ms or use 0 for a non-blocking poll; positive values wait up to that many ms (~10 min max).\n\
+             - Completed calls return output, status, and exit code\n\
+             - For large output, use read_file on output_file"
         );
     }
 
@@ -1451,12 +1449,11 @@ mod tests {
         });
         assert_eq!(
             desc,
-            "Get output and status from a background task or subagent.\n\n\
-             Usage notes:\n\
-             - Pass task_ids with one or more ids from run_in_background=true subagents; for a single task use a one-element array. Multiple ids with a positive timeout_ms wait until all complete\n\
-             - Omit timeout_ms or pass 0 for a non-blocking status snapshot; set a positive timeout_ms to wait up to that many milliseconds, capped at ~10 min\n\
-             - Returns current output, status, and exit code if completed\n\
-             - If output is large, use read_file on the output_file path"
+            "Get output and status for background task or subagent.\n\n\
+             - Pass one or more task_ids from run_in_background=true subagents; use a one-element array for one id. With multiple ids, positive timeout_ms waits for all.\n\
+             - Omit timeout_ms or use 0 for a non-blocking poll; positive values wait up to that many ms (~10 min max).\n\
+             - Completed calls return output, status, and exit code\n\
+             - For large output, use read_file on output_file"
         );
     }
 

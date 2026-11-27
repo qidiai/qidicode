@@ -10,11 +10,9 @@ use crate::util::mcp_truncate::{McpTruncateContext, truncate_tool_output};
 /// Input for the `use_tool` meta-dispatch tool.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct UseToolInput {
-    /// The qualified name of the integration tool to call (e.g., "linear__save_issue").
-    /// Must be a tool previously discovered via `search_tool`.
+    /// Qualified `server__tool` name discovered via `search_tool`.
     pub tool_name: String,
-    /// The arguments to pass to the tool, as a JSON object.
-    /// Use the parameter schema returned by `search_tool` to construct this.
+    /// JSON arguments matching the schema from `search_tool` exactly.
     #[schemars(schema_with = "object_value_schema")]
     pub tool_input: serde_json::Value,
 }
@@ -280,8 +278,8 @@ impl crate::types::tool_metadata::ToolMetadata for UseTool {
 
     fn description_template(&self) -> &str {
         "Call an MCP integration tool.\n\n\
-         The `tool_name` must be the qualified `server__tool` name (e.g., `linear__save_issue`). \
-         The `tool_input` must conform exactly to the input schema returned by `${{ tools.by_kind.search_tool }}`."
+         Use `${{ tools.by_kind.search_tool }}` first for its input schema; `tool_name` must be \
+         qualified `server__tool`, and `tool_input` must match that schema exactly."
     }
 }
 
@@ -1292,6 +1290,46 @@ mod tests {
         assert_eq!(
             tool_input_schema["additionalProperties"], true,
             "tool_input schema must allow arbitrary keys for MCP inputs, got: {tool_input_schema}"
+        );
+        let tool_name_doc = schema_json["properties"]["tool_name"]["description"]
+            .as_str()
+            .expect("tool_name description must exist");
+        assert!(
+            tool_name_doc.contains("server__tool") && tool_name_doc.contains("search_tool"),
+            "tool_name doc lost qualified discovery semantics: {tool_name_doc}"
+        );
+        let tool_input_doc = tool_input_schema["description"]
+            .as_str()
+            .expect("tool_input description must exist");
+        assert!(
+            tool_input_doc.contains("schema") && tool_input_doc.contains("exactly"),
+            "tool_input doc lost exact schema conformance: {tool_input_doc}"
+        );
+    }
+
+    /// T2b-A2 (new): the description merges "get the schema via search_tool"
+    /// with "tool_input must match that schema", keeping both param names and
+    /// the qualified-name constraint.
+    #[test]
+    fn description_merges_search_tool_and_schema_constraints() {
+        use crate::types::tool_metadata::ToolMetadata;
+        let desc = UseTool.description_template();
+        assert!(
+            desc.contains("search_tool"),
+            "lost the search_tool schema step:\n{desc}"
+        );
+        assert!(
+            desc.contains("must match that schema exactly"),
+            "lost the schema-conformance constraint:\n{desc}"
+        );
+        assert!(desc.contains("tool_name"), "lost tool_name param:\n{desc}");
+        assert!(
+            desc.contains("tool_input"),
+            "lost tool_input param:\n{desc}"
+        );
+        assert!(
+            desc.contains("server__tool"),
+            "lost the qualified-name constraint:\n{desc}"
         );
     }
 

@@ -1,0 +1,51 @@
+   Compiling cf-agent v0.1.0 (G:\qidicode\crates\codegen\cf-agent)
+    Finished `test` profile [unoptimized] target(s) in 23.03s
+     Running tests\prefix_budget.rs (C:/qidi-cfshell-test\debug\deps\prefix_budget-c376a2a60ea30023.exe)
+
+running 6 tests
+[prefix_budget_fires] prompt=1044 tokens, schemas=6563 tokens, total=7607 tokens; msg=cf-agent prefix budget exceeded: prompt=1044 tokens, schemas=6563 tokens, total=7607 tokens, budget=7606 tokens
+[doc_pointer] spawn_subagent -> ~/.qidi/docs/user-guide/25-tool-usage-reference.md (section: spawn_subagent)
+[doc_pointer] run_terminal_command -> ~/.qidi/docs/user-guide/25-tool-usage-reference.md (section: run_terminal_command)
+[doc_pointer] deploy_skill -> ~/.qidi/docs/user-guide/25-tool-usage-reference.md (section: deploy_skill)
+test prefix_budget_gate_fires ... ok
+test tool_usage_doc_pointer_is_projected ... ok
+[defs_signature] 29 tools match the committed baseline
+[prefix_budget] prompt=1044 tokens, schemas=6563 tokens, total=7607 tokens, budget=8500 tokens, tools=29, catalog_hits=1
+[root_desc] 5 root descriptions left in the projection, 0 boilerplate hits (expected 0)
+[root_desc] 5 informative root descriptions keep their constraint prefixes
+test defs_signature_matches_baseline ... ok
+test prefix_budget_gate_holds ... ok
+[per_tool_ledger] 29 tools, 6563 schema tokens
+  ask_user_question = 279
+  browser_click = 130
+  browser_navigate = 205
+  browser_read = 137
+  browser_snapshot = 146
+  browser_type = 193
+  deploy_skill = 203
+  enter_plan_mode = 160
+  exit_plan_mode = 168
+  get_command_or_subagent_output = 254
+  grep = 365
+  kill_command_or_subagent = 159
+  list_dir = 173
+  monitor = 229
+  qidi_build:SchedulerCreate = 289
+  qidi_build:UpdateGoal = 252
+  read_file = 267
+  run_terminal_command = 439
+  scheduler_delete = 89
+  scheduler_list = 55
+  search_replace = 230
+  search_tool = 143
+  skill = 236
+  spawn_subagent = 794
+  think = 152
+  todo_write = 284
+  use_tool = 142
+  wait_commands_or_subagents = 257
+  write = 117
+test projection_drops_boilerplate_root_descriptions ... ok
+test per_tool_schema_ledger_holds ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
