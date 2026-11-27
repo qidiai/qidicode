@@ -603,6 +603,20 @@ impl SessionActor {
             None
         }
     }
+    /// Skill listing rendered into the post-compaction `<system-reminder>`.
+    ///
+    /// Single seam for the compaction re-announcement: the projection
+    /// (`[skills].mode`) and the char budget must match startup and
+    /// `/context`, otherwise every request after a compaction carries the
+    /// full skill catalog again.
+    ///
+    /// Clones the bridge before awaiting — a `self.agent.borrow()` guard must
+    /// never live across an await point.
+    pub(crate) async fn compaction_skill_listing(&self) -> Option<String> {
+        let bridge = self.agent.borrow().tool_bridge().clone();
+        bridge.skill_listing_snapshot().await.map(|s| s.text)
+    }
+
     /// Increment the compaction counter and launch a pre-compaction memory flush.
     ///
     /// The counter is incremented before the flush check so the once-per-cycle
@@ -1299,12 +1313,14 @@ impl SessionActor {
         let generate_session_compact = compact_output.content.clone();
         let user_message_prefix = self.build_user_message_prefix().await;
         let conversation = self.chat_state_handle.get_conversation().await;
-        let (discovered_agents_md, all_skills_for_compaction, _agent_edited_paths, state_context) =
+        let (discovered_agents_md, compaction_skill_listing, _agent_edited_paths, state_context) =
             if use_short_prompt {
                 let empty_edited: std::collections::BTreeSet<String> = Default::default();
                 let ctx =
                     CompactionStateContext::build(&conversation, CompactionInputs::default()).await;
-                (Vec::<std::path::PathBuf>::new(), vec![], empty_edited, ctx)
+                // Short prompt deliberately omits the state reminder's skill
+                // listing; the `None` is only for tuple-type consistency.
+                (Vec::<std::path::PathBuf>::new(), None, empty_edited, ctx)
             } else {
                 let agents_md: Vec<std::path::PathBuf> = self
                     .agent
@@ -1314,8 +1330,7 @@ impl SessionActor {
                     .await
                     .into_iter()
                     .collect();
-                let bridge_for_skills = self.agent.borrow().tool_bridge().clone();
-                let skills = bridge_for_skills.slash_skills().await;
+                let skills = self.compaction_skill_listing().await;
                 let edited_paths = self.chat_state_handle.get_agent_edited_paths().await;
                 let ctx = {
                     let bridge_tasks = self
@@ -1523,7 +1538,7 @@ impl SessionActor {
             to_system_reminder(
                 &state_context,
                 &discovered_agents_md,
-                &all_skills_for_compaction,
+                compaction_skill_listing.as_deref(),
                 memory_ref,
                 subagent_tool_names.as_ref(),
                 mcp_tool_names.as_ref(),

@@ -53,14 +53,14 @@ pub struct SubagentToolNames {
 pub fn to_system_reminder_sync(
     ctx: &CompactionStateContext,
     discovered_agents_md: &[PathBuf],
-    skills: &[cf_tools::implementations::skills::types::SkillInfo],
+    skill_listing: Option<&str>,
     subagent_tool_names: Option<&SubagentToolNames>,
     mcp_tool_names: Option<&McpToolNames>,
 ) -> Option<String> {
     to_system_reminder_inner(
         ctx,
         discovered_agents_md,
-        skills,
+        skill_listing,
         &[],
         subagent_tool_names,
         mcp_tool_names,
@@ -71,10 +71,14 @@ pub fn to_system_reminder_sync(
 ///
 /// When a `memory_backend` is provided, searches memory for relevant
 /// context from past sessions (post-compaction recovery).
+///
+/// `skill_listing` is the **pre-rendered** skill listing (see
+/// `SessionActor::compaction_skill_listing`), so this module never re-renders
+/// skills with a different projection/budget than startup or `/context`.
 pub async fn to_system_reminder(
     ctx: &CompactionStateContext,
     discovered_agents_md: &[PathBuf],
-    skills: &[cf_tools::implementations::skills::types::SkillInfo],
+    skill_listing: Option<&str>,
     memory_backend: Option<&dyn cf_tools::types::memory_backend::MemoryBackend>,
     subagent_tool_names: Option<&SubagentToolNames>,
     mcp_tool_names: Option<&McpToolNames>,
@@ -96,7 +100,7 @@ pub async fn to_system_reminder(
     to_system_reminder_inner(
         ctx,
         discovered_agents_md,
-        skills,
+        skill_listing,
         &memory_results,
         subagent_tool_names,
         mcp_tool_names,
@@ -107,7 +111,7 @@ pub async fn to_system_reminder(
 fn to_system_reminder_inner(
     ctx: &CompactionStateContext,
     discovered_agents_md: &[PathBuf],
-    skills: &[cf_tools::implementations::skills::types::SkillInfo],
+    skill_listing: Option<&str>,
     memory_results: &[cf_tools::types::memory_backend::MemorySearchResult],
     subagent_tool_names: Option<&SubagentToolNames>,
     mcp_tool_names: Option<&McpToolNames>,
@@ -144,13 +148,10 @@ fn to_system_reminder_inner(
         ));
     }
 
-    // Available skills (startup + dynamically discovered, from SkillManager).
-    // Reuse the standard listing renderer so the post-compaction listing matches
-    // the startup `<system-reminder>` (no hard-coded tool name, includes
-    // `Use when:` triggers and `Absolute path:`).
-    if let Some(listing) =
-        cf_tools::types::skill_discovery_tracker::format_compaction_skill_listing(skills)
-    {
+    // Available skills (startup + dynamically discovered), already projected
+    // and budgeted by the caller via the shared listing renderer, so this
+    // section matches the startup `<system-reminder>` and `/context`.
+    if let Some(listing) = skill_listing {
         sections.push(format!("## Available Skills\n{listing}"));
     }
 
@@ -265,7 +266,7 @@ mod tests {
             poll: "get_command_or_subagent_output".into(),
             cancel: "kill_command_or_subagent".into(),
         };
-        let result = to_system_reminder_sync(&ctx, &[], &[], Some(&names), None);
+        let result = to_system_reminder_sync(&ctx, &[], None, Some(&names), None);
         let text = result.expect("should produce a reminder");
         assert!(
             text.contains("Running Subagents"),
@@ -298,7 +299,7 @@ mod tests {
             running_subagents: vec![],
             todos: vec![],
         };
-        let result = to_system_reminder_sync(&ctx, &[], &[], None, None);
+        let result = to_system_reminder_sync(&ctx, &[], None, None, None);
         let text = result.expect("should produce a reminder");
         let expected = "\
 <system-reminder>
@@ -329,8 +330,8 @@ mod tests {
             connected_mcp_servers: vec![],
             todos: vec![],
         };
-        let text =
-            to_system_reminder_sync(&ctx, &[], &[], None, None).expect("should produce a reminder");
+        let text = to_system_reminder_sync(&ctx, &[], None, None, None)
+            .expect("should produce a reminder");
         assert!(
             text.contains("- \"019ea7f0-cb66-7aa2-9a09-488a3a795795\": `cargo test`"),
             "task ID must be quoted verbatim: {text}"
@@ -344,13 +345,48 @@ mod tests {
     #[test]
     fn system_reminder_skips_subagent_section_when_tool_names_none() {
         let ctx = ctx_with_running_subagents();
-        let result = to_system_reminder_sync(&ctx, &[], &[], None, None);
+        let result = to_system_reminder_sync(&ctx, &[], None, None, None);
         if let Some(text) = result {
             assert!(
                 !text.contains("Running Subagents"),
                 "subagent section should be omitted when tool names are None"
             );
         }
+    }
+
+    /// The projected listing rendered by the caller lands verbatim under the
+    /// `## Available Skills` section (no re-rendering, no truncation here).
+    #[test]
+    fn system_reminder_renders_projected_skill_listing_verbatim() {
+        let ctx = ctx_with_running_subagents();
+        let listing = "The following skills are available for use:\n\n\
+                       - check-work: Verifies what's complete.\n  Absolute path: /skills/check-work/SKILL.md";
+        let text = to_system_reminder_sync(&ctx, &[], Some(listing), None, None)
+            .expect("should produce a reminder");
+        assert!(
+            text.contains(&format!("## Available Skills\n{listing}")),
+            "projected listing must land verbatim under the section header:\n{text}"
+        );
+    }
+
+    /// `None` (no qualifying skills) must drop the section entirely — a
+    /// regression that passes an empty string instead would still show a
+    /// dangling `## Available Skills` header.
+    #[test]
+    fn system_reminder_omits_skills_section_when_listing_none() {
+        // An active todo guarantees the reminder itself is non-empty, so this
+        // test can never pass merely because nothing was rendered at all.
+        let ctx = ctx_with_todos(vec![todo(
+            "1",
+            TodoSummaryStatus::InProgress,
+            "wire up auth",
+        )]);
+        let text = to_system_reminder_sync(&ctx, &[], None, None, None)
+            .expect("should produce a reminder");
+        assert!(
+            !text.contains("## Available Skills"),
+            "no skill listing must mean no skill section:\n{text}"
+        );
     }
 
     fn ctx_with_todos(todos: Vec<TodoSummary>) -> CompactionStateContext {
@@ -383,8 +419,8 @@ mod tests {
             todo("3", TodoSummaryStatus::Completed, "read the code"),
             todo("4", TodoSummaryStatus::Cancelled, "abandoned idea"),
         ]);
-        let text =
-            to_system_reminder_sync(&ctx, &[], &[], None, None).expect("should produce a reminder");
+        let text = to_system_reminder_sync(&ctx, &[], None, None, None)
+            .expect("should produce a reminder");
         assert!(
             text.contains("## TODO List"),
             "missing TODO section: {text}"
@@ -420,8 +456,8 @@ mod tests {
             status: "running".into(),
             tool_name: Some("run_terminal_command".into()),
         }];
-        let text =
-            to_system_reminder_sync(&ctx, &[], &[], None, None).expect("should produce a reminder");
+        let text = to_system_reminder_sync(&ctx, &[], None, None, None)
+            .expect("should produce a reminder");
         let tasks_pos = text
             .find("## Running Background Tasks")
             .expect("tasks section");
@@ -439,7 +475,7 @@ mod tests {
             todo("1", TodoSummaryStatus::Completed, "done"),
             todo("2", TodoSummaryStatus::Cancelled, "scrapped"),
         ]);
-        let result = to_system_reminder_sync(&ctx, &[], &[], None, None);
+        let result = to_system_reminder_sync(&ctx, &[], None, None, None);
         if let Some(text) = result {
             assert!(
                 !text.contains("## TODO List"),

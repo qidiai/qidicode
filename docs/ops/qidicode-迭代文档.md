@@ -1,6 +1,6 @@
 # qidicode 迭代文档
 
-- 最近更新：2026-11-24
+- 最近更新：2026-11-27
 - 唯一入口：本文是 qidicode 更新迭代的唯一总览文档，不按会话或日期新建第二份迭代文档。
 
 > 本文记录当前阶段、已完成、进行中、下一步、停止门，以及从 HarnessMM、ADM、多 Agent 讨论中沉淀的架构原则。
@@ -422,6 +422,25 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 回归（2026-11-27，C 盘 target `C:/qidi-cfshell-test` + `RUSTC_WRAPPER=''` + `CARGO_PROFILE_TEST_DEBUG=0`）：`cargo check --workspace --tests` **0 errors**；`implementations::qidi_build::bash::tests`（跳过 `bash_streaming_progress`）**134/0/0**；`types::output::tests` **74/0/0**；`computer::local::terminal`（`QIDI_SHELL` 未设）**72/0/7**；`terminal_capture` **25/0/0**（含 `ls_timestamp_colon_digit_terminates_and_is_not_a_source_diagnostic`、`ingest_ls_la_timestamp_output_terminates_and_keeps_evidence`）；`cf-shell --lib`（按 AGENTS §12 跳过既有环境项）**5724/0/7**。历史测试已去 receipt 误导并重命名为 `foreground_capture_preserves_legacy_prompt_and_cco` / `foreground_without_capture_uses_legacy_prompt_and_cco`（本体与 B1 locator/legacy oracle 不变）；新增 detection 回归锁 `util::git_detect::tests::successful_bash_output_prompt_track_carries_git_pr_signals`（构造 `exit_code=0`、`output_for_prompt = format_default_prompt(...)` 的 `BashOutput`，断言仍检出 commit + PR URL/编号）。
 - release exe 已替换在位：`qidi 0.1.220-alpha.4 (5636f167) [alpha]`，SHA256 `6a133d46d87817859d23fd185b21d76bb5159a3f90f453922e614cdba9a6bc60`。真实 headless 探针 PASS：工具结果精确为 `exit: 0\nLEGACY_MODE_OK\n`，无 `[terminal receipt]` / `[terminal report]`，同时 B1 retained terminal log 存在并包含原输出；模型完成 `NO_B2_PROBE_DONE`。
 - backlog（Phase 1 前复核）：B1 capture 证据（`TerminalRunResult.capture`、`terminal_capture::*`、`StreamingSha256`/retained-file hash）**当前已无生产消费者**——模型可见 receipt 删除后无人读取；保留用于后续 Phase 1 观测。若 Phase 1 最终不接入，需要重新评估流式 SHA-256 与 retained-file hash 的运行时成本（每个前台命令的额外哈希/窗口提取/文件读回），再决定是否降级为按需开启。
+
+### 2.25 Skill compaction 重宣投影修复：压缩后不再重背全量技能清单（2026-11-27）
+
+- 症状与根因：真实技能目录 432 个。startup 走 `seed → take_pending → render_listing`，`/context` 走 `listing_snapshot()`，两者共用 `render_listing`，`[skills].mode=essential` 下 only-allowlist（30 个，6,745 chars ≈ 2,587 tokens(bytes4)）；但 **compaction 路径** 调 `bridge.slash_skills()` + `format_compaction_skill_listing()`，后者固定 `budget=None`→`DEFAULT_CHAR_BUDGET`(400k) 且无 allowlist 参数（TODO 原文：「压缩后全量重列，不受 `[skills].mode` 约束」）。结果：一次 compaction 之后每个请求都重新背全量清单 **116,661 chars ≈ 44,171 tokens(bytes4) / 49,477 aware**，比 essential 多约 **41,584 tokens/请求**。
+- 修复（生产代码 3 处 + 1 处删除）：
+  - `cf-shell/session/compaction.rs`：新增唯一出口 `pub(crate) async fn compaction_skill_listing(&self) -> Option<String>`（先 clone bridge，再 await，不跨 `agent.borrow()` 持有借用），内部 = `bridge.skill_listing_snapshot().await.map(|s| s.text)`；`run_compact_inner` 的正常分支改调该 seam，tuple 中 `compaction_skill_listing` 由 `Vec<SkillInfo>` 改为 `Option<String>`（变量名与类型一致）（`use_short_prompt` 恒 false，其分支传 `None` 仅为类型一致，未启用 short prompt）。
+  - `cf-shell/session/helpers/compaction_context.rs`：`to_system_reminder` / `_sync` / `_inner` 统一接收 `Option<&str>` **预渲染** listing，`## Available Skills` 直接使用该文本；不再接收 `&[SkillInfo]` 二次渲染（无双签名、无分叉渲染）。
+  - `cf-tools/types/skill_discovery_tracker/listing.rs`：删除 `format_compaction_skill_listing`（含其 TODO）；`mod.rs` 删除对应 re-export。
+  - `cf-tools/.../mod.rs`：`compaction_snapshot_includes_startup_and_discovered_skills` 的回归基座从 `slash_skills()` 改为 `listing_snapshot()`，保留「startup + discovered 全集」语义（`text` 含两名 + `skill_count == 2`）。
+- 效果：compaction 重宣与 startup/`/context` 同一投影与同一 budget；essential 下只列 30；full 下技能名字集合与 `slash_skills()` 相等——准确说是 `slash_skills()` 的 **enabled + listable 子集**（`listing_snapshot` 仍过滤 `enabled=false`、`disable_model_invocation` 与不可 list 的 plugin 技能，故不是无条件全等），回归测试用 40 个不触发这三类过滤的 synthetic 技能做集合比较。432-skill synthetic fixture（30 allowlisted、描述等长，同一 `SkillManager`、markdown harness）：Full **55,454 chars** vs Essential **3,794 chars**（6.84%，与真实目录 5.8% 同量级），断言 `essential.skill_count == 30` 且 `essential_chars * 10 <= full_chars`。
+- 文本格式：`## Available Skills` 段落现在使用 startup 同一 renderer 产物，故 header / `Absolute path` / 缩进与 startup 对齐；Full 模式不再走 `format_announcement` 的独立封装，但内容来自同一 `render_listing`，技能名字集合不变（不要求逐字节不变）。**已知且预期的双 head 叠加**：`to_system_reminder_inner` 固定写 `## Available Skills\n`，listing 文本自身又带 renderer 的 `The following skills are available for use:` 首行，因此该 section 是两个 head 顺序叠加（与 startup `<system-reminder>` 的形态一致），属预期文本，非重复渲染缺陷。
+- 已知缺口（本单不修，另案）：
+  - **XML/custom-template harness（phase 2）**：`render_listing` 在 `use_xml_format` 时直接返回未投影结果，XML harness 下 essential 仍然全量（含 compaction 重宣）。既有测试 `essential_is_ignored_by_xml_harness_phase1` 锁定该行为，本单新增 actor 级 `compaction_listing_xml_harness_stays_unprojected_phase1` 同样锁定。
+  - **denylist 展示缺口**：`slash_skills()` 与 `listing_snapshot()` 都不经 `take_pending_gated` / subagent denylist，compaction 提醒可能列出 denied 技能。这是改动前既有的权限展示缺口；本单只保证「投影不改变既有集合行为」，未触碰 denylist / `take_pending_gated`。
+  - **subagent `SubagentSkillListing::None` 不对称**：子代理配置为 `none` 时 startup 基线**不注入**任何技能清单（`inject_baseline_skill_reminder` 直接跳过），但 compaction 提醒走的是主会话 seam，仍可能为子代理会话列出技能。改动前后一致，属既有不对称，未在本单收口。
+  - **compaction 路径既有跨 await `agent.borrow()` 模式（排障 backlog，不归因本单）**：`run_compact_inner` 中仍存在 `self.agent.borrow().tool_bridge().xxx().await` 形态（如 `agents_md_reminded_paths`、`list_background_tasks`、`render_prompt`）。RefCell 借用本身就跨了 await 点，属于改动前既有写法；本单新增的 seam 已显式「先 clone bridge，再 await」规避。若后续出现 compaction 期间的 `already borrowed` 类 panic，优先怀疑这些前置调用点，而不是本次 seam。
+- 回归（2026-11-27，C 盘 target `C:/qidi-cfshell-test` + `RUSTC_WRAPPER=''` + `CARGO_PROFILE_TEST_DEBUG=0`）：`cargo test -p cf-tools --lib skill_discovery_tracker` **145/0/0**；新增 actor/seam 级 `skill_compaction_projection_tests` **7/0/0**（essential 只列 allowlist、full 名字集合 == `slash_skills()` 的 enabled+listable 子集、432 fixture 比例、空集合不产生 section、**allowlist 命中 0 个也不产生 section**、小 budget 走 names-only + overflow、XML phase 1 不投影）；`session::helpers::compaction_context` **9/0/0**（含新增 `system_reminder_renders_projected_skill_listing_verbatim`（listing 原样落到 `## Available Skills`，防正常分支误传 `None`）与 `system_reminder_omits_skills_section_when_listing_none`）；`cargo check -p cf-shell` 0 errors（仅既有 `reasoning_pregenerate` unused-import warning）；`cf-shell --lib` 全量按 AGENTS §12 跳过既有环境项 **5733/0/7**（19 filtered，收尾后实测日志 `target/tmp/e1/skill-compaction-final-cf-shell.log`）；`cargo check --workspace --tests` **0 errors**（收尾后实测日志 `target/tmp/e1/skill-compaction-final-check.log`）。TDD 证据：`target/tmp/e1/skill-compaction-projection/old-code-fail.log`（旧 seam：essential 列出 extra-01…、小 budget 忽略 manager budget）与 `new-code-pass.log`（新 seam 7/0/0）。
+- 证据归档：TDD、最终 cf-shell 全量与 workspace check 日志已复制到 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/skill-compaction-projection/`，避免 `target/tmp` 清理后丢失。
+- 未验证：未构建 release exe、未跑真实 compaction 会话（本轮只到 seam/actor 级 + 库测试）。
 
 ---
 

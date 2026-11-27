@@ -21,7 +21,7 @@ use conditional::ConditionalSkills;
 use listing::{DEFAULT_SKILL_TOOL_NAME, SKILL_BUDGET_CONTEXT_PERCENT, format_announcement};
 
 pub use essential::{DEFAULT_ESSENTIAL_SKILLS, SkillsMode, SubagentSkillListing};
-pub use listing::{XmlRenderMode, format_announcement_xml, format_compaction_skill_listing};
+pub use listing::{XmlRenderMode, format_announcement_xml};
 pub use subagent_gate::{DEFAULT_SUBAGENT_DENIED_SKILLS, SubagentSkillDenylist};
 
 /// Why a `SkillUpdateEffects` was produced.
@@ -1134,9 +1134,10 @@ mod tests {
         assert_eq!(tracker.discovered_skills().len(), 1);
     }
 
-    /// Pin that `slash_skills()` (used by compaction) returns both startup
-    /// and discovered skills after compaction. This is the core invariant
-    /// that ensures startup/baseline skills survive compaction.
+    /// Pin that the compaction skill listing (`listing_snapshot()`, used by
+    /// the compaction re-announcement) returns both startup and discovered
+    /// skills after compaction. This is the core invariant that ensures
+    /// startup/baseline skills survive compaction.
     #[test]
     fn compaction_snapshot_includes_startup_and_discovered_skills() {
         let mut tracker = SkillManager::new();
@@ -1153,16 +1154,17 @@ mod tests {
 
         tracker.on_compaction();
 
-        // slash_skills() is what the compaction call site uses
-        let snapshot = tracker.slash_skills();
+        // `listing_snapshot()` is what the compaction seam renders
+        let snapshot = tracker.listing_snapshot().expect("listing must render");
         assert!(
-            snapshot.iter().any(|s| s.name == "startup"),
+            snapshot.text.contains("startup"),
             "startup skills must appear in compaction snapshot"
         );
         assert!(
-            snapshot.iter().any(|s| s.name == "dyn"),
+            snapshot.text.contains("dyn"),
             "discovered skills must appear in compaction snapshot"
         );
+        assert_eq!(snapshot.skill_count, 2);
     }
 
     #[test]
