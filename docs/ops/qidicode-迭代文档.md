@@ -396,6 +396,9 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - **E1 control 约定（重要）**：历史证据与 pinned control binary `9e09ab31` 不受影响。若后续实验以**当前代码**为 control，必须显式 `QIDI_TERMINAL_RECEIPT_MODE=full` 才能复现旧 full 行为（report 臂显式 `=report`）——**unset 现在等于 legacy，不再等于 full**。若 control 仍用 pinned `9e09ab31`，该二进制不读此 env，unset 即可。禁止再把 unset 当成 full。
 - 后续若重启 B2，先按 §2.22 的改进方向（小输出透传、按工具类型确定性摘要、有界 `read_evidence`），并以显式 env 做 A/B，不要改回默认开启。
 - 验证（2026-11-27，C 盘 target `C:/qidi-cfshell-test` + `RUSTC_WRAPPER=''`）：`implementations::qidi_build::bash::tests`（跳过 `bash_streaming_progress`）**144/0/0**；`receipt` **71/0/0**；`types::output::tests` **82/0/0**；`computer::local::terminal`（`QIDI_SHELL` 未设）**72/0/7**；`terminal_capture` **25/0/0**；`foreground_capture_sets_receipt_and_unifies_prompt_and_cco` 在 off/full/report 三种 env 下各 **1/1/1** 通过（Off 臂比对 legacy prompt 与 capture-less CCO 逐字节一致，并校验 `output_file=<session>/terminal/<tool_call_id>.log`）；`cargo check -p cf-tools -p cf-shell` **0 errors**（余 1 项既有 cf-shell unused import warning）。
+- release exe 已替换在位：`qidi 0.1.220-alpha.4 (30aec04c) [alpha]`，SHA256 `d0fd07eadfc15eb722acaa5c5bfc6593d4840318ad0ce6fdf30181e3641522ec`。真实 headless 三态探针 PASS：off 工具结果 23B（`exit: 0` legacy）、full 1259B（`[terminal receipt]`）、report 1040B（`[terminal report]`），三种模式均完成 `MODE_PROBE_DONE`。
+- 空间收尾：删除 `C:\qidi-release`（13GB）、`C:\qidi-cfshell-test\debug\incremental`（13GB）与 E1 fixture target（243MB），C 盘恢复约 36GB 可用；G 盘约 75GB 可用。新 exe 保留在 `C:/qidi-b2off.exe` 与在位路径。
+- ADM 吸收方案已落 `docs/absorption/adm-context-compaction-absorption-2026-11-27.md`（提交 `30aec04c`）：入口压缩、五条 Rail、确定性事实块、稳定归档编号、混合召回、固定前缀预算；后续若重做 B2，按该方案的自适应透传/工具特异性摘要/有界证据读取路线，不重启通用 receipt。
 - backlog：`qidi_build_concise::BashConciseTool` 在 `full`/`report` 下仍会用 concise 文本覆写 `output_for_prompt`（此时 `receipt` 仍为 `Some`），造成 prompt 轨与 CCO 轨分叉。默认 `off` 下无影响（concise 覆写的正是 legacy 形态）；**若重启 B2 必须先收口该路径**（concise 跳过 receipt 覆写，或让 CCO 跟随 concise 文本）。
 
 ---
