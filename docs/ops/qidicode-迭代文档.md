@@ -444,6 +444,62 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 真实 compaction 探针 PASS：仅复制真实技能目录的 430 个 `SKILL.md` 元数据到 isolated home（不复制资产、不建 junction、不写真实目录），临时 32k 上下文 + 40% 阈值；会话检测到 compaction，压缩后 `## Available Skills` **恰好 30 个 essential 技能**，不含非 essential `qwen-image-lowvram`，模型完成 `COMPACTION_PROBE_DONE`。证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/skill-compaction-projection/real-compaction-probe.log`。
 - 未验证：未跑 E1 30 run、未做生产环境每请求 token 实测；本单验证的是 compaction 后提醒投影与真实会话链路。
 
+### 2.26 Tool schema diet T1：零语义样板清除 + 结构签名锁（2026-11-27）
+
+- 范围：**只做** `target/tmp/e1/spec-tool-schema-diet.md` v3 的步骤 1（样板清理）与测试基础。步骤 2–4（描述去重 / 长说明外迁 / 结构瘦身）与步骤 5（最终 7000/8500 硬门）**未做**，总预算仍为 10500、最终 schema 目标 7000 留给 T2。
+- 唯一内置闸口：`cf-tools/src/registry/types.rs` 的 `FinalizedToolset::finalize_with_trunc_config` 在 `renderer.render_schema_descriptions(&mut definition.function.parameters)` **之后**新增 `crate::types::schema::strip_schema_boilerplate(&mut definition.function.parameters)`（一处调用 + 注释）。作用面 = **native/内置**（凡经该路径 finalize 的工具，含经本注册表注册的 out-of-tree tool pack）；MCP 工具不经此路径，其 schema 保持外部原样、未被裁剪。存储的 `input_schema`、requirements 求值、参数枚举、`search_tool` 非内置面均未改动。
+- 新增 `cf-tools/src/types/schema.rs::strip_schema_boilerplate`（与 8 项单测）：删除根 `$schema`、根 `title`；根 `description` 的判定是**规范化 trim 后精确等于 10 条实测实串白名单**（`BOILERPLATE_INPUT_DESCRIPTIONS`，不按工具名生成期望串、不做前缀/后缀推断）——中间带约束（如 `Input for the foo (only bar) tool.`）、带第二句、多行、未登记工具名一律保留。实现用**重建 map** 而非 `Map::remove`——`preserve_order`（indexmap）特性一旦被特性统一开启，`remove` 是 swap-remove，会把幸存键重排（首轮重生成实测 golden 出现 `required/properties/type` 乱序），改后 golden 只剩纯删除。
+- 样板命中 **10/10**（按实串逐条对账，非按工具名生成）：`think`、`write`、`deploy_skill`、`AskUserQuestion`、`search_tool`、`get_command_or_subagent_output`（实串 `get_task_output`）、`search_replace`、`run_terminal_command`（实串 `bash/terminal command tool`）、`skill`（实串 `OpenCode skill`）、`use_tool`。**5 条真信息根描述全部保留**：`kill_command_or_subagent`（kill_task）、`wait_commands_or_subagents`（wait_tasks）、`spawn_subagent`（task）、`enter_plan_mode`、`exit_plan_mode`（均含换行 + 独有约束）。29 个工具全部命中 `$schema` + `title`。
+- 效果：schema **8464 → 7764 tokens（−700，−8.3%）**；prompt 不变 1044；固定前缀 **9508 → 8808（−700）**；工具数仍 29。
+- per-tool token 账（改前 → 改后，`estimate_tokens(compact JSON单工具)`）：见下表（合计 8446 → 7746；与聚合 8464/7764 的固定差为数组括号与分隔符的估算取整）。
+
+| 工具 | before | after | Δ |
+|---|---|---|---|
+| spawn_subagent | 999 | 980 | 19 |
+| run_terminal_command | 673 | 639 | 34 |
+| grep | 526 | 506 | 20 |
+| read_file | 400 | 381 | 19 |
+| ask_user_question | 385 | 351 | 34 |
+| deploy_skill | 377 | 345 | 32 |
+| monitor | 352 | 334 | 18 |
+| get_command_or_subagent_output | 350 | 316 | 34 |
+| qidi_build:SchedulerCreate | 310 | 289 | 21 |
+| todo_write | 303 | 284 | 19 |
+| search_replace | 303 | 270 | 33 |
+| wait_commands_or_subagents | 278 | 257 | 21 |
+| qidi_build:UpdateGoal | 272 | 252 | 20 |
+| skill | 268 | 236 | 32 |
+| think | 255 | 226 | 29 |
+| browser_navigate | 225 | 205 | 20 |
+| use_tool | 219 | 185 | 34 |
+| browser_type | 213 | 193 | 20 |
+| search_tool | 195 | 163 | 32 |
+| list_dir | 191 | 173 | 18 |
+| exit_plan_mode | 188 | 168 | 20 |
+| enter_plan_mode | 180 | 160 | 20 |
+| kill_command_or_subagent | 179 | 159 | 20 |
+| browser_snapshot | 167 | 146 | 21 |
+| browser_read | 156 | 137 | 19 |
+| browser_click | 150 | 130 | 20 |
+| write | 147 | 117 | 30 |
+| scheduler_delete | 110 | 89 | 21 |
+| scheduler_list | 75 | 55 | 20 |
+
+  说明：18–21 为 `$schema` + `title` 的固定收益（全 29 个工具）；额外 9–15 来自 10 条根样板描述删除（`write` 30、`think` 29、`search_tool`/`skill` 32、`search_replace` 33、`ask_user_question`/`run_terminal_command`/`deploy_skill`/`get_command_or_subagent_output`/`use_tool` 34）。
+- 新增锁（均复用 `build_fixture_agent` / `fixture_prompt_context` / `normalize_task_catalog`，断言 `catalog_hits>=1`）：
+  - `SCHEMA_BUDGET_TOKENS = 7950` 中间硬门 + `schema_budget_violation`（总预算 `PREFIX_BUDGET_TOKENS` 暂维持 10500）。
+  - `per_tool_schema_ledger_holds`：29 条 per-tool 账，上限 = `ceil(实测×1.1)`，单工具回长即红；打印逐工具账并校验名单与聚合一致。
+  - `projection_drops_boilerplate_root_descriptions`：**投影级**断言（不只测纯函数）——normalized 生产中，命中 10 条样板实串白名单的根 `parameters.description` 数必须为 **0**；5 条真信息根描述按「工具名 + 约束实串前缀」逐条仍在（前缀命中，尾部措辞可变）。实测输出：`5 root descriptions left in the projection, 0 boilerplate hits`、`5 informative root descriptions keep their constraint prefixes`。
+  - `cf-agent/tests/data/defs_signature.json`（入库）冻结 tool name / 各层 property 键 / `type` / `required` / `enum`（含 `items` 递归）；`defs_signature_matches_baseline` 逐项相等；`CF_UPDATE_DEFS_SIGNATURE=1` 为显式重生成口。**改前/改后签名零差异**；比对脚本、before/after 快照与结果已归档到 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/schema-diet-t1/`（`compare_schema_signatures.py`、`schema-signature-comparison.json`，29/29/29 且两侧 true）。
+  - anchor（`Agent types:\n\n` / `\n\n## Usage notes`）与 `builder.rs`、`task.rs`、`read_file` 三处既有文本锁**全部原样通过**，未改期望值、未放宽、未 `#[ignore]`。
+- golden：`CF_UPDATE_DEFS_GOLDEN=1` 重生成 `cf-shell/tests/golden/defs_snapshot.json`，diff **−2 行**（仅 `$schema`、`title` 两条），无其它变化；非更新模式复跑通过。
+- **已知旁路与残留（T1 未覆盖，T2 须单独核算；不得宣称“所有模型面 schema 都已瘦身”）**：
+  - **MCP 面未覆盖**：`search_tool` 的 MCP 分组行直接透传 MCP 注册项的 `input_schema`（`search_tool/mod.rs` 的 `r.input_schema`）。外部 schema 不在本单范围，可能自带 `$schema`/`title`；T1 的覆盖口径只是 native/内置 finalize 面，故「全部模型面 schema 已瘦身」的说法不成立。
+  - **隐藏内置工具 relay 行经代码路径核对不是旁路**（纠正一个常见假设）：`builtin_search_surface`（`registry/dynamic_tools.rs`）取的是 `def.function.parameters`，即同一份已瘦身 definition，**不是**存储的 `input_schema`。代码片段与 MCP 分组行对照已归档到 `docs/fix-plans/evidence/2026-11-23-harness-efficiency/schema-diet-t1/search-tool-relay-evidence.txt`；此前临时探针数字未留存，故不作为验收依据。若日后把该 surface 改为读存储 `input_schema`，会立刻回带 `$schema`/`title`，需在此补测。
+  - 存储 `input_schema` 本身仍带 `$schema`/`title`（按规格保留）：它不进模型面，但 T2 如需按 schema 计费/对比，必须区分「模型面已瘦身」与「存储未动」两套口径。
+- 回归（C 盘 target `C:/qidi-cfshell-test` + `RUSTC_WRAPPER=''` + `CARGO_PROFILE_TEST_DEBUG=0`）：`cargo test -p cf-agent --test prefix_budget` **5/0/0**（gate / reverse / per-tool ledger / signature / projection 根描述）；`cargo test -p cf-tools --lib types::schema::tests` **46/0/0**（含 8 项新锁：10 条实串全命中、5 条真信息全不命中、`Input for the foo (only bar) tool.` 等中间约束/第二句/多行/未登记工具名保留、白名单字面表与生产常量一致）；cf-shell golden 锚 **1/0/0**；`cargo check --workspace --tests` **0 errors**。
+- 未验证：未执行 T2（描述去重/外迁/结构瘦身、7000/8500 硬门）；未跑 E1 30 run；未构建 release exe；未跑 cf-shell 全量（收尾归指挥官）。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则

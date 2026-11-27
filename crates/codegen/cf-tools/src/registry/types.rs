@@ -1279,6 +1279,15 @@ impl ToolRegistryBuilder {
                 ));
             }
             renderer.render_schema_descriptions(&mut definition.function.parameters);
+            // Tool schema diet T1 (native/builtin only — every tool finalized
+            // through this path, including out-of-tree tool packs registered
+            // in this registry): drop zero-semantics boilerplate (`$schema`,
+            // root `title`, the 10 pure `Input for the … tool.` root
+            // descriptions) from the model-facing definition. The stored
+            // `input_schema` is untouched — requirements evaluation and
+            // parameter enums keep reading it. MCP tools never pass through
+            // here: their schemas stay external and untouched.
+            crate::types::schema::strip_schema_boilerplate(&mut definition.function.parameters);
             (entry.apply_params)(&effective_params, &mut resources);
             tools.push(FinalizedTool {
                 namespace: entry.namespace,

@@ -23,13 +23,22 @@ use cf_token_estimation::estimate_tokens;
 use cf_tools::computer::local::LocalTerminalBackend;
 use cf_tools::notification::ToolNotificationHandle;
 
-/// Measured 2026-11-26 on the fixture below (`-- --nocapture`):
-/// `prompt = 1044 tokens`, `schemas = 8464 tokens`, `total = 9508 tokens`,
+/// Measured 2026-11-27 on the fixture below (`-- --nocapture`):
+/// `prompt = 1044 tokens`, `schemas = 7764 tokens`, `total = 8808 tokens`,
 /// 29 projected tools, 1 task-catalog normalization hit; measurements are
 /// identical across repeated renders/serializations in the same build.
-/// Formula: `ceil(total × 1.1 / 500) × 500` = `ceil(10458.8 / 500) × 500`
-/// = `21 × 500` = `10500`.
+/// Formula: `ceil(total × 1.1 / 500) × 500` = `ceil(9688.8 / 500) × 500`
+/// = `20 × 500` = `10000`, kept at 10500 per the Tool schema diet staged
+/// green gates (step 1 of `target/tmp/e1/spec-tool-schema-diet.md` v3 —
+/// the total drops to 8500 only in step 5).
 const PREFIX_BUDGET_TOKENS: u64 = 10500;
+
+/// Intermediate hard gate for Tool schema diet step 1 (T1). Before the diet
+/// the projection measured 8464 schema tokens; after removing `$schema`,
+/// root `title` and the 10 zero-information `Input for the … tool.` root
+/// descriptions it measures 7764. 7950 is the staged ceiling that lets steps
+/// 2-4 land without touching the final 7000 target.
+const SCHEMA_BUDGET_TOKENS: u64 = 7950;
 
 /// Anti-degenerate floor for the projected tool set. The measured projection
 /// (2026-11-26) exposes 29 builtin tools; 20 leaves headroom for legitimate
@@ -46,12 +55,117 @@ const REQUIRED_TOOLS: [&str; 4] = [
     "ask_user_question",
 ];
 
+/// Per-tool compact-schema token ledger, measured 2026-11-27 on the fixture
+/// projection (`estimate_tokens` over `serde_json::to_string` of one tool
+/// definition, same source as the aggregate). Each ceiling is
+/// `ceil(measured × 1.1)` so a single tool cannot silently regrow while the
+/// aggregate stays under budget; the comment records
+/// `measured before diet → measured after T1 boilerplate strip`.
+///
+/// The aggregate is measured separately (`SCHEMA_BUDGET_TOKENS`); this table
+/// is the "per-tool account" the T1 spec asks for, and it is the audit trail
+/// for the ≈700-token saving.
+const PER_TOOL_TOKEN_CEILING: [(&str, u64); 29] = [
+    ("ask_user_question", 387),              // 385 → 351
+    ("browser_click", 143),                  // 150 → 130
+    ("browser_navigate", 226),               // 225 → 205
+    ("browser_read", 151),                   // 156 → 137
+    ("browser_snapshot", 161),               // 167 → 146
+    ("browser_type", 213),                   // 213 → 193
+    ("deploy_skill", 380),                   // 377 → 345
+    ("enter_plan_mode", 176),                // 180 → 160
+    ("exit_plan_mode", 185),                 // 188 → 168
+    ("get_command_or_subagent_output", 348), // 350 → 316
+    ("grep", 557),                           // 526 → 506
+    ("kill_command_or_subagent", 175),       // 179 → 159
+    ("list_dir", 191),                       // 191 → 173
+    ("monitor", 368),                        // 352 → 334
+    ("qidi_build:SchedulerCreate", 318),     // 310 → 289
+    ("qidi_build:UpdateGoal", 278),          // 272 → 252
+    ("read_file", 420),                      // 400 → 381
+    ("run_terminal_command", 703),           // 673 → 639
+    ("scheduler_delete", 98),                // 110 → 89
+    ("scheduler_list", 61),                  // 75 → 55
+    ("search_replace", 297),                 // 303 → 270
+    ("search_tool", 180),                    // 195 → 163
+    ("skill", 260),                          // 268 → 236
+    ("spawn_subagent", 1078),                // 999 → 980
+    ("think", 249),                          // 255 → 226
+    ("todo_write", 313),                     // 303 → 284
+    ("use_tool", 204),                       // 219 → 185
+    ("wait_commands_or_subagents", 283),     // 278 → 257
+    ("write", 129),                          // 147 → 117
+];
+
+/// Structural signature baseline (tool name / property keys / `type` /
+/// `required` / `enum`, recursively). Frozen so description and boilerplate
+/// edits can never move the calling surface. Regenerate deliberately with
+/// `CF_UPDATE_DEFS_SIGNATURE=1` and review the diff.
+const DEFS_SIGNATURE_FILE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/data/defs_signature.json"
+);
+
 /// Fixed stand-ins for the dynamic `task` (a.k.a. `spawn_subagent`)
 /// description catalog section. Only the catalog body between these anchors
 /// is normalized; everything else stays production.
 const AGENT_TYPES_PREFIX: &str = "Agent types:\n\n";
 const AGENT_TYPES_SUFFIX: &str = "\n\n## Usage notes";
 const TASK_CATALOG_PLACEHOLDER: &str = "<subagent-catalog-normalized>";
+
+/// The ten pure-boilerplate root `parameters.description` strings the Tool
+/// schema diet removes. Asserted **absent** from the production projection:
+/// a unit test on the strip helper cannot catch a toolset/fixture path that
+/// never runs it.
+const BOILERPLATE_ROOT_DESCRIPTIONS: [&str; 10] = [
+    "Input for the `think` tool.",
+    "Input for the `write` tool.",
+    "Input for the `deploy_skill` tool.",
+    "Input for the `AskUserQuestion` tool.",
+    "Input for the `search_tool` tool.",
+    "Input for the `get_task_output` tool.",
+    "Input for the search_replace tool.",
+    "Input for the bash/terminal command tool.",
+    "Input for the OpenCode `skill` tool.",
+    "Input for the `use_tool` meta-dispatch tool.",
+];
+
+/// The five informative root descriptions that must survive the strip,
+/// identified by projected tool name + the exact sentence prefix carrying the
+/// tool's unique constraint. The prose tail may be rewritten later; the
+/// constraint tag may not silently disappear.
+const INFORMATIVE_ROOT_DESCRIPTION_PREFIXES: [(&str, &str); 5] = [
+    (
+        "kill_command_or_subagent",
+        "Input for the `kill_task` tool — terminates a running background task,",
+    ),
+    (
+        "wait_commands_or_subagents",
+        "Input for the `wait_tasks` tool — blocks until multiple background tasks /",
+    ),
+    (
+        "spawn_subagent",
+        "Input for the `task` tool — launches a subagent to handle a task",
+    ),
+    (
+        "enter_plan_mode",
+        "Input for the `EnterPlanMode` tool.\n\nEmpty object",
+    ),
+    (
+        "exit_plan_mode",
+        "Input for the `ExitPlanMode` tool.\n\nEmpty object",
+    ),
+];
+
+/// Root `parameters.description` of one projected tool, if any.
+fn root_parameter_description<'a>(schema: &'a serde_json::Value, tool: &str) -> Option<&'a str> {
+    schema
+        .as_array()?
+        .iter()
+        .find(|item| item["function"]["name"].as_str() == Some(tool))
+        .and_then(|item| item["function"]["parameters"].get("description"))
+        .and_then(|desc| desc.as_str())
+}
 
 /// Build the fixture agent through the production pipeline.
 ///
@@ -143,6 +257,96 @@ fn budget_violation(prompt_tokens: u64, schema_tokens: u64, budget: u64) -> Opti
     } else {
         None
     }
+}
+
+/// The schema-only share of the same rule (Tool schema diet staged gate):
+/// tool schemas alone must stay under `schema_budget`.
+fn schema_budget_violation(schema_tokens: u64, schema_budget: u64) -> Option<String> {
+    if schema_tokens > schema_budget {
+        Some(format!(
+            "cf-agent tool-schema budget exceeded: schemas={schema_tokens} tokens, \
+             schema_budget={schema_budget} tokens"
+        ))
+    } else {
+        None
+    }
+}
+
+/// Per-tool token account: `(client tool name, compact-schema tokens)`,
+/// measured exactly like the aggregate (one definition, compact UTF-8 JSON).
+fn per_tool_tokens(normalized_schema: &serde_json::Value) -> Vec<(String, u64)> {
+    let mut rows: Vec<(String, u64)> = normalized_schema
+        .as_array()
+        .expect("normalized schema must be an array of tool definitions")
+        .iter()
+        .map(|item| {
+            let name = item["function"]["name"]
+                .as_str()
+                .expect("tool definition must carry a function name")
+                .to_string();
+            let compact = serde_json::to_string(item).expect("tool schema must serialize");
+            (name, estimate_tokens(&compact))
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows
+}
+
+/// Structural signature of one schema node: `type`, `enum`, sorted `required`,
+/// sorted `properties` (recursive) and `items` (recursive). Descriptions,
+/// `$schema`, `title` and everything else are intentionally excluded — the
+/// signature freezes the calling surface, not the prose.
+fn schema_signature_node(node: &serde_json::Value) -> serde_json::Value {
+    let mut out = serde_json::Map::new();
+    if let Some(ty) = node.get("type") {
+        out.insert("type".to_string(), ty.clone());
+    }
+    if let Some(en) = node.get("enum") {
+        out.insert("enum".to_string(), en.clone());
+    }
+    if let Some(req) = node.get("required").and_then(|r| r.as_array()) {
+        let mut required: Vec<serde_json::Value> = req.clone();
+        required.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        out.insert("required".to_string(), serde_json::Value::Array(required));
+    }
+    if let Some(props) = node.get("properties").and_then(|p| p.as_object()) {
+        let mut properties = serde_json::Map::new();
+        let mut keys: Vec<&String> = props.keys().collect();
+        keys.sort();
+        for key in keys {
+            properties.insert(key.clone(), schema_signature_node(&props[key]));
+        }
+        out.insert(
+            "properties".to_string(),
+            serde_json::Value::Object(properties),
+        );
+    }
+    if let Some(items) = node.get("items") {
+        let items_sig = match items {
+            serde_json::Value::Array(list) => {
+                serde_json::Value::Array(list.iter().map(schema_signature_node).collect::<Vec<_>>())
+            }
+            other => schema_signature_node(other),
+        };
+        out.insert("items".to_string(), items_sig);
+    }
+    serde_json::Value::Object(out)
+}
+
+/// Signature of the whole projection, keyed by client tool name.
+fn schema_signature(normalized_schema: &serde_json::Value) -> serde_json::Value {
+    let mut tools = serde_json::Map::new();
+    for item in normalized_schema
+        .as_array()
+        .expect("normalized schema must be an array of tool definitions")
+    {
+        let name = item["function"]["name"]
+            .as_str()
+            .expect("tool definition must carry a function name")
+            .to_string();
+        tools.insert(name, schema_signature_node(&item["function"]["parameters"]));
+    }
+    serde_json::Value::Object(tools)
 }
 
 /// One full production projection: render the prompt, fetch the builtin
@@ -296,6 +500,239 @@ async fn prefix_budget_gate_holds() {
     ) {
         panic!("{msg}");
     }
+
+    // Tool schema diet staged gate (step 1): tool schemas alone must stay
+    // under the intermediate ceiling even while the total budget is still
+    // the pre-diet 10500.
+    if let Some(msg) = schema_budget_violation(first.schema_tokens, SCHEMA_BUDGET_TOKENS) {
+        panic!("{msg}");
+    }
+}
+
+/// Per-tool token account: every projected tool must stay under its own
+/// ceiling (see `PER_TOOL_TOKEN_CEILING`), so a single tool cannot regrow
+/// while the aggregate silently absorbs it.
+#[tokio::test]
+async fn per_tool_schema_ledger_holds() {
+    let tmp = tempfile::TempDir::new().expect("tempdir workspace");
+    let agent = build_fixture_agent(tmp.path()).await;
+    let projection = projected_prefix(&agent).await;
+
+    assert!(
+        projection.catalog_hits >= 1,
+        "task description normalization matched 0 descriptions (catalog_hits={})",
+        projection.catalog_hits
+    );
+
+    let merged = serde_json::from_str::<serde_json::Value>(&projection.schema_json)
+        .expect("normalized schema must round-trip");
+    let rows = per_tool_tokens(&merged);
+
+    println!(
+        "[per_tool_ledger] {} tools, {} schema tokens",
+        rows.len(),
+        projection.schema_tokens
+    );
+    for (name, tokens) in &rows {
+        println!("  {name} = {tokens}");
+    }
+
+    let measured: Vec<(&str, u64)> = rows.iter().map(|(n, t)| (n.as_str(), *t)).collect();
+    assert_eq!(
+        measured.len(),
+        PER_TOOL_TOKEN_CEILING.len(),
+        "per-tool ledger must cover every projected tool exactly once; \
+         measured={:?}, ledger={:?}",
+        measured.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+        PER_TOOL_TOKEN_CEILING
+            .iter()
+            .map(|(n, _)| *n)
+            .collect::<Vec<_>>()
+    );
+    for (measured_row, (ledger_name, ceiling)) in measured.iter().zip(PER_TOOL_TOKEN_CEILING) {
+        let (name, tokens) = *measured_row;
+        assert_eq!(
+            name, ledger_name,
+            "per-tool ledger name mismatch: measured {name:?}, ledger {ledger_name:?}"
+        );
+        assert!(
+            tokens <= ceiling,
+            "{name} regrew past its per-tool ceiling: {tokens} > {ceiling} tokens \
+             (schema total = {} tokens)",
+            projection.schema_tokens
+        );
+    }
+}
+
+/// Projection-level lock for the Tool schema diet: in the **normalized
+/// production projection** (not just the pure helper), zero tools may still
+/// carry a boilerplate root `parameters.description`, and the five informative
+/// ones must still be there with their constraint prefix intact.
+#[tokio::test]
+async fn projection_drops_boilerplate_root_descriptions() {
+    let tmp = tempfile::TempDir::new().expect("tempdir workspace");
+    let agent = build_fixture_agent(tmp.path()).await;
+    let projection = projected_prefix(&agent).await;
+
+    assert!(
+        projection.catalog_hits >= 1,
+        "task description normalization matched 0 descriptions (catalog_hits={})",
+        projection.catalog_hits
+    );
+
+    let normalized: serde_json::Value =
+        serde_json::from_str(&projection.schema_json).expect("normalized schema must round-trip");
+
+    let mut boilerplate_hits: Vec<(String, String)> = Vec::new();
+    let mut root_descriptions = 0;
+    for item in normalized
+        .as_array()
+        .expect("normalized schema must be an array of tool definitions")
+    {
+        let name = item["function"]["name"].as_str().unwrap_or("<unnamed>");
+        let Some(desc) = item["function"]["parameters"]["description"].as_str() else {
+            continue;
+        };
+        root_descriptions += 1;
+        if BOILERPLATE_ROOT_DESCRIPTIONS.contains(&desc) {
+            boilerplate_hits.push((name.to_string(), desc.to_string()));
+        }
+    }
+
+    println!(
+        "[root_desc] {} root descriptions left in the projection, {} boilerplate hits \
+         (expected 0)",
+        root_descriptions,
+        boilerplate_hits.len()
+    );
+    assert!(
+        boilerplate_hits.is_empty(),
+        "boilerplate root descriptions survived the projection: {boilerplate_hits:?}"
+    );
+
+    for (tool, prefix) in INFORMATIVE_ROOT_DESCRIPTION_PREFIXES {
+        let desc = root_parameter_description(&normalized, tool).unwrap_or_else(|| {
+            panic!("{tool} lost its informative root parameters.description entirely")
+        });
+        assert!(
+            desc.starts_with(prefix),
+            "{tool} root description lost its constraint prefix: expected prefix {prefix:?}, \
+             got {desc:?}"
+        );
+    }
+    println!(
+        "[root_desc] {} informative root descriptions keep their constraint prefixes",
+        INFORMATIVE_ROOT_DESCRIPTION_PREFIXES.len()
+    );
+}
+
+/// Structural signature lock: tool names, per-level property keys, `type`,
+/// `required` and `enum` must match the committed baseline item by item.
+/// Descriptions and schema boilerplate are outside the signature, so the
+/// Tool schema diet can shrink prose without touching this test.
+#[tokio::test]
+async fn defs_signature_matches_baseline() {
+    let tmp = tempfile::TempDir::new().expect("tempdir workspace");
+    let agent = build_fixture_agent(tmp.path()).await;
+    let projection = projected_prefix(&agent).await;
+
+    assert!(
+        projection.catalog_hits >= 1,
+        "task description normalization matched 0 descriptions (catalog_hits={})",
+        projection.catalog_hits
+    );
+
+    let normalized = serde_json::from_str::<serde_json::Value>(&projection.schema_json)
+        .expect("normalized schema must round-trip");
+    let actual = schema_signature(&normalized);
+
+    if std::env::var_os("CF_UPDATE_DEFS_SIGNATURE").is_some_and(|v| v == "1") {
+        let mut doc = serde_json::Map::new();
+        doc.insert(
+            "_comment".to_string(),
+            serde_json::Value::String(
+                "Tool schema diet T1 structural signature baseline. Compared by \
+                 cf-agent tests/prefix_budget.rs::defs_signature_matches_baseline. \
+                 Only tool name / property keys / type / required / enum are frozen; \
+                 descriptions and schema boilerplate may change."
+                    .to_string(),
+            ),
+        );
+        doc.insert("tools".to_string(), actual);
+        let pretty = serde_json::to_string_pretty(&serde_json::Value::Object(doc))
+            .expect("signature must serialize");
+        std::fs::write(DEFS_SIGNATURE_FILE, format!("{pretty}\n"))
+            .expect("write regenerated signature baseline");
+        println!(
+            "CF_UPDATE_DEFS_SIGNATURE=1: rewrote {DEFS_SIGNATURE_FILE} — \
+             review the diff and commit it"
+        );
+        return;
+    }
+
+    let raw = std::fs::read_to_string(DEFS_SIGNATURE_FILE).unwrap_or_else(|e| {
+        panic!(
+            "committed signature baseline missing at {DEFS_SIGNATURE_FILE}: {e}.\n\
+             Regenerate + commit it with: CF_UPDATE_DEFS_SIGNATURE=1 \
+             cargo test -p cf-agent --test prefix_budget"
+        )
+    });
+    let baseline: serde_json::Value =
+        serde_json::from_str(&raw).expect("signature baseline must be valid JSON");
+    let expected = &baseline["tools"];
+
+    let expected_names: Vec<String> = expected
+        .as_object()
+        .expect("baseline.tools must be an object")
+        .keys()
+        .cloned()
+        .collect();
+    let mut actual_names: Vec<String> = actual
+        .as_object()
+        .expect("measured signature must be an object")
+        .keys()
+        .cloned()
+        .collect();
+    actual_names.sort();
+    assert_eq!(
+        actual_names,
+        expected_names,
+        "projected tool set drifted from the signature baseline: \
+         missing={:?}, unexpected={:?}",
+        expected_names
+            .iter()
+            .filter(|n| !actual_names.contains(n))
+            .collect::<Vec<_>>(),
+        actual_names
+            .iter()
+            .filter(|n| !expected_names.contains(n))
+            .collect::<Vec<_>>(),
+    );
+
+    let mut mismatched: Vec<String> = Vec::new();
+    for name in expected_names {
+        let exp = &expected[name.as_str()];
+        let act = &actual[name.as_str()];
+        if exp != act {
+            mismatched.push(format!(
+                "{name}: baseline={} measured={}",
+                serde_json::to_string(exp).expect("baseline node serializes"),
+                serde_json::to_string(act).expect("measured node serializes"),
+            ));
+        }
+    }
+    assert!(
+        mismatched.is_empty(),
+        "structural signature drifted for {} tool(s) — schema shape (property keys / \
+         type / required / enum) must not change with description edits:\n{}",
+        mismatched.len(),
+        mismatched.join("\n")
+    );
+
+    println!(
+        "[defs_signature] {} tools match the committed baseline",
+        actual_names.len()
+    );
 }
 
 /// Reverse test: lowering the budget below the measured total must make the

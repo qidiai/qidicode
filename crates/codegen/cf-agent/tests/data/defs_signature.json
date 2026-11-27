@@ -1,0 +1,635 @@
+{
+  "_comment": "Tool schema diet T1 structural signature baseline (generated 2026-11-27 from the prefix_budget fixture projection). Compared by cf-agent tests/prefix_budget.rs::defs_signature_matches_baseline. Only tool name / property keys / type / required / enum are frozen; descriptions and schema boilerplate may change.",
+  "tools": {
+    "ask_user_question": {
+      "type": "object",
+      "required": [
+        "questions"
+      ],
+      "properties": {
+        "questions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "options",
+              "question"
+            ],
+            "properties": {
+              "multi_select": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "description",
+                    "label"
+                  ],
+                  "properties": {
+                    "description": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "preview": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              },
+              "question": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "browser_click": {
+      "type": "object",
+      "required": [
+        "selector"
+      ],
+      "properties": {
+        "selector": {
+          "type": "string"
+        }
+      }
+    },
+    "browser_navigate": {
+      "type": "object",
+      "required": [
+        "url"
+      ],
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "wait_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "browser_read": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "selector": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "browser_snapshot": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "refs_only": {
+          "type": "boolean"
+        }
+      }
+    },
+    "browser_type": {
+      "type": "object",
+      "required": [
+        "selector",
+        "text"
+      ],
+      "properties": {
+        "clear": {
+          "type": "boolean"
+        },
+        "selector": {
+          "type": "string"
+        },
+        "submit": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "deploy_skill": {
+      "type": "object",
+      "required": [
+        "approval_note",
+        "name",
+        "staging_dir"
+      ],
+      "properties": {
+        "approval_note": {
+          "type": "string"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "staging_dir": {
+          "type": "string"
+        }
+      }
+    },
+    "enter_plan_mode": {
+      "type": "object",
+      "required": [],
+      "properties": {}
+    },
+    "exit_plan_mode": {
+      "type": "object",
+      "required": [],
+      "properties": {}
+    },
+    "get_command_or_subagent_output": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "task_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "timeout_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "grep": {
+      "type": "object",
+      "required": [
+        "pattern"
+      ],
+      "properties": {
+        "-A": {
+          "type": "integer"
+        },
+        "-B": {
+          "type": "integer"
+        },
+        "-C": {
+          "type": "integer"
+        },
+        "-i": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "glob": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "head_limit": {
+          "type": "integer"
+        },
+        "multiline": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "kill_command_or_subagent": {
+      "type": "object",
+      "required": [
+        "task_id"
+      ],
+      "properties": {
+        "task_id": {
+          "type": "string"
+        }
+      }
+    },
+    "list_dir": {
+      "type": "object",
+      "required": [
+        "target_directory"
+      ],
+      "properties": {
+        "target_directory": {
+          "type": "string"
+        }
+      }
+    },
+    "monitor": {
+      "type": "object",
+      "required": [
+        "command",
+        "description"
+      ],
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "persistent": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "timeout_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "qidi_build:SchedulerCreate": {
+      "type": "object",
+      "required": [
+        "interval",
+        "prompt"
+      ],
+      "properties": {
+        "durable": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "fire_immediately": {
+          "type": "boolean"
+        },
+        "interval": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "recurring": {
+          "type": "boolean"
+        }
+      }
+    },
+    "qidi_build:UpdateGoal": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "blocked_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "completed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "read_file": {
+      "type": "object",
+      "required": [
+        "target_file"
+      ],
+      "properties": {
+        "format": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "pages": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_file": {
+          "type": "string"
+        }
+      }
+    },
+    "run_terminal_command": {
+      "type": "object",
+      "required": [
+        "command",
+        "description"
+      ],
+      "properties": {
+        "background": {
+          "type": "boolean"
+        },
+        "command": {
+          "type": "string"
+        },
+        "deny_patterns": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "scheduler_delete": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      }
+    },
+    "scheduler_list": {
+      "type": "object",
+      "required": [],
+      "properties": {}
+    },
+    "search_replace": {
+      "type": "object",
+      "required": [
+        "file_path",
+        "new_string",
+        "old_string"
+      ],
+      "properties": {
+        "file_path": {
+          "type": "string"
+        },
+        "new_string": {
+          "type": "string"
+        },
+        "old_string": {
+          "type": "string"
+        },
+        "replace_all": {
+          "type": "boolean"
+        }
+      }
+    },
+    "search_tool": {
+      "type": "object",
+      "required": [
+        "query"
+      ],
+      "properties": {
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "query": {
+          "type": "string"
+        }
+      }
+    },
+    "skill": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "spawn_subagent": {
+      "type": "object",
+      "required": [
+        "description",
+        "prompt"
+      ],
+      "properties": {
+        "background": {
+          "type": "boolean"
+        },
+        "capability_mode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "read-only",
+            "read-write",
+            "execute",
+            "all",
+            null
+          ]
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "isolation": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "none",
+            "worktree",
+            null
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "resume_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subagent_type": {
+          "type": "string"
+        }
+      }
+    },
+    "think": {
+      "type": "object",
+      "required": [
+        "thought"
+      ],
+      "properties": {
+        "thought": {
+          "type": "string"
+        }
+      }
+    },
+    "todo_write": {
+      "type": "object",
+      "required": [
+        "todos"
+      ],
+      "properties": {
+        "merge": {
+          "type": "boolean"
+        },
+        "todos": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "content": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "pending",
+                  "in_progress",
+                  "completed",
+                  "cancelled",
+                  null
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "use_tool": {
+      "type": "object",
+      "required": [
+        "tool_input",
+        "tool_name"
+      ],
+      "properties": {
+        "tool_input": {
+          "type": "object"
+        },
+        "tool_name": {
+          "type": "string"
+        }
+      }
+    },
+    "wait_commands_or_subagents": {
+      "type": "object",
+      "required": [
+        "mode",
+        "task_ids"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "wait_any",
+            "wait_all"
+          ]
+        },
+        "task_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "timeout_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "write": {
+      "type": "object",
+      "required": [
+        "content",
+        "file_path"
+      ],
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "file_path": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

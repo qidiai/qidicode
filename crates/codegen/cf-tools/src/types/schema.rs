@@ -142,6 +142,85 @@ where
 /// Lenient boolean deserializers (shared via `xai-tool-types`), re-exported so
 /// fields reference them under the same `crate::types::schema::` path as above.
 pub use cf_tool_types::{deserialize_lenient_bool, deserialize_lenient_option_bool};
+
+/// Remove zero-semantics boilerplate from a **builtin** tool's rendered
+/// `function.parameters` schema.
+///
+/// This runs on the model-facing `ToolDefinition` of every **native/builtin**
+/// tool finalized through `FinalizedToolset::finalize_with_trunc_config`,
+/// after `render_schema_descriptions`. The stored `input_schema` (read by
+/// requirements evaluation and parameter enums) stays untouched, and MCP tools
+/// never reach this path — their schemas remain external and unslimmed.
+///
+/// Removed:
+/// - `$schema` — the draft-07 declaration is meaningless to the model and
+///   repeated on all 29 builtin schemas.
+/// - root `title` — schemars' auto-derived struct name, no calling semantics.
+/// - root `description` **only** when it is one of the ten exact boilerplate
+///   sentences in `BOILERPLATE_INPUT_DESCRIPTIONS`.
+///
+/// Nested `description`s and root descriptions carrying real constraints
+/// (`kill_task` / `wait_tasks` / `task` / `EnterPlanMode` / `ExitPlanMode`)
+/// are deliberately left intact.
+pub fn strip_schema_boilerplate(schema: &mut serde_json::Value) {
+    let Some(map) = schema.as_object_mut() else {
+        return;
+    };
+    let drop_description = map
+        .get("description")
+        .and_then(|d| d.as_str())
+        .is_some_and(is_boilerplate_input_description);
+    if !map.contains_key("$schema") && !map.contains_key("title") && !drop_description {
+        return;
+    }
+    // Rebuild instead of `Map::remove`: with `preserve_order` (indexmap)
+    // enabled by feature unification, `remove` is a swap-remove and would
+    // reorder the surviving keys, producing spurious snapshot churn.
+    let mut kept = serde_json::Map::with_capacity(map.len());
+    for (key, value) in std::mem::take(map) {
+        let drop = match key.as_str() {
+            "$schema" | "title" => true,
+            "description" => drop_description,
+            _ => false,
+        };
+        if !drop {
+            kept.insert(key, value);
+        }
+    }
+    *map = kept;
+}
+
+/// The exact, measured zero-information root `parameters.description`
+/// sentences of the builtin projection — 10 of 29 tools, 2026-11-27, copied
+/// verbatim from the Tool schema diet spec (`get_task_output` /
+/// `bash/terminal command` / `OpenCode skill` are the model-facing client
+/// strings, not the registry ids).
+///
+/// This is an **exact allowlist**, not a prefix/suffix heuristic: any other
+/// sentence — including middle-constrained variants such as
+/// `Input for the foo (only bar) tool.` — is treated as information and kept.
+const BOILERPLATE_INPUT_DESCRIPTIONS: [&str; 10] = [
+    "Input for the `think` tool.",
+    "Input for the `write` tool.",
+    "Input for the `deploy_skill` tool.",
+    "Input for the `AskUserQuestion` tool.",
+    "Input for the `search_tool` tool.",
+    "Input for the `get_task_output` tool.",
+    "Input for the search_replace tool.",
+    "Input for the bash/terminal command tool.",
+    "Input for the OpenCode `skill` tool.",
+    "Input for the `use_tool` meta-dispatch tool.",
+];
+
+/// True only for one of the ten exact boilerplate sentences in
+/// [`BOILERPLATE_INPUT_DESCRIPTIONS`], compared after trimming surrounding
+/// whitespace. No prefix/suffix inference and no tool-name synthesis: an
+/// unknown tool, a second sentence, an extra constraint or a multi-line
+/// description never matches.
+fn is_boilerplate_input_description(desc: &str) -> bool {
+    BOILERPLATE_INPUT_DESCRIPTIONS.contains(&desc.trim())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,5 +446,185 @@ mod tests {
     fn i64_rejects_non_numeric_string() {
         let err = deserialize_i64(r#"{"value":"abc"}"#).unwrap_err();
         assert!(err.to_string().contains("expected number"));
+    }
+
+    // ── strip_schema_boilerplate (Tool schema diet T1) ──────────────────────
+
+    /// The ten real boilerplate root descriptions in the builtin projection
+    /// (measured 2026-11-27); `get_task_output` / `bash` / `OpenCode skill` are
+    /// the model-facing client names, not the registry ids. Kept as an
+    /// independent literal copy so production-allowlist edits are caught.
+    const BOILERPLATE_DESCRIPTIONS: [&str; 10] = [
+        "Input for the `think` tool.",
+        "Input for the `write` tool.",
+        "Input for the `deploy_skill` tool.",
+        "Input for the `AskUserQuestion` tool.",
+        "Input for the `search_tool` tool.",
+        "Input for the `get_task_output` tool.",
+        "Input for the search_replace tool.",
+        "Input for the bash/terminal command tool.",
+        "Input for the OpenCode `skill` tool.",
+        "Input for the `use_tool` meta-dispatch tool.",
+    ];
+
+    /// The five root descriptions that carry real calling constraints and must
+    /// survive the strip (copied verbatim from the builtin projection).
+    const INFORMATIVE_DESCRIPTIONS: [&str; 5] = [
+        "Input for the `kill_task` tool — terminates a running background task,\nmonitor, or subagent by id.",
+        "Input for the `wait_tasks` tool — blocks until multiple background tasks /\nsub-agents reach a terminal state.",
+        "Input for the `task` tool — launches a subagent to handle a task\nautonomously.",
+        "Input for the `EnterPlanMode` tool.\n\nEmpty object — no parameters. The decision to enter plan mode is a binary\ngate. All configuration (workflow variant, explore agent count, etc.) comes\nfrom feature flags and environment variables, not from the tool call.",
+        "Input for the `ExitPlanMode` tool.\n\nEmpty object — the plan is read from the plan file on disk, NOT passed as\na parameter. This ensures the user sees exactly what was written to disk,\npreventing divergence between the model's in-context plan and the actual\nfile content.",
+    ];
+
+    #[test]
+    fn strip_schema_boilerplate_removes_schema_and_title_only() {
+        let mut schema = serde_json::json!({
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "title": "UpdateGoalInput",
+            "type": "object",
+            "properties": { "message": { "type": ["string", "null"] } },
+            "required": [],
+        });
+        strip_schema_boilerplate(&mut schema);
+        assert!(schema.get("$schema").is_none());
+        assert!(schema.get("title").is_none());
+        assert_eq!(schema["type"], "object");
+        assert_eq!(schema["required"], serde_json::json!([]));
+        assert_eq!(
+            schema["properties"]["message"]["type"],
+            serde_json::json!(["string", "null"])
+        );
+    }
+
+    #[test]
+    fn boilerplate_allowlist_matches_production_list() {
+        // The literal list above must equal the production allowlist; if
+        // either side gains/loses an entry, this fails before the behavioural
+        // tests below can silently drift.
+        assert_eq!(
+            BOILERPLATE_DESCRIPTIONS,
+            super::BOILERPLATE_INPUT_DESCRIPTIONS,
+            "test literal list drifted from the production boilerplate allowlist"
+        );
+        for desc in BOILERPLATE_DESCRIPTIONS {
+            assert!(
+                is_boilerplate_input_description(desc),
+                "allowlist entry must classify as boilerplate: {desc:?}"
+            );
+            // Surrounding whitespace does not rescue a non-entry.
+            assert!(
+                is_boilerplate_input_description(&format!("  {desc}\n")),
+                "whitespace-padded allowlist entry must still classify: {desc:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn strip_schema_boilerplate_removes_all_ten_boilerplate_descriptions() {
+        for desc in BOILERPLATE_DESCRIPTIONS {
+            let mut schema = serde_json::json!({
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "title": "XInput",
+                "description": desc,
+                "type": "object",
+                "properties": {},
+            });
+            strip_schema_boilerplate(&mut schema);
+            assert!(
+                schema.get("description").is_none(),
+                "boilerplate description must be dropped: {desc:?}"
+            );
+            assert_eq!(schema["type"], "object");
+            assert!(schema["properties"].is_object());
+        }
+    }
+
+    #[test]
+    fn strip_schema_boilerplate_keeps_five_informative_descriptions() {
+        for desc in INFORMATIVE_DESCRIPTIONS {
+            assert!(
+                !is_boilerplate_input_description(desc),
+                "informative description must not classify as boilerplate: {desc:?}"
+            );
+            let mut schema = serde_json::json!({ "description": desc, "type": "object" });
+            strip_schema_boilerplate(&mut schema);
+            assert_eq!(
+                schema["description"], desc,
+                "informative description must survive: {desc:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn strip_schema_boilerplate_keeps_middle_constrained_description() {
+        // Single sentence, exact prefix/suffix shape — but the middle carries
+        // a real constraint, so the exact-allowlist predicate must keep it.
+        let desc = "Input for the foo (only bar) tool.";
+        assert!(
+            !is_boilerplate_input_description(desc),
+            "middle-constrained description must not classify as boilerplate"
+        );
+        let mut schema = serde_json::json!({ "description": desc, "type": "object" });
+        strip_schema_boilerplate(&mut schema);
+        assert_eq!(
+            schema["description"], desc,
+            "middle-constrained description must survive the strip"
+        );
+    }
+
+    #[test]
+    fn strip_schema_boilerplate_keeps_unknown_tool_and_multi_sentence_descriptions() {
+        // Exact `Input for the <x> tool.` shape with a tool name outside the
+        // measured allowlist: no tool-name synthesis, so it survives.
+        for desc in [
+            "Input for the `x` tool.",
+            "Input for the search_replace tool. Must be set when resuming.",
+            "Input for the `think` tool.\nSecond line.",
+            "Input for the `think` tool.\n\nEmpty object — no parameters.",
+            "Input for the  tool.",
+        ] {
+            assert!(
+                !is_boilerplate_input_description(desc),
+                "non-allowlist description must not classify as boilerplate: {desc:?}"
+            );
+            let mut schema = serde_json::json!({ "description": desc, "type": "object" });
+            strip_schema_boilerplate(&mut schema);
+            assert_eq!(
+                schema["description"], desc,
+                "non-allowlist description must survive the strip: {desc:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn strip_schema_boilerplate_leaves_nested_descriptions_untouched() {
+        let mut schema = serde_json::json!({
+            "title": "XInput",
+            "type": "object",
+            "properties": {
+                "outer": {
+                    "title": "Nested",
+                    "type": "object",
+                    "properties": {
+                        "inner": { "description": "Input for the `inner` tool.", "type": "string" }
+                    }
+                }
+            }
+        });
+        strip_schema_boilerplate(&mut schema);
+        assert_eq!(
+            schema["properties"]["outer"]["properties"]["inner"]["description"],
+            "Input for the `inner` tool."
+        );
+        // Nested `title` is out of scope for T1 as well.
+        assert_eq!(schema["properties"]["outer"]["title"], "Nested");
+    }
+
+    #[test]
+    fn strip_schema_boilerplate_non_object_is_noop() {
+        let mut schema = serde_json::json!([1, 2, 3]);
+        strip_schema_boilerplate(&mut schema);
+        assert_eq!(schema, serde_json::json!([1, 2, 3]));
     }
 }
