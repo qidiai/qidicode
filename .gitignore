@@ -52,9 +52,23 @@ qidiwork-docs/
 MEMORY_SCOPE.md
 __pycache__/
 *.py[cod]
-
 # 2026-10-22: 工作区内技能目录（避免第三方技能内容进公开仓库；
 # 放在工作区内是为了让子代理能通过工作区边界读到 SKILL.md 正文）
 .qidi-skills/
 docs/orchestra/材料/
 docs/orchestra/CANARY_SECRET.txt
+
+# local backups & trash (2026-09-25: keep history clean, never commit)
+*.bak
+*.bak-*
+*_backup_*.py
+_trash/
+**/__pycache__/
+
+# ---- 2026-10-14 手机端瘦客户端（ACP over WebSocket，T1 乐团交付）----
+!mobile/
+!mobile/**
+
+# ---- 2026-10-14 Android WebView 壳工程 + CI（T2 乐团交付）----
+!android/
+!android/**
