@@ -6,11 +6,11 @@
 //! avoids transitive dependencies on shell-specific types
 //! (`qidi-code`, etc.).
 
-use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
 use cf_sampling_types::{
     ApiBackend, CompactionAtTokens, CompactionsRemaining, DoomLoopRecoveryPolicy, ReasoningEffort,
 };
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
 
 use crate::attribution::SharedAttributionCallback;
 use crate::retry::{DEFAULT_MAX_RETRIES, RATE_LIMIT_RETRY_THRESHOLD};
@@ -45,7 +45,7 @@ pub enum AuthScheme {
 /// `SamplerConfig` is handed to the actor. Auth is selected separately
 /// via `auth_scheme`, while `api_backend` controls only the request/response
 /// protocol shape.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct SamplerConfig {
     pub api_key: Option<String>,
     pub base_url: String,
@@ -134,6 +134,57 @@ pub struct SamplerConfig {
     /// disables failover, so auxiliary requests are unaffected.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fallback_configs: Vec<SamplerConfig>,
+}
+
+struct RedactedHeaders<'a>(&'a IndexMap<String, String>);
+
+impl std::fmt::Debug for RedactedHeaders<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut map = f.debug_map();
+        for (name, _value) in self.0 {
+            let redacted = "[REDACTED]";
+            map.entry(name, &redacted);
+        }
+        map.finish()
+    }
+}
+
+impl std::fmt::Debug for SamplerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let api_key = self.api_key.as_ref().map(|_| "[REDACTED]");
+        let extra_headers = RedactedHeaders(&self.extra_headers);
+
+        f.debug_struct("SamplerConfig")
+            .field("api_key", &api_key)
+            .field("base_url", &self.base_url)
+            .field("model", &self.model)
+            .field("max_completion_tokens", &self.max_completion_tokens)
+            .field("temperature", &self.temperature)
+            .field("top_p", &self.top_p)
+            .field("api_backend", &self.api_backend)
+            .field("auth_scheme", &self.auth_scheme)
+            .field("extra_headers", &extra_headers)
+            .field("context_window", &self.context_window)
+            .field("force_http1", &self.force_http1)
+            .field("max_retries", &self.max_retries)
+            .field("stream_tool_calls", &self.stream_tool_calls)
+            .field("idle_timeout_secs", &self.idle_timeout_secs)
+            .field("reasoning_effort", &self.reasoning_effort)
+            .field("origin_client", &self.origin_client)
+            .field("client_identifier", &self.client_identifier)
+            .field("deployment_id", &self.deployment_id)
+            .field("user_id", &self.user_id)
+            .field("client_version", &self.client_version)
+            .field("attribution_callback", &self.attribution_callback)
+            .field("bearer_resolver", &self.bearer_resolver)
+            .field("supports_backend_search", &self.supports_backend_search)
+            .field("compactions_remaining", &self.compactions_remaining)
+            .field("compaction_at_tokens", &self.compaction_at_tokens)
+            .field("doom_loop_recovery", &self.doom_loop_recovery)
+            .field("header_injector", &self.header_injector)
+            .field("fallback_configs", &self.fallback_configs)
+            .finish()
+    }
 }
 
 impl Default for SamplerConfig {
@@ -253,5 +304,58 @@ mod tests {
             round_tripped.doom_loop_recovery,
             with_policy.doom_loop_recovery
         );
+    }
+
+    #[test]
+    fn debug_redacts_api_key_and_extra_header_values() {
+        let api_key_secret = "sk-super-secret-api-key";
+        let header_name = "x-sensitive-auth";
+        let header_value = "header-secret-value";
+
+        let mut headers = IndexMap::new();
+        headers.insert(header_name.to_string(), header_value.to_string());
+
+        let config = SamplerConfig {
+            api_key: Some(api_key_secret.to_string()),
+            extra_headers: headers,
+            ..Default::default()
+        };
+
+        let debug = format!("{:?}", config);
+        assert!(debug.contains("[REDACTED]"));
+        assert!(debug.contains("Some(\"[REDACTED]\")"));
+        assert!(debug.contains(header_name));
+        assert!(!debug.contains(api_key_secret));
+        assert!(!debug.contains(header_value));
+    }
+
+    #[test]
+    fn debug_redacts_fallback_config_secrets() {
+        let primary_key_secret = "primary-api-key-secret";
+        let fallback_key_secret = "fallback-api-key-secret";
+        let fallback_header_name = "x-fallback-token";
+        let fallback_header_value = "fallback-header-secret";
+
+        let fallback = SamplerConfig {
+            api_key: Some(fallback_key_secret.to_string()),
+            extra_headers: IndexMap::from([(
+                fallback_header_name.to_string(),
+                fallback_header_value.to_string(),
+            )]),
+            ..Default::default()
+        };
+
+        let config = SamplerConfig {
+            api_key: Some(primary_key_secret.to_string()),
+            fallback_configs: vec![fallback],
+            ..Default::default()
+        };
+
+        let debug = format!("{:?}", config);
+        assert!(debug.contains("[REDACTED]"));
+        assert!(debug.contains(fallback_header_name));
+        assert!(!debug.contains(primary_key_secret));
+        assert!(!debug.contains(fallback_key_secret));
+        assert!(!debug.contains(fallback_header_value));
     }
 }

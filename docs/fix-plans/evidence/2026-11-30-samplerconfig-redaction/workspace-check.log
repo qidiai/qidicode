@@ -1,0 +1,1139 @@
+   Compiling unicode-ident v1.0.24
+    Checking cfg-if v1.0.4
+    Checking windows-link v0.2.1
+    Checking memchr v2.8.3
+    Checking smallvec v1.15.2
+    Checking itoa v1.0.18
+    Checking equivalent v1.0.2
+    Checking allocator-api2 v0.2.21
+    Checking serde_core v1.0.228
+    Checking foldhash v0.2.0
+    Checking scopeguard v1.2.0
+    Checking once_cell v1.21.4
+    Checking value-bag v1.13.0
+    Checking pin-project-lite v0.2.17
+   Compiling getrandom v0.4.3
+    Checking lock_api v0.4.14
+   Compiling proc-macro2 v1.0.106
+    Checking windows-sys v0.61.2
+    Checking libm v0.2.16
+    Checking hashbrown v0.17.1
+    Checking zmij v1.0.23
+   Compiling num-traits v0.2.19
+    Checking futures-core v0.3.33
+    Checking log v0.4.33
+    Checking tracing-core v0.1.36
+   Compiling jobserver v0.1.35
+   Compiling quote v1.0.46
+    Checking futures-sink v0.3.33
+    Checking aho-corasick v1.1.4
+    Checking rand_core v0.10.1
+    Checking futures-io v0.3.33
+   Compiling cc v1.2.67
+    Checking regex-syntax v0.8.11
+    Checking futures-channel v0.3.33
+    Checking parking_lot_core v0.9.12
+   Compiling syn v2.0.119
+    Checking futures-task v0.3.33
+    Checking slab v0.4.12
+    Checking bitflags v2.13.1
+    Checking stable_deref_trait v1.2.1
+    Checking subtle v2.6.1
+    Checking typenum v1.20.1
+    Checking crc32fast v1.5.0
+    Checking indexmap v2.14.0
+    Checking percent-encoding v2.3.2
+    Checking regex-automata v0.4.16
+    Checking crossbeam-utils v0.8.22
+    Checking zlib-rs v0.6.6
+    Checking parking_lot v0.12.5
+   Compiling generic-array v0.14.9
+    Checking fnv v1.0.7
+    Checking const-oid v0.9.6
+   Compiling libc v0.2.186
+    Checking byteorder v1.5.0
+   Compiling synstructure v0.13.2
+   Compiling serde_derive v1.0.228
+   Compiling thiserror-impl v2.0.18
+   Compiling tokio-macros v2.7.1
+   Compiling zeroize_derive v1.5.0
+   Compiling tracing-attributes v0.1.31
+   Compiling futures-macro v0.3.33
+   Compiling zerofrom-derive v0.1.7
+    Checking serde_json v1.0.150
+   Compiling yoke-derive v0.8.2
+   Compiling zerovec-derive v0.11.3
+    Checking zeroize v1.9.0
+   Compiling displaydoc v0.2.6
+    Checking thiserror v2.0.18
+    Checking futures-util v0.3.33
+    Checking tracing v0.1.44
+   Compiling zerocopy-derive v0.8.54
+   Compiling bytemuck_derive v1.11.0
+    Checking form_urlencoded v1.2.2
+    Checking zerofrom v0.1.8
+    Checking ryu v1.0.23
+    Checking block-buffer v0.10.4
+    Checking crypto-common v0.1.6
+    Checking getrandom v0.2.17
+    Checking cpufeatures v0.2.17
+    Checking yoke v0.8.3
+    Checking fastrand v2.4.1
+    Checking base64 v0.22.1
+    Checking digest v0.10.7
+    Checking writeable v0.6.3
+    Checking litemap v0.8.2
+    Checking utf8_iter v1.0.4
+    Checking icu_normalizer_data v2.2.0
+    Checking icu_properties_data v2.2.0
+   Compiling ring v0.17.14
+    Checking bytemuck v1.25.1
+    Checking anyhow v1.0.103
+   Compiling num-conv v0.2.2
+    Checking zerocopy v0.8.54
+    Checking serde v1.0.228
+   Compiling time-core v0.1.9
+    Checking deranged v0.5.8
+    Checking zerovec v0.11.6
+    Checking zerotrie v0.2.4
+   Compiling time-macros v0.2.31
+    Checking powerfmt v0.2.0
+    Checking simd-adler32 v0.3.10
+    Checking getrandom v0.3.4
+    Checking sha1 v0.10.7
+    Checking adler2 v2.0.1
+   Compiling async-trait v0.1.89
+    Checking bstr v1.13.0
+    Checking untrusted v0.9.0
+    Checking bytes v1.12.1
+    Checking chrono v0.4.45
+    Checking miniz_oxide v0.8.9
+    Checking httparse v1.10.1
+    Checking tinystr v0.8.3
+    Checking potential_utf v0.1.5
+    Checking flate2 v1.1.9
+    Checking icu_collections v2.2.0
+    Checking icu_locale_core v2.2.0
+    Checking http v1.4.2
+    Checking spin v0.9.9
+    Checking atomic v0.6.1
+    Checking futures-executor v0.3.33
+    Checking sha1_smol v1.0.1
+   Compiling heck v0.5.0
+    Checking time v0.3.53
+   Compiling cmake v0.1.58
+    Checking encoding_rs v0.8.35
+   Compiling dunce v1.0.5
+   Compiling ref-cast-impl v1.0.25
+    Checking rustls-pki-types v1.15.0
+    Checking uuid v1.24.0
+   Compiling aws-lc-sys v0.43.0
+   Compiling serde_derive_internals v0.29.1
+    Checking tower-service v0.3.3
+    Checking atomic-waker v1.1.2
+   Compiling schemars_derive v1.2.1
+    Checking dyn-clone v1.0.20
+    Checking untrusted v0.7.1
+    Checking either v1.16.0
+    Checking lazy_static v1.5.0
+    Checking futures v0.3.33
+    Checking http-body v1.1.0
+    Checking ref-cast v1.0.25
+    Checking icu_provider v2.2.0
+    Checking try-lock v0.2.5
+    Checking httpdate v1.0.3
+    Checking rand_core v0.9.5
+    Checking http-body-util v0.1.4
+    Checking want v0.3.1
+    Checking regex v1.13.1
+   Compiling zstd-sys v2.0.16+zstd.1.5.7
+    Checking ipnet v2.12.0
+    Checking tower-layer v0.3.3
+    Checking icu_properties v2.2.0
+    Checking icu_normalizer v2.2.0
+    Checking sync_wrapper v1.0.2
+    Checking tinyvec_macros v0.1.1
+    Checking hdrhistogram v7.5.4
+    Checking mime v0.3.17
+    Checking tinyvec v1.12.0
+    Checking serde_urlencoded v0.7.1
+    Checking alloc-no-stdlib v2.0.4
+    Checking webpki-roots v1.0.9
+   Compiling unicase v2.9.0
+    Checking schemars v1.2.1
+    Checking alloc-stdlib v0.2.4
+   Compiling siphasher v1.0.3
+   Compiling mime_guess v2.0.5
+    Checking brotli-decompressor v5.0.3
+    Checking compression-core v0.4.32
+    Checking unicode-normalization v0.1.25
+    Checking hashbrown v0.14.5
+   Compiling thiserror-impl v1.0.69
+    Checking utf8parse v0.2.2
+    Checking dashmap v6.2.1
+    Checking anstyle v1.0.14
+    Checking brotli v8.0.4
+    Checking idna_adapter v1.2.2
+    Checking unicode-width v0.2.0
+    Checking idna v1.1.0
+    Checking windows-result v0.4.1
+    Checking windows-strings v0.5.1
+    Checking thread_local v1.1.10
+    Checking data-encoding v2.11.0
+    Checking cpufeatures v0.3.0
+    Checking once_cell_polyfill v1.70.2
+    Checking ppv-lite86 v0.2.21
+    Checking arrayvec v0.7.8
+    Checking anstyle-parse v1.0.0
+    Checking sharded-slab v0.1.7
+    Checking tracing-serde v0.2.0
+    Checking matchers v0.2.0
+    Checking url v2.5.8
+   Compiling windows-interface v0.59.3
+   Compiling windows-implement v0.60.2
+    Checking rand_chacha v0.9.0
+    Checking tracing-log v0.2.0
+    Checking is_terminal_polyfill v1.70.2
+    Checking thiserror v1.0.69
+    Checking colorchoice v1.0.5
+    Checking windows_x86_64_msvc v0.52.6
+    Checking rand v0.9.5
+    Checking num-integer v0.1.46
+   Compiling winapi v0.3.9
+    Checking windows-targets v0.52.6
+    Checking jiff-tzdb v0.1.8
+    Checking concurrent-queue v2.5.0
+    Checking serde_path_to_error v0.1.20
+    Checking windows-threading v0.2.1
+    Checking memmap2 v0.9.11
+    Checking cf-tool-types v0.1.0 (G:\qidicode\crates\common\cf-tool-types)
+    Checking windows-core v0.62.2
+    Checking jiff-tzdb-platform v0.1.3
+   Compiling multer v3.1.0
+   Compiling crossbeam-epoch v0.9.20
+    Checking tungstenite v0.29.0
+   Compiling strum_macros v0.28.0
+    Checking jiff v0.2.32
+    Checking windows-future v0.3.2
+    Checking windows-collections v0.3.2
+    Checking windows-numerics v0.3.1
+   Compiling rand_core v0.6.4
+    Checking axum-core v0.5.6
+   Compiling axum-macros v0.5.1
+    Checking windows v0.62.2
+    Checking cf-tool-protocol v0.1.0 (G:\qidicode\crates\common\cf-tool-protocol)
+    Checking matchit v0.8.4
+    Checking parking v2.2.1
+    Checking event-listener v5.4.1
+    Checking mio v1.2.2
+    Checking socket2 v0.6.5
+    Checking winapi-util v0.1.11
+    Checking schannel v0.1.29
+    Checking same-file v1.0.6
+    Checking tempfile v3.27.0
+    Checking walkdir v2.5.0
+    Checking tokio v1.53.0
+    Checking anstyle-query v1.1.5
+    Checking nu-ansi-term v0.50.3
+    Checking anstyle-wincon v3.0.11
+    Checking rustls-native-certs v0.8.4
+    Checking strum v0.28.0
+   Compiling rand_chacha v0.3.1
+    Checking anstream v1.0.0
+    Checking tracing-subscriber v0.3.23
+    Checking utf-8 v0.7.6
+    Checking crossbeam-deque v0.8.7
+    Checking event-listener-strategy v0.5.4
+   Compiling rand v0.8.7
+    Checking windows-sys v0.59.0
+    Checking hashbrown v0.16.1
+    Checking outref v0.5.2
+    Checking vsimd v0.8.0
+   Compiling derive_more-impl v2.1.1
+    Checking hex v0.4.3
+    Checking half v2.7.1
+    Checking http v0.2.12
+    Checking crossbeam-channel v0.5.16
+    Checking base64-simd v0.8.0
+    Checking async-broadcast v0.7.2
+    Checking bytes-utils v0.1.4
+    Checking hybrid-array v0.4.13
+    Checking pin-utils v0.1.0
+   Compiling semver v1.0.28
+   Compiling phf_shared v0.11.3
+    Checking http-body v0.4.6
+   Compiling rustc_version v0.4.1
+   Compiling phf_generator v0.11.3
+    Checking arc-swap v1.9.2
+   Compiling aws-smithy-runtime-api-macros v1.1.0
+    Checking crypto-common v0.2.2
+    Checking webpki-roots v0.26.11
+    Checking fdeflate v0.3.7
+    Checking bitflags v1.3.2
+    Checking base64ct v1.8.3
+    Checking png v0.18.1
+    Checking winnow v1.0.4
+    Checking arrayref v0.3.9
+    Checking pem-rfc7468 v0.7.0
+   Compiling zstd-safe v7.2.4
+    Checking winnow v0.7.15
+    Checking option-ext v0.2.0
+    Checking der v0.7.10
+    Checking toml_parser v1.1.2+spec-1.1.0
+    Checking rayon-core v1.13.0
+    Checking home v0.5.12
+    Checking zstd v0.13.3
+    Checking toml_datetime v0.7.5+spec-1.1.0
+    Checking serde_spanned v1.1.1
+    Checking compression-codecs v0.4.38
+    Checking quick-error v2.0.1
+    Checking cmov v0.5.4
+    Checking zune-core v0.5.1
+    Checking weezl v0.1.12
+    Checking toml_writer v1.1.2+spec-1.1.0
+    Checking ctutils v0.4.2
+    Checking rayon v1.12.0
+    Checking zune-jpeg v0.5.15
+    Checking toml v0.9.12+spec-1.1.0
+    Checking block-buffer v0.12.1
+    Checking globset v0.4.19
+   Compiling pin-project-internal v1.1.13
+    Checking pxfm v0.1.30
+    Checking spki v0.7.3
+    Checking tokio-util v0.7.18
+    Checking async-compression v0.4.42
+    Checking tokio-tungstenite v0.29.0
+    Checking derive_more v2.1.1
+    Checking aws-smithy-async v1.3.0
+    Checking tokio-stream v0.1.18
+    Checking agent-client-protocol-schema v0.11.4
+    Checking const-oid v0.10.2
+    Checking urlencoding v2.1.3
+    Checking fax v0.2.7
+    Checking color_quant v1.1.0
+    Checking byteorder-lite v0.1.0
+    Checking digest v0.11.3
+    Checking h2 v0.4.15
+    Checking tower v0.5.3
+    Checking cf-tty-utils v0.1.0 (G:\qidicode\crates\codegen\cf-tty-utils)
+    Checking cf-tool-runtime v0.1.0 (G:\qidicode\crates\common\cf-tool-runtime)
+    Checking aws-smithy-types v1.6.1
+    Checking gif v0.14.2
+    Checking tiff v0.11.3
+    Checking image-webp v0.2.4
+    Checking pin-project v1.1.13
+    Checking moxcms v0.8.1
+    Checking pkcs8 v0.10.2
+    Checking ignore v0.4.30
+    Checking windows_x86_64_msvc v0.48.5
+   Compiling strum_macros v0.27.2
+    Checking unsafe-libyaml v0.2.11
+    Checking new_debug_unreachable v1.0.6
+    Checking aws-smithy-runtime-api v1.13.0
+    Checking windows-targets v0.48.5
+    Checking serde_yaml v0.9.34+deprecated
+   Compiling phf_codegen v0.11.3
+    Checking sha2 v0.10.9
+    Checking opentelemetry v0.32.0
+    Checking tower-http v0.6.11
+    Checking windows-sys v0.48.0
+   Compiling phf_shared v0.13.1
+    Checking which v8.0.5
+    Checking web-time v1.1.0
+   Compiling phf_generator v0.13.1
+    Checking aws-smithy-schema v0.2.0
+   Compiling prost-derive v0.14.4
+    Checking cf-computer-hub-core v0.1.0 (G:\qidicode\crates\common\cf-computer-hub-core)
+    Checking aws-smithy-eventstream v0.61.1
+   Compiling phf_macros v0.11.3
+    Checking chacha20 v0.10.1
+    Checking hmac v0.12.1
+    Checking precomputed-hash v0.1.1
+    Checking rand v0.10.2
+    Checking image v0.25.10
+    Checking aws-smithy-http v0.64.0
+    Checking cf-version v0.2.0-dev (G:\qidicode\crates\codegen\cf-version)
+    Checking strum v0.27.2
+    Checking sha2 v0.11.0
+    Checking hyper v1.10.1
+    Checking phf v0.11.3
+    Checking prod-mc-cli-chat-proxy-types v0.1.0 (G:\qidicode\prod\mc\cli-chat-proxy-types)
+    Checking dirs-sys v0.5.0
+    Checking signature v2.2.0
+    Checking ff v0.13.1
+   Compiling blake3 v1.8.5
+    Checking rustc-hash v2.1.3
+    Checking base16ct v0.2.0
+    Checking group v0.13.0
+    Checking prost v0.14.4
+    Checking fastant v0.1.11
+    Checking sec1 v0.7.3
+    Checking dirs v6.0.0
+    Checking hkdf v0.12.4
+    Checking opentelemetry_sdk v0.32.1
+    Checking aws-credential-types v1.3.0
+   Compiling aws-types v1.4.0
+    Checking crypto-bigint v0.5.5
+    Checking num-iter v0.1.46
+    Checking num-bigint v0.4.8
+    Checking hyper-util v0.1.20
+    Checking polycool v0.4.0
+   Compiling strum_macros v0.26.4
+   Compiling fastrace-macro v0.7.18
+    Checking constant_time_eq v0.4.2
+    Checking rtrb v0.3.4
+    Checking fastrace v0.7.18
+    Checking elliptic-curve v0.13.8
+    Checking dirs-sys v0.4.1
+    Checking kurbo v0.13.1
+    Checking axum v0.8.9
+    Checking hyper-timeout v0.5.2
+    Checking dirs v5.0.1
+    Checking strum v0.26.3
+    Checking shellexpand v3.1.2
+    Checking aws-smithy-observability v0.3.0
+    Checking hmac v0.13.0
+   Compiling darling_core v0.20.11
+    Checking core_maths v0.1.1
+    Checking minimal-lexical v0.2.1
+    Checking float-cmp v0.9.0
+   Compiling rustls v0.23.42
+    Checking nom v7.1.3
+    Checking strict-num v0.1.1
+    Checking aws-smithy-runtime v1.12.0
+   Compiling darling_macro v0.20.11
+    Checking ttf-parser v0.25.1
+    Checking aws-sigv4 v1.5.1
+    Checking slotmap v1.1.1
+    Checking prost-types v0.14.4
+   Compiling rustls-webpki v0.103.13
+    Checking rfc6979 v0.4.0
+   Compiling string_cache_codegen v0.6.1
+   Compiling phf_codegen v0.13.1
+    Checking tracing-opentelemetry v0.33.0
+   Compiling curve25519-dalek v4.1.3
+    Checking quick-xml v0.41.0
+    Checking const-hex v1.19.1
+    Checking agent-client-protocol v0.10.4
+   Compiling num-bigint-dig v0.8.6
+    Checking unicode-properties v0.1.4
+   Compiling web_atoms v0.2.5
+    Checking ecdsa v0.16.9
+   Compiling darling v0.20.11
+    Checking tiny-skia-path v0.12.0
+    Checking primeorder v0.13.6
+    Checking aws-smithy-json v0.63.0
+   Compiling phf_macros v0.13.1
+    Checking cf-config v0.1.0 (G:\qidicode\crates\codegen\cf-config)
+   Compiling curve25519-dalek-derive v0.1.1
+    Checking unicode-bidi v0.3.18
+   Compiling protobuf v3.7.2
+    Checking regex-lite v0.1.9
+    Checking unicode-ccc v0.4.0
+    Checking pollster v0.4.0
+    Checking unicode-script v0.5.8
+    Checking unicode-bidi-mirroring v0.4.0
+    Checking fastrace-opentelemetry v0.18.1
+    Checking rustybuzz v0.20.1
+    Checking fontdb v0.23.0
+    Checking phf v0.13.1
+    Checking aws-runtime v1.8.1
+    Checking string_cache v0.9.0
+    Checking fastrace-tonic v0.1.1
+    Checking ed25519 v2.2.3
+    Checking pkcs1 v0.7.5
+    Checking reflink-copy v0.1.30
+    Checking protobuf-support v3.7.2
+    Checking getopts v0.2.24
+    Checking unicode-linebreak v0.1.5
+   Compiling prometheus v0.14.0
+    Checking xmlparser v0.13.6
+    Checking aws-smithy-xml v0.61.1
+    Checking ed25519-dalek v2.2.0
+    Checking rsa v0.9.10
+    Checking tiny-skia v0.12.0
+    Checking p384 v0.13.1
+    Checking p256 v0.13.2
+    Checking simple_asn1 v0.6.4
+    Checking tendril v0.5.1
+    Checking md-5 v0.11.0
+   Compiling string_cache_codegen v0.5.4
+    Checking block-padding v0.4.2
+    Checking font-types v0.11.3
+    Checking pem v3.0.6
+   Compiling filetime v0.2.29
+    Checking spin v0.10.1
+    Checking gix-trace v0.1.20
+    Checking pulldown-cmark-escape v0.11.0
+    Checking mac v0.1.1
+    Checking similar v2.7.0
+    Checking crc-fast v1.10.0
+    Checking pulldown-cmark v0.13.4
+    Checking futf v0.1.5
+   Compiling markup5ever v0.14.1
+    Checking markup5ever v0.38.0
+   Compiling tar v0.4.46
+    Checking read-fonts v0.39.2
+    Checking inout v0.2.2
+    Checking aws-smithy-query v0.61.1
+    Checking sha1 v0.11.0
+   Compiling phf_shared v0.14.0
+    Checking token-source v1.0.0
+    Checking gix-validate v0.11.2
+    Checking dtoa v1.0.11
+    Checking bumpalo v3.20.3
+    Checking path-clean v1.0.1
+    Checking aws-sdk-sts v1.108.0
+    Checking dtoa-short v0.3.5
+   Compiling phf_generator v0.14.0
+    Checking zopfli v0.8.3
+    Checking aws-smithy-checksums v0.65.0
+    Checking gix-path v0.12.2
+    Checking cipher v0.5.2
+    Checking tendril v0.4.3
+    Checking cf-sandbox v0.1.0 (G:\qidicode\crates\codegen\cf-sandbox)
+    Checking aws-sdk-sso v1.103.0
+    Checking aws-sdk-ssooidc v1.105.0
+   Compiling derive_builder_core v0.20.2
+    Checking string_cache v0.8.9
+   Compiling selectors v0.26.0
+    Checking lru v0.16.4
+   Compiling tokio-rustls v0.26.4
+    Checking env_filter v2.0.0
+    Checking chromiumoxide_types v0.9.1
+    Checking fxhash v0.2.1
+   Compiling cssparser-macros v0.6.1
+    Checking debug_unsafe v0.1.4
+    Checking futures-timer v3.0.4
+    Checking typed-path v0.12.3
+   Compiling hyper-rustls v0.27.9
+    Checking atoi_simd v0.18.1
+    Checking env_logger v0.11.11
+    Checking chromiumoxide_pdl v0.9.1
+   Compiling derive_builder_macro v0.20.2
+    Checking zip v8.6.0
+    Checking cssparser v0.34.0
+    Checking aws-sdk-s3 v1.138.1
+   Compiling reqwest v0.12.28
+   Compiling phf_macros v0.14.0
+    Checking write-fonts v0.48.1
+    Checking skrifa v0.42.1
+    Checking xml5ever v0.38.0
+    Checking html5ever v0.38.0
+    Checking eventsource-stream v0.2.3
+    Checking aws-config v1.9.0
+    Checking tungstenite v0.28.0
+    Checking errno v0.3.14
+    Checking cfb v0.7.3
+    Checking cf-circuit-breaker v0.1.0 (G:\qidicode\crates\common\cf-circuit-breaker)
+   Compiling derive_more v0.99.20
+   Compiling serde_repr v0.1.20
+   Compiling enum-ordinalize-derive v4.4.1
+   Compiling match_token v0.1.0
+    Checking servo_arc v0.4.3
+    Checking instant v0.1.13
+    Checking grid v1.0.1
+    Checking strsim v0.11.1
+    Checking cpubits v0.1.1
+    Checking hayro-ccitt v0.3.0
+    Checking fast-float2 v0.2.3
+    Checking html5ever v0.29.1
+    Checking hayro-jbig2 v0.3.0
+    Checking aes v0.9.1
+   Compiling enum-ordinalize v4.4.1
+    Checking taffy v0.12.2
+    Checking office_oxide v0.1.6
+    Checking backoff v0.4.0
+    Checking lsp-types v0.95.1
+    Checking markup5ever_rcdom v0.38.0+unofficial
+    Checking async-tungstenite v0.32.1
+    Checking rustix v1.1.4
+    Checking phf v0.14.0
+    Checking chromiumoxide_cdp v0.9.1
+    Checking derive_builder v0.20.2
+    Checking cbc v0.2.1
+    Checking fast_image_resize v6.0.0
+    Checking stringprep v0.1.5
+    Checking jpeg-decoder v0.3.2
+    Checking waitpid-any v0.3.0 (G:\qidicode\third_party\waitpid-any)
+    Checking windows-registry v0.6.1
+    Checking gix-utils v0.3.4
+    Checking cf-workspace-types v0.1.0 (G:\qidicode\crates\codegen\cf-workspace-types)
+   Compiling cf-tools v0.1.220-alpha.4 (G:\qidicode\crates\codegen\cf-tools)
+    Checking secrecy v0.10.3
+   Compiling async-openai-macros v0.1.1
+   Compiling async-stream-impl v0.3.6
+    Checking nom v8.0.0
+    Checking vte v0.14.1
+    Checking cf-token-estimation v0.1.0 (G:\qidicode\crates\codegen\cf-token-estimation)
+    Checking memo-map v0.3.3
+    Checking hayro-jpeg2000 v0.4.0
+    Checking ego-tree v0.10.0
+    Checking subsetter v0.2.6
+    Checking weezl v0.2.1
+    Checking qcms v0.3.0
+    Checking scraper v0.23.1
+    Checking minijinja v2.21.0
+    Checking strip-ansi-escapes v0.2.1
+    Checking async-stream v0.3.6
+    Checking htmd v0.5.4
+   Compiling educe v0.6.0
+    Checking infer v0.19.0
+    Checking fs2 v0.4.3
+    Checking zip v3.0.0
+    Checking pdf_oxide v0.3.74
+    Checking cf-interjection-core v0.1.0 (G:\qidicode\crates\common\cf-interjection-core)
+    Checking shlex v1.3.0
+    Checking prodash v31.0.0
+    Checking clap_lex v1.1.0
+   Compiling clap_derive v4.6.1
+    Checking clap_builder v4.6.2
+    Checking gix-error v0.2.5
+    Checking gix-features v0.48.1
+   Compiling heapless v0.8.0
+   Compiling libz-sys v1.1.29
+    Checking hash32 v0.3.1
+   Compiling libgit2-sys v0.18.5+1.9.4
+    Checking cf-compaction v0.1.0 (G:\qidicode\crates\common\cf-compaction)
+    Checking sha1-checked v0.10.0
+    Checking clap v4.6.2
+    Checking static_assertions v1.1.0
+    Checking gix-date v0.15.6
+    Checking foldhash v0.1.5
+    Checking faster-hex v0.10.0
+    Checking shell-words v1.1.1
+    Checking hashbrown v0.15.5
+    Checking gix-actor v0.41.1
+    Checking gix-hash v0.25.1
+    Checking debugid v0.8.0
+    Checking rustc-demangle v0.1.28
+    Checking sentry-types v0.42.0
+    Checking gix-hashtable v0.15.2
+    Checking backtrace v0.3.76
+    Checking gix-fs v0.21.2
+    Checking gix-object v0.60.0
+   Compiling tree-sitter-language v0.1.7
+    Checking gix-chunk v0.7.2
+    Checking unicode-segmentation v1.13.3
+    Checking nonempty v0.12.0
+    Checking gix-tempfile v23.0.2
+    Checking gix-quote v0.7.2
+    Checking gix-lock v23.0.1
+    Checking gix-glob v0.26.1
+    Checking gix-commitgraph v0.37.1
+   Compiling findshlibs v0.10.2
+    Checking unicode-bom v2.0.3
+    Checking num_cpus v1.17.0
+    Checking gix-revwalk v0.31.0
+   Compiling sentry-contexts v0.42.0
+    Checking kstring v2.0.4
+   Compiling darling_core v0.23.0
+    Checking os_info v3.15.0
+    Checking cf-secrets v0.1.0 (G:\qidicode\crates\codegen\cf-secrets)
+    Checking hostname v0.4.2
+    Checking sentry-core v0.42.0
+   Compiling windows_x86_64_msvc v0.53.1
+    Checking gix-attributes v0.33.2
+    Checking gix-sec v0.14.1
+    Checking cf-acp-lib v0.1.0 (G:\qidicode\crates\codegen\cf-acp-lib)
+    Checking async-lsp v0.2.4
+    Checking sentry-backtrace v0.42.0
+    Checking sentry-debug-images v0.42.0
+   Compiling ahash v0.8.12
+    Checking hmac-sha256 v1.1.14
+    Checking sentry-tracing v0.42.0
+    Checking sentry-panic v0.42.0
+    Checking sentry-anyhow v0.42.0
+    Checking symlink v0.1.0
+    Checking mid v4.0.0 (G:\qidicode\third_party\mid)
+    Checking tracing-appender v0.2.5
+    Checking gix-ref v0.63.0
+    Checking gix-config-value v0.18.1
+    Checking tracing-chrome v0.7.2
+    Checking cf-env v0.1.0 (G:\qidicode\crates\codegen\cf-env)
+    Checking whoami v1.6.1
+    Checking windows-targets v0.53.5
+    Checking gix-traverse v0.57.0
+    Checking gix-command v0.9.1
+    Checking gix-packetline v0.21.5
+    Checking gix-bitmap v0.3.2
+    Checking windows-sys v0.60.2
+    Checking gix-pathspec v0.18.1
+    Checking gix-ignore v0.21.1
+    Checking gix-url v0.36.2
+    Checking crossbeam-queue v0.3.13
+    Checking gix-index v0.51.0
+   Compiling darling_macro v0.23.0
+    Checking bit-vec v0.8.0
+    Checking crossbeam v0.8.4
+    Checking gix-filter v0.30.0
+    Checking gix-discover v0.51.0
+    Checking gix-revision v0.45.0
+    Checking bit-set v0.8.0
+    Checking clru v0.6.3
+   Compiling darling v0.23.0
+    Checking gix-imara-diff v0.2.3
+   Compiling camino v1.2.4
+    Checking fixedbitset v0.4.2
+    Checking gix-refspec v0.41.0
+    Checking gix-pack v0.70.0
+    Checking gix-worktree v0.52.0
+    Checking gix-transport v0.57.2
+    Checking gix-config v0.56.0
+    Checking gix-shallow v0.12.1
+    Checking gix-dir v0.25.0
+    Checking gix-diff v0.63.0
+   Compiling maybe-async v0.2.11
+   Compiling libmimalloc-sys v0.1.49
+    Checking gix-odb v0.80.0
+    Checking gix-protocol v0.61.0
+    Checking gix-submodule v0.30.0
+    Checking gix-status v0.30.0
+   Compiling libsqlite3-sys v0.35.0
+   Compiling tree-sitter v0.25.10
+   Compiling tree-sitter-typescript v0.23.2
+   Compiling tree-sitter-javascript v0.25.0
+   Compiling tree-sitter-rust v0.24.2
+   Compiling tree-sitter-go v0.25.0
+   Compiling tree-sitter-python v0.25.0
+    Checking gix v0.83.0
+    Checking streaming-iterator v0.1.9
+    Checking mimalloc v0.1.52
+    Checking cf-paths v0.1.0 (G:\qidicode\crates\codegen\cf-paths)
+    Checking petgraph v0.6.5
+    Checking hashlink v0.10.0
+    Checking fallible-streaming-iterator v0.1.9
+    Checking fallible-iterator v0.3.0
+    Checking nohash-hasher v0.2.0
+    Checking num-rational v0.4.2
+    Checking num-complex v0.4.6
+    Checking cf-gix-status v0.1.0 (G:\qidicode\crates\codegen\cf-gix-status)
+    Checking notify-types v2.1.0
+    Checking borrow-or-share v0.2.4
+   Compiling rmcp v2.2.0
+    Checking fluent-uri v0.3.2
+    Checking num v0.4.3
+    Checking notify v8.2.0
+    Checking fraction v0.15.4
+    Checking file-id v0.2.3
+   Compiling rmcp-macros v2.2.0
+    Checking fancy-regex v0.14.0
+    Checking uuid-simd v0.8.0
+    Checking filedescriptor v0.8.3
+    Checking rusqlite v0.37.0
+    Checking referencing v0.30.0
+    Checking rapidhash v4.5.1
+    Checking sse-stream v0.2.4
+    Checking email_address v0.2.9
+    Checking num-cmp v0.1.0
+   Compiling pastey v0.2.3
+   Compiling cfg_aliases v0.1.1
+    Checking bytecount v0.6.9
+    Checking notify-debouncer-full v0.5.0
+   Compiling nix v0.28.0
+    Checking webbrowser v1.2.1
+   Compiling winreg v0.10.1
+   Compiling tree-sitter-bash v0.25.1
+    Checking nucleo-matcher v0.3.1 (https://github.com/helix-editor/nucleo.git?rev=5b74652#5b74652e)
+    Checking cf-sqlite-journal v0.1.0 (G:\qidicode\crates\codegen\cf-sqlite-journal)
+    Checking serial2 v0.2.37
+    Checking shared_library v0.1.9
+    Checking cf-fast-worktree v0.1.0 (G:\qidicode\crates\codegen\cf-fast-worktree)
+    Checking downcast-rs v1.2.1
+    Checking humantime v2.4.0
+    Checking cf-hunk-tracker v0.1.0 (G:\qidicode\crates\codegen\cf-hunk-tracker)
+    Checking nucleo v0.5.0 (https://github.com/helix-editor/nucleo.git?rev=5b74652#5b74652e)
+    Checking md5 v0.8.1
+    Checking portable-pty v0.9.0
+    Checking humantime-serde v1.1.1
+    Checking glob v0.3.3
+    Checking error-code v3.3.2
+    Checking cf-models v0.1.0 (G:\qidicode\crates\codegen\cf-models)
+   Compiling serial_test_derive v3.5.0
+    Checking clipboard-win v5.4.1
+   Compiling sqlite-vec v0.1.7-alpha.2
+    Checking arboard v3.6.1
+   Compiling portable-atomic v1.14.0
+   Compiling stop-words v0.9.0
+    Checking itertools v0.13.0
+    Checking toml_datetime v0.6.11
+    Checking serde_spanned v0.6.9
+    Checking serial_test v3.5.0
+    Checking toml_write v0.1.2
+   Compiling cached_proc_macro v0.25.0
+    Checking toml_edit v0.22.27
+    Checking cf-hooks-plugins-types v0.1.0 (G:\qidicode\crates\codegen\cf-hooks-plugins-types)
+    Checking cached_proc_macro_types v0.1.1
+    Checking cf-tracing-macros v0.1.0 (G:\qidicode\crates\codegen\cf-tracing-macros)
+   Compiling cf-shell v0.1.220-alpha.4 (G:\qidicode\crates\codegen\cf-shell)
+    Checking async-lock v3.4.2
+    Checking rust-stemmers v1.2.0
+    Checking tagptr v0.2.0
+    Checking cached v0.56.0
+    Checking deunicode v1.6.2
+    Checking moka v0.12.15
+    Checking notify-debouncer-mini v0.6.0
+    Checking infer v0.15.0
+    Checking cf-announcements v0.1.0 (G:\qidicode\crates\codegen\cf-announcements)
+    Checking tokio-retry v0.3.2
+    Checking process-wrap v9.1.0
+    Checking backon v1.6.0
+    Checking cf-system-power v0.1.0 (G:\qidicode\crates\codegen\cf-system-power)
+    Checking bm25 v2.3.2
+    Checking cf-agent-lifecycle v0.1.0 (G:\qidicode\crates\codegen\cf-agent-lifecycle)
+    Checking cf-prompt-queue v0.1.0 (G:\qidicode\crates\codegen\cf-prompt-queue)
+    Checking kanal v0.1.1
+    Checking serde_ignored v0.1.14
+    Checking gethostname v1.1.0
+    Checking obfstr v0.4.6
+    Checking tdigests v1.0.1
+    Checking ciborium-io v0.2.2
+    Checking plotters-backend v0.3.7
+    Checking ciborium-ll v0.2.2
+    Checking itertools v0.10.5
+    Checking cast v0.3.0
+    Checking tinytemplate v1.2.1
+    Checking oorandom v11.1.5
+    Checking anes v0.1.6
+    Checking plotters-svg v0.3.7
+    Checking cf-test-utils v0.1.0 (G:\qidicode\crates\common\cf-test-utils)
+    Checking ciborium v0.2.2
+    Checking cf-log v0.1.0 (G:\qidicode\crates\codegen\cf-log)
+    Checking cursor-icon v1.2.0
+    Checking castaway v0.2.4
+    Checking plotters v0.3.7
+    Checking vte v0.15.0
+    Checking encode_unicode v1.0.0
+   Compiling instability v0.3.12
+    Checking unicode-width v0.1.14
+   Compiling paste v1.0.15
+    Checking crossterm_winapi v0.9.1
+    Checking unit-prefix v0.5.2
+   Compiling syn v1.0.109
+   Compiling indoc v2.0.7
+    Checking console v0.16.4
+    Checking unicode-truncate v1.1.0
+    Checking compact_str v0.8.2
+    Checking crossterm v0.28.1
+    Checking lru v0.12.5
+    Checking criterion-plot v0.5.0
+    Checking cassowary v0.3.0
+    Checking indicatif v0.18.6
+   Compiling onig_sys v69.9.3
+    Checking polling v3.11.0
+    Checking criterion v0.6.0
+    Checking miow v0.6.1
+    Checking piper v0.2.5
+    Checking ordered_hashmap v0.0.3 (G:\qidicode\third_party\ordered_hashmap)
+    Checking terminput v0.3.1
+    Checking linked-hash-map v0.5.6
+    Checking graphlib_rust v0.0.2 (G:\qidicode\third_party\graphlib_rust)
+    Checking fancy-regex v0.16.2
+    Checking alacritty_terminal v0.26.0
+    Checking ratatui v0.29.0
+    Checking plist v1.10.0
+    Checking yaml-rust v0.4.5
+    Checking itertools v0.14.0
+    Checking bincode v1.3.3
+    Checking smawk v0.3.3
+    Checking textwrap v0.16.2
+    Checking compact_str v0.9.1
+    Checking kasuari v0.4.12
+    Checking windows-result v0.1.2
+   Compiling phf_shared v0.12.1
+    Checking lru v0.18.1
+    Checking windows-core v0.54.0
+   Compiling phf_generator v0.12.1
+    Checking dagre_rust v0.0.5 (G:\qidicode\third_party\dagre_rust)
+    Checking ptyctl v0.1.0 (G:\qidicode\crates\codegen\ptyctl)
+    Checking svgtypes v0.16.1
+    Checking anstyle-parse v0.2.7
+    Checking unicode-truncate v2.0.1
+    Checking simplecss v0.2.2
+    Checking roxmltree v0.21.1
+   Compiling cpal v0.15.3
+    Checking is_ci v1.2.0
+    Checking pico-args v0.5.0
+    Checking ratatui-core v0.1.2
+    Checking unicode-vo v0.1.0
+    Checking data-url v0.3.2
+    Checking imagesize v0.14.0
+    Checking xmlwriter v0.1.0
+    Checking supports-color v3.0.2
+    Checking windows v0.54.0
+   Compiling phf_macros v0.12.1
+    Checking cf-markdown-core v0.1.0 (G:\qidicode\crates\codegen\cf-markdown-core)
+    Checking usvg v0.47.0
+   Compiling convert_case v0.8.0
+    Checking anstyle-lossy v1.1.5
+    Checking rgb v0.8.53
+   Compiling optfield v0.4.0
+    Checking linkify v0.10.0
+    Checking yansi v1.0.1
+    Checking html-escape v0.2.14
+    Checking tui-scrollbar v0.2.7
+   Compiling dark-light v2.0.0
+    Checking dasp_sample v0.11.0
+    Checking phf v0.12.1
+    Checking mermaid-to-svg v0.1.0 (G:\qidicode\third_party\mermaid-to-svg)
+    Checking cf-ratatui-inline v0.1.0 (G:\qidicode\crates\codegen\cf-ratatui-inline)
+    Checking winreg v0.52.0
+   Compiling documented-macros v0.9.2
+    Checking wait-timeout v0.2.1
+    Checking cf-ratatui-textarea v0.1.0 (G:\qidicode\crates\codegen\cf-ratatui-textarea)
+   Compiling enum_delegate_lib v0.2.0
+    Checking cf-crash-handler v0.1.0 (G:\qidicode\crates\codegen\cf-crash-handler)
+    Checking resvg v0.47.0
+    Checking simdutf8 v0.1.5
+    Checking diff v0.1.13
+   Compiling cf-pager v0.1.220-alpha.4 (G:\qidicode\crates\codegen\cf-pager)
+    Checking ansi-to-tui v7.0.0
+    Checking clap_complete v4.6.7
+   Compiling enum_delegate v0.2.0
+    Checking pretty_assertions v1.4.1
+    Checking assert-json-diff v2.0.2
+    Checking deadpool-runtime v0.1.4
+    Checking documented v0.9.2
+    Checking insta v1.48.0
+    Checking deadpool v0.12.3
+   Compiling wezterm-dynamic-derive v0.1.1
+    Checking ordered-float v4.6.0
+   Compiling ucd-trie v0.1.7
+   Compiling terminfo v0.9.0
+    Checking wiremock v0.6.5
+   Compiling pest v2.8.7
+    Checking lab v0.11.0
+    Checking bit-vec v0.6.3
+    Checking onig v6.5.3
+    Checking csscolorparser v0.6.2
+    Checking mac_address v1.1.8
+    Checking bit-set v0.5.3
+    Checking wezterm-dynamic v0.2.1
+    Checking euclid v0.22.14
+    Checking deltae v0.3.2
+    Checking fancy-regex v0.11.0
+    Checking wezterm-blob-leases v0.1.1
+    Checking wezterm-color-types v0.3.0
+    Checking syntect v5.3.0
+    Checking wezterm-bidi v0.2.3
+    Checking vtparse v0.6.2
+    Checking cf-mermaid v0.1.0 (G:\qidicode\crates\codegen\cf-mermaid)
+    Checking wezterm-input-types v0.1.0
+   Compiling num-derive v0.4.2
+    Checking finl_unicode v1.4.0
+   Compiling pest_meta v2.8.7
+    Checking memmem v0.1.1
+    Checking colored_json v5.0.0
+    Checking ansi-width v0.1.0
+    Checking lipsum v0.9.1
+   Compiling labyrinth_macros v3.0.2
+    Checking colored v3.1.1
+   Compiling cf-pager-bin v0.1.220-alpha.4 (G:\qidicode\crates\codegen\cf-pager-bin)
+    Checking anstyle-syntect v1.0.5
+    Checking two-face v0.4.5
+    Checking fuzzy-matcher v0.3.7
+    Checking assert_matches v1.5.0
+    Checking mockito v1.7.2
+    Checking cryptify v3.2.1
+    Checking cf-markdown v0.1.0 (G:\qidicode\crates\codegen\cf-markdown)
+   Compiling pest_generator v2.8.7
+    Checking cf-dirs v0.1.0 (G:\qidicode\crates\codegen\cf-dirs)
+   Compiling pest_derive v2.8.7
+    Checking termwiz v0.23.3
+warning: unused import: `crate::test_support::deletable_linked_worktree`
+   --> crates\codegen\cf-fast-worktree\src\auto_gc.rs:687:9
+    |
+687 |     use crate::test_support::deletable_linked_worktree;
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `super::*`
+   --> crates\codegen\cf-fast-worktree\src\git\probe.rs:258:9
+    |
+258 |     use super::*;
+    |         ^^^^^^^^
+
+warning: constant `CHILD_SNAPSHOT_TEST` is never used
+ --> crates\codegen\cf-fast-worktree\src\git\safety_tests\gate.rs:6:7
+  |
+6 | const CHILD_SNAPSHOT_TEST: &str = "git::safety::tests::gate::snapshot_under_a_foreign_clean_filter";
+  |       ^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `expire_now` is never used
+  --> crates\codegen\cf-fast-worktree\src\test_support.rs:34:15
+   |
+34 | pub(crate) fn expire_now() -> crate::api::gc::GcOptions {
+   |               ^^^^^^^^^^
+
+warning: function `expire_now_forced` is never used
+  --> crates\codegen\cf-fast-worktree\src\test_support.rs:43:15
+   |
+43 | pub(crate) fn expire_now_forced() -> crate::api::gc::GcOptions {
+   |               ^^^^^^^^^^^^^^^^^
+
+warning: function `dry_run_opts` is never used
+  --> crates\codegen\cf-fast-worktree\src\test_support.rs:52:15
+   |
+52 | pub(crate) fn dry_run_opts() -> crate::api::gc::GcOptions {
+   |               ^^^^^^^^^^^^
+
+warning: function `deletable_standalone_worktree` is never used
+   --> crates\codegen\cf-fast-worktree\src\test_support.rs:105:15
+    |
+105 | pub(crate) fn deletable_standalone_worktree(root: &Path, name: &str) -> (PathBuf, PathBuf) {
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `cf-fast-worktree` (lib test) generated 7 warnings (run `cargo fix --lib -p cf-fast-worktree --tests` to apply 2 suggestions)
+    Checking git2 v0.20.4
+    Checking cf-codebase-graph v0.1.0 (G:\qidicode\crates\codegen\cf-codebase-graph)
+    Checking cf-fsnotify v0.1.0 (G:\qidicode\crates\codegen\cf-fsnotify)
+   Compiling aws-lc-rs v1.17.3
+    Checking jsonwebtoken v10.4.0
+    Checking tungstenite v0.27.0
+    Checking rustls-platform-verifier v0.7.0
+    Checking tonic v0.14.6
+    Checking tokio-tungstenite v0.27.0
+    Checking reqwest v0.13.4
+    Checking aws-smithy-http-client v1.2.0
+    Checking cf-test-support v0.1.0 (G:\qidicode\crates\codegen\cf-test-support)
+    Checking cf-voice v0.1.0 (G:\qidicode\crates\codegen\cf-voice)
+    Checking opentelemetry-http v0.32.0
+    Checking gcloud-metadata v1.0.2
+    Checking reqwest-middleware v0.5.2
+    Checking chromiumoxide v0.9.1
+    Checking reqwest-middleware v0.4.2
+    Checking fastrace-reqwest v0.2.0
+    Checking reqwest-eventsource v0.6.0
+    Checking cf-mixpanel v0.1.0 (G:\qidicode\crates\codegen\cf-mixpanel)
+    Checking sentry v0.42.0
+    Checking oauth2 v5.0.0
+    Checking gcloud-auth v1.3.0
+    Checking jsonschema v0.30.0
+    Checking token_stats_service v0.1.0 (G:\qidicode\tools\media-gen-agent\token_stats_service)
+    Checking ptyctl-cli v0.1.0 (G:\qidicode\crates\codegen\ptyctl-cli)
+    Checking async-openai v0.33.1
+    Checking cf-auth v0.1.0 (G:\qidicode\crates\codegen\cf-auth)
+    Checking cf-pager-pty-harness v0.1.0 (G:\qidicode\crates\codegen\cf-pager-pty-harness)
+    Checking tonic-prost v0.14.6
+    Checking tonic-types v0.14.6
+    Checking opentelemetry-proto v0.32.0
+    Checking gcloud-storage v1.3.0
+    Checking opentelemetry-otlp v0.32.0
+    Checking cf-tracing v0.1.0 (G:\qidicode\crates\common\cf-tracing)
+    Checking cf-computer-hub-sdk v0.1.0 (G:\qidicode\crates\common\cf-computer-hub-sdk)
+    Checking cf-file-utils v0.1.0 (G:\qidicode\crates\codegen\cf-file-utils)
+    Checking cf-computer-hub-mcp-adapter v0.1.0 (G:\qidicode\crates\common\cf-computer-hub-mcp-adapter)
+    Checking cf-sampling-types v0.1.0 (G:\qidicode\crates\codegen\cf-sampling-types)
+    Checking cf-hooks v0.1.0 (G:\qidicode\crates\codegen\cf-hooks)
+warning: function `make_envelope` is never used
+   --> crates\codegen\cf-hooks\tests\integration.rs:422:4
+    |
+422 | fn make_envelope(event: HookEventName, payload: HookPayload) -> HookEventEnvelope {
+    |    ^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cf-hooks` (test "integration") generated 1 warning
+    Checking cf-sampler v0.1.0 (G:\qidicode\crates\codegen\cf-sampler)
+    Checking cf-agent v0.1.0 (G:\qidicode\crates\codegen\cf-agent)
+    Checking cf-chat-state v0.1.0 (G:\qidicode\crates\codegen\cf-chat-state)
+    Checking cf-subagent-resolution v0.1.0 (G:\qidicode\crates\codegen\cf-subagent-resolution)
+warning: unused import: `PathBuf`
+ --> crates\codegen\cf-tools\src\implementations\lsp\tests.rs:2:23
+  |
+2 | use std::path::{Path, PathBuf};
+  |                       ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+    Checking cf-telemetry v0.1.0 (G:\qidicode\crates\codegen\cf-telemetry)
+    Checking cf-plugin-marketplace v0.1.0 (G:\qidicode\crates\codegen\cf-plugin-marketplace)
+    Checking cf-mcp v0.1.0 (G:\qidicode\crates\codegen\cf-mcp)
+    Checking cf-shared v0.0.0 (G:\qidicode\crates\codegen\cf-shared)
+    Checking cf-shell-base v0.1.0 (G:\qidicode\crates\codegen\cf-shell-base)
+    Checking cf-workspace v0.1.220-alpha.4 (G:\qidicode\crates\codegen\cf-workspace)
+warning: `cf-tools` (lib test) generated 1 warning (run `cargo fix --lib -p cf-tools --tests` to apply 1 suggestion)
+    Checking cf-http v0.1.0 (G:\qidicode\crates\codegen\cf-http)
+    Checking cf-pager-render v0.1.0 (G:\qidicode\crates\codegen\cf-pager-render)
+    Checking cf-shell-session-support v0.1.0 (G:\qidicode\crates\codegen\cf-shell-session-support)
+    Checking cf-memory v0.1.0 (G:\qidicode\crates\codegen\cf-memory)
+warning: unused import: `terminal_context`
+  --> crates\codegen\cf-pager-render\src\glyphs.rs:20:37
+   |
+20 | use crate::terminal::{TerminalName, terminal_context};
+   |                                     ^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `windows_output_cp_is_utf8` is never used
+  --> crates\codegen\cf-pager-render\src\glyphs.rs:33:4
+   |
+33 | fn windows_output_cp_is_utf8() -> bool {
+   |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `GetConsoleOutputCP` is never used
+  --> crates\codegen\cf-pager-render\src\glyphs.rs:35:12
+   |
+35 |         fn GetConsoleOutputCP() -> u32;
+   |            ^^^^^^^^^^^^^^^^^^
+
+warning: `cf-pager-render` (lib test) generated 3 warnings (run `cargo fix --lib -p cf-pager-render --tests` to apply 1 suggestion)
+warning: unused import: `reasoning_pregenerate::*`
+   --> crates\codegen\cf-shell\src\session\acp_session.rs:145:5
+    |
+145 | use reasoning_pregenerate::*;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `EnterPlanModeTool` and `ExitPlanModeTool`
+   --> crates\codegen\cf-shell\src\session\acp_session_tests\dynamic_tools_phase_a_tests.rs:455:9
+    |
+455 |         EnterPlanModeTool, ExitPlanModeTool, ReadFileTool,
+    |         ^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^
+
+warning: unused import: `super::*`
+    --> crates\codegen\cf-shell\src\terminal\streaming_local_terminal.rs:1357:9
+     |
+1357 |     use super::*;
+     |         ^^^^^^^^
+
+warning: `cf-shell` (lib) generated 1 warning (run `cargo fix --lib -p cf-shell` to apply 1 suggestion)
+    Checking cf-update v0.1.220-alpha.4 (G:\qidicode\crates\codegen\cf-update)
+warning: unused imports: `PathBuf` and `Path`
+  --> crates\codegen\cf-update\tests\test_install_sh.rs:30:17
+   |
+30 | use std::path::{Path, PathBuf};
+   |                 ^^^^  ^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `std::process::Command`
+  --> crates\codegen\cf-update\tests\test_install_sh.rs:31:5
+   |
+31 | use std::process::Command;
+   |     ^^^^^^^^^^^^^^^^^^^^^
+
+warning: constant `GOOD_SCRIPT` is never used
+  --> crates\codegen\cf-update\tests\test_install_sh.rs:62:7
+   |
+62 | const GOOD_SCRIPT: &str = "#!/bin/sh\nexit 0\n";
+   |       ^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INSTALLER_BLOCK_START` is never used
+  --> crates\codegen\cf-update\tests\test_install_sh.rs:63:7
+   |
+63 | const INSTALLER_BLOCK_START: &str = "# >>> grok installer >>>";
+   |       ^^^^^^^^^^^^^^^^^^^^^
+
+warning: `cf-update` (test "test_install_sh") generated 4 warnings (run `cargo fix --test "test_install_sh" -p cf-update` to apply 2 suggestions)
+warning: `cf-shell` (lib test) generated 3 warnings (1 duplicate) (run `cargo fix --lib -p cf-shell --tests` to apply 2 suggestions)
+    Checking cf-pager-minimal v0.1.0 (G:\qidicode\crates\codegen\cf-pager-minimal)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8m 52s

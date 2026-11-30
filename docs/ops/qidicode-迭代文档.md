@@ -570,6 +570,16 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 证据：`docs/fix-plans/evidence/2026-11-23-harness-efficiency/schema-release/`；原始探针脚本与请求留在 `target/tmp/schema-release/`。
 - 边界：探针使用本地 mock，不代表外部真实模型质量；未跑 E1；MCP 外部 schema 与存储 `input_schema` 仍不在本片计费面。
 
+### 2.31 SamplerConfig Debug 密钥脱敏（2026-11-30）
+
+- 触发：技能优化审计的证据包中，`cf_shell::agent::mvp_agent::acp_agent` DEBUG 日志打印了 `SamplerConfig`，派生 `Debug` 将 `api_key` 与 `extra_headers` 明文落盘。
+- 根因：`cf-sampler/src/config.rs` 的 `SamplerConfig` 直接派生 `Debug`，未区分凭证字段与普通配置。
+- 修复：移除派生 `Debug`，实现自定义 `Debug`；`api_key` 统一显示 `[REDACTED]`，`extra_headers` 只显示 header 名、所有值脱敏；`fallback_configs` 递归复用同一实现。Serde 与运行逻辑不变。
+- 回归：新增主配置与 fallback 两条密钥/header 脱敏测试；`cargo test -p cf-sampler` **209 passed / 0 failed**；`cargo check --workspace --tests` **0 errors**；`rustfmt --check` 通过。
+- 安全建议：已暴露的 relay key 应轮换；历史 session debug 日志可能仍含旧 key，不应外发。
+- 边界：尚未构建包含本修复的 release exe，未推送远端。
+- 证据：`target/tmp/samplerconfig-redaction/`。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则
