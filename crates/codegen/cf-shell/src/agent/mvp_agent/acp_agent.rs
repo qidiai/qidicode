@@ -3215,7 +3215,7 @@ impl acp::Agent for MvpAgent {
             | "x.ai/internal/reload_project_mcp_servers" | "x.ai/internal/reload_skills"
             | "x.ai/internal/reload_models" | "x.ai/internal/reload_models_cache"
             | "x.ai/internal/auth_cleared" | "x.ai/plugins/reload"
-            | "x.ai/commands/list" => {
+            | "x.ai/commands/list" | "x.ai/session/cost_summary" => {
                 crate::extensions::session_admin::handle(self, &args).await
             }
             "x.ai/session/repair" => crate::extensions::repair::handle(self, &args).await,

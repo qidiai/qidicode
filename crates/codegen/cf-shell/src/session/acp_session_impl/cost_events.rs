@@ -257,9 +257,7 @@ pub(super) fn emit_sampler_metrics(
 // call site.
 #[path = "cost_events_summary.rs"]
 mod cost_events_summary;
-pub(crate) use cost_events_summary::{
-    SessionCostAggregator, SessionCostSummary, TokenUsageSummary, emit_summary,
-};
+pub(crate) use cost_events_summary::{SessionCostAggregator, emit_summary};
 
 // Module assembly: the tool-lifecycle stage events (proposed / denied /
 // completed) live in the `cost_events_tool` child module. Re-export its four

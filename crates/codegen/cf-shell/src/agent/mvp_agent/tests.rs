@@ -3108,6 +3108,30 @@ fn ext_method_rewind_uses_local_dispatch_without_bridge() {
         assert_eq!(err.code, acp::Error::resource_not_found(None).code);
     });
 }
+/// `x.ai/session/cost_summary` must be routed into `session_admin`, not fall
+/// through to the generic `method_not_found` arm: a pager `/usage session`
+/// query that never reaches the handler would silently make the Phase 1
+/// observability path unreachable at runtime.
+#[test]
+fn ext_method_session_cost_summary_reaches_session_admin() {
+    use acp::Agent as _;
+    run_local_for_bridge_test(|| async {
+        let agent = build_minimal_agent_for_tests();
+        let params = serde_json::json!({ "sessionId" : "sess-cost-missing" });
+        let err = agent
+            .ext_method(acp::ExtRequest::new(
+                "x.ai/session/cost_summary",
+                std::sync::Arc::from(serde_json::value::to_raw_value(&params).unwrap()),
+            ))
+            .await
+            .expect_err("unknown session must error inside the handler");
+        assert_eq!(
+            err.code,
+            acp::Error::invalid_params().code,
+            "the method must reach session_admin and fail on the unknown session id, not method_not_found"
+        );
+    });
+}
 #[test]
 fn cancel_does_not_forward_to_bridge_in_local_mode() {
     use crate::session::SessionCommand;

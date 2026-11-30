@@ -34,6 +34,21 @@ use super::cost_events_progress::ProgressKind;
 use super::cost_events_tool::ToolStage;
 use super::CostOutcome;
 
+/// Closed denial-code vocabulary. The tool layer already maps every denial
+/// onto one of these constants; the aggregator re-checks the set so a
+/// mistakenly swapped `&str` argument can never turn a free-form reason into
+/// a summary key (and from there into the unified log).
+const CLOSED_DENIAL_CODES: [&str; 8] = [
+    "permission_denied",
+    "hook_denied",
+    "cancelled",
+    "followup",
+    "invalid_tool",
+    "parse_error",
+    "prepare_error",
+    "batch_cancelled",
+];
+
 /// Unified-log event name for the emitted summary. Kept here (rather than in the
 /// parent) because the emit helpers below are its only producers; consumers key
 /// off `event` in ctx, so the string and the ctx field must be built together.
@@ -75,6 +90,9 @@ pub(crate) struct TokenUsageSummary {
     pub provider_wire_total_tokens: u64,
     /// Caller-supplied `UsageLedger` input+output reconciliation value. This is
     /// injected at `summary()` time because the aggregator never derives it.
+    /// A sampler detail skipped for a missing `task_id` is not recorded here,
+    /// so this value can legitimately exceed the provider sums; the two
+    /// calibers are reported side by side rather than forced equal.
     pub ledger_input_plus_output_tokens: u64,
     /// Sum of compaction-event token estimates. Strictly separate from the
     /// provider fields: mixing them would fabricate a measurement.
@@ -378,7 +396,9 @@ impl SessionCostAggregator {
             ToolStage::Denied => {
                 state.tool_calls_denied += 1;
                 if let Some(code) = denial_code {
-                    *state.denial_codes.entry(code.to_owned()).or_insert(0) += 1;
+                    if CLOSED_DENIAL_CODES.contains(&code) {
+                        *state.denial_codes.entry(code.to_owned()).or_insert(0) += 1;
+                    }
                 }
             }
             ToolStage::Completed => {

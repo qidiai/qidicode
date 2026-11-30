@@ -294,6 +294,33 @@ fn ledger_reconciliation_matches_provider_totals_without_subagents() {
 }
 
 #[test]
+fn ledger_reconciliation_reports_divergence_when_sampler_detail_is_skipped() {
+    let mut ledger = UsageLedger::default();
+    let agg = SessionCostAggregator::new();
+    let usage = sample_usage(100, 10, 999, 40);
+
+    // Production path: `record_response_token_usage` always books the ledger,
+    // while `emit_sampler_detail` skips when `task_id` is unavailable. The
+    // summary must surface that gap rather than silently claiming equality.
+    ledger.record_main_loop_call("model-x", &usage, None, None);
+    let ledger_total = ledger.totals.total_tokens();
+
+    let summary = agg.summary(ledger_total);
+    assert_eq!(
+        summary.token_usage.provider_input_tokens
+            + summary.token_usage.provider_output_tokens,
+        0
+    );
+    assert_eq!(summary.token_usage.ledger_input_plus_output_tokens, 110);
+    assert!(
+        summary.token_usage.ledger_input_plus_output_tokens
+            > summary.token_usage.provider_input_tokens
+                + summary.token_usage.provider_output_tokens,
+        "a skipped sampler detail must not be hidden by forcing the two calibers equal"
+    );
+}
+
+#[test]
 fn subagent_usage_stays_in_the_ledger_and_summary_excludes_subagents() {
     let agg = SessionCostAggregator::new();
     let mut ledger = UsageLedger::default();
@@ -432,7 +459,9 @@ fn summary_event_key_set_is_closed() {
                 items.iter().any(|item| contains_canary(item, canary))
             }
             serde_json::Value::Object(map) => {
-                map.values().any(|item| contains_canary(item, canary))
+                map.keys()
+                    .any(|key| key != "novel_receipt" && key.contains(canary))
+                    || map.values().any(|item| contains_canary(item, canary))
             }
             _ => false,
         }
@@ -456,7 +485,10 @@ fn summary_event_key_set_is_closed() {
                         .is_some_and(|c| c.is_ascii_alphanumeric())
             }),
             serde_json::Value::Array(items) => items.iter().any(leaks_provider_key),
-            serde_json::Value::Object(map) => map.values().any(leaks_provider_key),
+            serde_json::Value::Object(map) => {
+                map.keys().any(|key| leaks_provider_key(&Value::String(key.to_string())))
+                    || map.values().any(|item| leaks_provider_key(item))
+            }
             _ => false,
         }
     }
@@ -464,4 +496,42 @@ fn summary_event_key_set_is_closed() {
         !leaks_provider_key(&ctx),
         "summary event leaked a provider key shape"
     );
+}
+
+#[test]
+fn denial_codes_reject_free_form_reason_text() {
+    let agg = SessionCostAggregator::new();
+
+    // A swapped `&str` argument at the emit site must not be able to widen
+    // the summary key set: only the closed denial vocabulary is recorded.
+    agg.record_tool_stage(
+        ToolStage::Denied,
+        CostOutcome::Error,
+        Some("rm -rf /"),
+        Some("round:canary"),
+        1,
+    );
+    agg.record_tool_stage(
+        ToolStage::Denied,
+        CostOutcome::Error,
+        Some("permission_denied"),
+        Some("round:canary"),
+        2,
+    );
+
+    let summary = agg.summary(0);
+    assert_eq!(
+        summary.denial_codes.keys().collect::<Vec<_>>(),
+        vec!["permission_denied"],
+        "free-form denial text must not become a summary key"
+    );
+
+    let ctx = summary_event("sess-canary", Some("task-canary"), &summary, 3)
+        .expect("valid attribution must produce an event");
+    for canary in ["rm -rf /", "/etc/passwd", "sk-live-abcdef"] {
+        assert!(
+            !format!("{ctx:?}").contains(canary),
+            "summary event leaked denial canary {canary}"
+        );
+    }
 }

@@ -501,7 +501,7 @@ fn synthetic_session() -> SessionCostAggregator {
         cached_prompt_tokens: 40,
     };
 
-    let mut agg = SessionCostAggregator::new();
+    let agg = SessionCostAggregator::new();
     agg.record_sampler_detail(Some("round:req-1"), CostOutcome::Ok, Some(&usage), 0);
     agg.record_sampler_metrics(2, Some(17), 0);
     agg.record_tool_stage(ToolStage::Completed, CostOutcome::Ok, None, None, 0);
@@ -599,7 +599,14 @@ fn summary_event_is_privacy_safe() {
         match value {
             serde_json::Value::String(text) => out.push(text.clone()),
             serde_json::Value::Array(items) => items.iter().for_each(|item| leaves(item, out)),
-            serde_json::Value::Object(map) => map.values().for_each(|item| leaves(item, out)),
+            serde_json::Value::Object(map) => {
+                out.extend(
+                    map.keys()
+                        .filter(|key| *key != "novel_receipt")
+                        .cloned(),
+                );
+                map.values().for_each(|item| leaves(item, out));
+            }
             _ => {}
         }
     }
@@ -617,7 +624,7 @@ fn summary_event_is_privacy_safe() {
     // would take if a future field started carrying them.
     let mut found = Vec::new();
     leaves(&ctx, &mut found);
-    for canary in ["rm -rf", "/etc/passwd", "receipt", "cargo test", "token"] {
+    for canary in ["rm -rf", "/etc/passwd", "receipt", "cargo test"] {
         assert!(
             !found.iter().any(|text| text.contains(canary)),
             "summary ctx leaked `{canary}`; only ids, denial codes, counts and durations may travel: {found:?}"

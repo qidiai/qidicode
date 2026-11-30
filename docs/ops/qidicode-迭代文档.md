@@ -594,6 +594,17 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 边界：未做真实 ACP RPC 往返；未跑 cf-pager 全量 lib；未构建 release exe；提交由指挥官统一做。
 - 证据：`docs/orchestra/回执/T-0303.md`、`docs/orchestra/回执/T-0305.md`、`docs/orchestra/日志/T-0305.log`、`target/tmp/phase1-verify/`。
 
+### 2.33 Phase 1 独立审计返工（2026-11-30）
+
+- 独立审计结论：REJECT（1 P0 + 2 P1）。
+- P0：`x.ai/session/cost_summary` 未在顶层 ACP 路由登记，`/usage session` 运行时会走 `method_not_found`。已在 `acp_agent.rs` 路由到 `session_admin`，并新增路由测试 `ext_method_session_cost_summary_reaches_session_admin`。
+- P1-1：隐私 canary 测试空转且扫描跳过对象键。已将 `denial_codes` 收敛为闭合集合，新增 `denial_codes_reject_free_form_reason_text`；隐私扫描同时覆盖键与值，并跳过 schema 键 `novel_receipt` 以避免误报。
+- P1-2：UsageLedger 对账测试同义反复。新增 `ledger_reconciliation_reports_divergence_when_sampler_detail_is_skipped`，钉住 `task_id` 缺失时 ledger 可大于 provider 的口径。
+- 清理：移除 `SessionCostSummary/TokenUsageSummary` 无用再导出与一处 `mut`。
+- 回归：`cf-log` 24/0、`pager cost_summary` 6/0、`usage` 6/0、`tool_dispatch` 2/0、`session::acp_session::cost_events` 84/0、`cargo check --workspace --tests` 0 errors、cf-shell `--lib` 全量 5755 passed / 0 failed / 7 ignored / 18 filtered。
+- 状态：返工代码待提交；证据见 `docs/fix-plans/evidence/2026-11-30-phase1-cost-observability/audit-fix-summary.md`。
+- 交接文档：`G:\qidiwork-docs-working-tree\会话纪要\2026-11-30-Phase1-成本可观测-交接.md`。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则
