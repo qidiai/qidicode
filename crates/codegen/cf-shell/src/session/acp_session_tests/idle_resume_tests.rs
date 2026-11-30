@@ -125,6 +125,9 @@ async fn test_e2e_idle_resume_refreshes_model_metadata() {
                     id: acp::SessionId::new("test-idle-resume"),
                     cwd: cwd.as_str().to_string(),
                 },
+                cost_aggregator: std::sync::Arc::new(
+                    crate::session::acp_session::cost_events::SessionCostAggregator::new(),
+                ),
                 attribution_callback: None,
                 auth_method_id: test_auth_method_id("cached_token"),
                 model_auth_facts: std::cell::RefCell::new(None),

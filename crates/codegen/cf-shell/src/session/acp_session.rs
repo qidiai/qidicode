@@ -132,7 +132,7 @@ use prompt_build::*;
 mod session_mode;
 use session_mode::*;
 #[path = "acp_session_impl/cost_events.rs"]
-mod cost_events;
+pub(crate) mod cost_events;
 // `cost_events` is a private child module; this re-export lifts the shared
 // progress tracker to a crate-visible path so `ToolContext` (in `crate::tools`,
 // outside this module tree) can carry one per session.
@@ -630,6 +630,16 @@ pub(crate) struct SessionActor {
     /// Also stores credentials (api_key, optional extra access key,
     /// client_version) opaquely.
     pub(crate) chat_state_handle: cf_chat_state::ChatStateHandle,
+    /// Phase 1 cost observability: this actor's in-memory cost aggregator.
+    ///
+    /// One instance per actor, fed by the `cost_events` emitters at the same
+    /// moment they emit their unified-log events, and read only when
+    /// `/usage session` asks for a summary. `Arc` so the compaction helper
+    /// paths (which run outside this module tree) can carry a clone on the
+    /// request context. Deliberately NOT a `session_id`-keyed global table: a
+    /// subagent shares the parent's `session_id`, so a global table would
+    /// merge child events into the parent's totals.
+    pub(crate) cost_aggregator: Arc<cost_events::SessionCostAggregator>,
     /// Current running prompt/turn id, shared with SessionHandle.
     pub(crate) current_prompt_id: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// Open blocking reverse-requests (permission / question / plan-approval),

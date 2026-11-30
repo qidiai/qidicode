@@ -626,6 +626,9 @@ pub enum Action {
     ShareSession,
     /// Show session info (ID, cwd, model, context usage) instantly.
     ShowSessionInfo,
+    /// Fetch the active session's cost summary and commit it to scrollback
+    /// (`/usage session`). Scrollback-only: never enters the model transcript.
+    ShowSessionCost,
     /// Show release notes in a modal.
     ShowReleaseNotes {
         title: String,
@@ -1825,6 +1828,11 @@ pub enum Effect {
         session_id: acp::SessionId,
         show_resolved_model: bool,
     },
+    /// Fetch the session's cost summary via x.ai/session/cost_summary.
+    ShowSessionCost {
+        agent_id: AgentId,
+        session_id: acp::SessionId,
+    },
     /// Fetch and display detailed context usage via x.ai/session/info.
     ShowContextInfo {
         agent_id: AgentId,
@@ -2439,6 +2447,18 @@ pub enum TaskResult {
     },
     /// Session info fetch failed.
     SessionInfoFailed {
+        agent_id: AgentId,
+        error: String,
+    },
+    /// Session cost summary fetched successfully. The raw response object is
+    /// carried verbatim so the rendered text and any raw values come from one
+    /// source instead of being recomputed in the pager.
+    SessionCostComplete {
+        agent_id: AgentId,
+        response: Box<serde_json::Value>,
+    },
+    /// Session cost summary fetch failed.
+    SessionCostFailed {
         agent_id: AgentId,
         error: String,
     },

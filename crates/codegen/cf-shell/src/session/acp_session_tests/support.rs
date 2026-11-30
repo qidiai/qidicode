@@ -237,6 +237,9 @@ pub(crate) async fn create_test_actor_ex(
             id: acp::SessionId::new("test-actor"),
             cwd: cwd.as_str().to_string(),
         },
+        cost_aggregator: std::sync::Arc::new(
+            crate::session::acp_session::cost_events::SessionCostAggregator::new(),
+        ),
         auth_method_id: test_auth_method_id("test-auth"),
         model_auth_facts: std::cell::RefCell::new(None),
         last_request_header_fingerprint: std::cell::RefCell::new(None),

@@ -66,6 +66,31 @@ pub(super) fn dispatch_show_session_info(app: &mut AppView) -> Vec<Effect> {
     }]
 }
 
+/// Show the active session's cost summary: fetch via
+/// `x.ai/session/cost_summary` and display it in scrollback only.
+///
+/// Produces [`Effect::ShowSessionCost`] which spawns an async ACP ext request.
+/// On completion, `TaskResult::SessionCostComplete` commits the formatted
+/// summary as a system block — it never becomes a model prompt.
+pub(super) fn dispatch_show_session_cost(app: &mut AppView) -> Vec<Effect> {
+    let ActiveView::Agent(id) = app.active_view else {
+        return vec![];
+    };
+    let Some(agent) = app.agents.get_mut(&id) else {
+        return vec![];
+    };
+    let Some(session_id) = agent.session.session_id.clone() else {
+        // No active session — nothing to summarize; an empty effect matches
+        // the `ShowSessionInfo` guard.
+        return vec![];
+    };
+
+    vec![Effect::ShowSessionCost {
+        agent_id: id,
+        session_id,
+    }]
+}
+
 /// Show privacy and data retention status as a system message in scrollback.
 ///
 /// Three-state display: Enterprise ZDR, coding data sharing opted out,

@@ -8,6 +8,7 @@
 //! - `x.ai/session/delete`                  delete a session locally + remote
 //! - `x.ai/session/update_mcp_servers`      mid-session MCP server swap
 //! - `x.ai/session/fork`                    fork a session into a new one
+//! - `x.ai/session/cost_summary`            snapshot the actor's in-memory cost aggregator
 //! - `x.ai/internal/reload_all_mcp_servers` config hot-reload, all sessions
 //! - `x.ai/internal/reload_project_mcp_servers` config hot-reload, cwd-scoped
 //! - `x.ai/internal/reload_skills`          skills file watcher fan-out
@@ -40,6 +41,7 @@ pub async fn handle(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
         "x.ai/session/delete" => handle_session_delete(agent, args).await,
         "x.ai/session/update_mcp_servers" => handle_update_mcp_servers(agent, args).await,
         "x.ai/session/fork" => handle_session_fork(agent, args).await,
+        "x.ai/session/cost_summary" => handle_session_cost_summary(agent, args).await,
         "x.ai/internal/reload_all_mcp_servers" => handle_reload_all_mcp_servers(agent).await,
         "x.ai/internal/reload_project_mcp_servers" => {
             handle_reload_project_mcp_servers(agent, args).await
@@ -712,6 +714,51 @@ async fn handle_commands_list(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtRe
     Ok(acp::ExtResponse::new(Arc::from(
         serde_json::value::to_raw_value(&response)?,
     )))
+}
+
+// session/cost_summary
+
+/// Snapshot a live session's in-memory cost aggregator for `/usage session`.
+///
+/// The handler only ever sees `&MvpAgent`, so it cannot read the actor's
+/// aggregator directly: it routes [`SessionCommand::GetCostSummary`] through
+/// the session mailbox, exactly like the other session-scoped methods here.
+/// The actor folds the `UsageLedger` reconciliation value in, emits the
+/// `harness.task.cost.summary` event once, and answers with that same ctx
+/// object — the response and the log row are one value by construction, not
+/// two renderings that could drift.
+///
+/// Privacy: the payload carries ids, counts, quantiles and usage only; no
+/// command, path, argument or receipt text ever enters it (the summary struct
+/// has no such fields).
+async fn handle_session_cost_summary(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        session_id: acp::SessionId,
+    }
+
+    let params: Params = parse_params(args)?;
+
+    let handle = {
+        let sessions = agent.sessions.borrow();
+        sessions.get(&params.session_id).cloned().ok_or_else(|| {
+            acp::Error::invalid_params().data(format!("unknown session id: {}", params.session_id))
+        })?
+    };
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    handle
+        .cmd_tx
+        .send(SessionCommand::GetCostSummary { respond_to: tx })
+        .map_err(|_| acp::Error::internal_error().data("session closed"))?;
+
+    let summary = rx
+        .await
+        .map_err(|_| acp::Error::internal_error().data("session closed"))?
+        .ok_or_else(|| acp::Error::internal_error().data("cost summary unavailable"))?;
+
+    to_raw_response(&summary)
 }
 
 // session/fork

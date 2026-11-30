@@ -898,10 +898,20 @@ impl SessionActor {
 /// request in scope. The reactive context-length path passes the failed
 /// sampler request id so the compaction joins that request's round; a
 /// fabricated parent would corrupt the linkage.
+///
+/// `cost_aggregator` is the spawning actor's in-memory
+/// [`SessionCostAggregator`](super::cost_events::SessionCostAggregator). The
+/// compaction request runs in `helpers/session_compact`, outside the actor
+/// module tree, so the feed rides the context rather than being reached
+/// through a global table (which would merge subagent events into the parent
+/// session). `None` — tests and guard-less callers — means this compaction is
+/// not aggregated.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CompactionCostContext {
     pub task_id: Option<String>,
     pub parent_request_id: Option<String>,
+    pub cost_aggregator:
+        Option<std::sync::Arc<super::cost_events::SessionCostAggregator>>,
 }
 
 /// compaction 摘要请求观测（generate_session_compact 入口一处覆盖三后端臂）。
@@ -982,6 +992,9 @@ pub(crate) struct CompactionCostGuard {
     started: std::time::Instant,
     estimated_tokens: Option<u64>,
     disarmed: bool,
+    /// The spawning actor's in-memory aggregator, if the caller offered one.
+    /// Owned (cloned Arc) because the guard outlives the caller's borrow.
+    cost_aggregator: Option<std::sync::Arc<super::cost_events::SessionCostAggregator>>,
 }
 
 impl CompactionCostGuard {
@@ -1001,6 +1014,7 @@ impl CompactionCostGuard {
             started,
             estimated_tokens: None,
             disarmed: false,
+            cost_aggregator: context.cost_aggregator.clone(),
         }
     }
 
@@ -1028,6 +1042,7 @@ impl CompactionCostGuard {
             outcome,
             self.started.elapsed().as_millis() as u64,
             receipt,
+            self.cost_aggregator.as_deref(),
         );
     }
 }
@@ -1056,6 +1071,11 @@ impl Drop for CompactionCostGuard {
 /// 本函数是发射器的 crate 可见门：`cost_events` 是 `acp_session` 的私有子
 /// 模块，`helpers` 在其模块树之外，故唯一入口 `cost_events::emit_compaction`
 /// 经此（`pub(crate)` 的 payload_accounting）转达，并换成账本自己的词汇。
+///
+/// `cost_aggregator` 是该 session actor 的内存聚合器（经
+/// [`CompactionCostContext`] 随请求携带）；`None` 表示本次压缩不聚合（测试 /
+/// 无 actor 在场的路径）。估算 token 只进 `estimated_compaction_tokens`，
+/// 绝不并入 provider 口径。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_compaction_result(
     session_id: &str,
@@ -1067,6 +1087,7 @@ pub(crate) fn emit_compaction_result(
     outcome: CompactionCostOutcome,
     duration_ms: u64,
     receipt: &[u8],
+    cost_aggregator: Option<&super::cost_events::SessionCostAggregator>,
 ) {
     super::cost_events::emit_compaction(
         session_id,
@@ -1082,6 +1103,7 @@ pub(crate) fn emit_compaction_result(
         },
         duration_ms,
         receipt,
+        cost_aggregator,
     );
 }
 

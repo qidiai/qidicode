@@ -1649,6 +1649,7 @@ mod reasoning_compaction_regression_tests {
             &crate::session::acp_session::payload_accounting::CompactionCostContext {
                 task_id: Some("test-task".to_string()),
                 parent_request_id: None,
+                cost_aggregator: None,
             },
             &config,
             std::time::Duration::from_secs(30),
@@ -1742,6 +1743,7 @@ mod reasoning_compaction_regression_tests {
             &crate::session::acp_session::payload_accounting::CompactionCostContext {
                 task_id: Some("test-task".to_string()),
                 parent_request_id: None,
+                cost_aggregator: None,
             },
             &config,
             std::time::Duration::from_secs(30),
@@ -1811,6 +1813,7 @@ mod reasoning_compaction_regression_tests {
             &crate::session::acp_session::payload_accounting::CompactionCostContext {
                 task_id: Some("test-task".to_string()),
                 parent_request_id: None,
+                cost_aggregator: None,
             },
             &config,
             std::time::Duration::from_secs(30),
@@ -1828,6 +1831,7 @@ mod reasoning_compaction_regression_tests {
             &crate::session::acp_session::payload_accounting::CompactionCostContext {
                 task_id: Some("test-task".to_string()),
                 parent_request_id: None,
+                cost_aggregator: None,
             },
             &config,
             std::time::Duration::from_secs(30),
@@ -1895,6 +1899,7 @@ mod reasoning_compaction_regression_tests {
             &crate::session::acp_session::payload_accounting::CompactionCostContext {
                 task_id: Some("test-task".to_string()),
                 parent_request_id: None,
+                cost_aggregator: None,
             },
             &config,
             std::time::Duration::from_millis(150),
@@ -1966,6 +1971,7 @@ mod reasoning_compaction_regression_tests {
             &crate::session::acp_session::payload_accounting::CompactionCostContext {
                 task_id: Some("test-task".to_string()),
                 parent_request_id: None,
+                cost_aggregator: None,
             },
             &config,
             std::time::Duration::from_millis(150),
@@ -2041,6 +2047,7 @@ mod reasoning_compaction_regression_tests {
             &crate::session::acp_session::payload_accounting::CompactionCostContext {
                 task_id: Some("test-task".to_string()),
                 parent_request_id: None,
+                cost_aggregator: None,
             },
             &config,
             std::time::Duration::from_millis(150),
@@ -2113,6 +2120,7 @@ mod reasoning_compaction_regression_tests {
             &crate::session::acp_session::payload_accounting::CompactionCostContext {
                 task_id: Some("test-task".to_string()),
                 parent_request_id: None,
+                cost_aggregator: None,
             },
             &config,
             std::time::Duration::from_millis(150),

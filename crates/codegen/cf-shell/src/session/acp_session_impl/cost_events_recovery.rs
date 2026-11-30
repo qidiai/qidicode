@@ -123,14 +123,19 @@ pub(super) fn rework_detail_event(
 /// null because the resubmitted attempt is a separate sampler request that
 /// emits its own events. Missing task context is warned and skipped, never
 /// synthesized.
+///
+/// `aggregator` is this actor's in-memory [`SessionCostAggregator`]; only
+/// `phase="fallback"` records are fed here, so `rework_count` never double
+/// counts a retry that also carries `retry_of`.
 pub(in super::super) fn emit_rework(
     session_id: &str,
     task_id: Option<&str>,
     request_id: &str,
     kind: ReworkKind,
+    aggregator: &super::SessionCostAggregator,
 ) {
-    let Some(event) = rework_detail_event(session_id, task_id, request_id, kind, next_sequence())
-    else {
+    let sequence = next_sequence();
+    let Some(event) = rework_detail_event(session_id, task_id, request_id, kind, sequence) else {
         tracing::warn!(
             session_id,
             request_id,
@@ -139,6 +144,7 @@ pub(in super::super) fn emit_rework(
         );
         return;
     };
+    aggregator.record_rework(sequence);
     cf_telemetry::unified_log::info(DETAIL_EVENT, Some(session_id), Some(event));
 }
 

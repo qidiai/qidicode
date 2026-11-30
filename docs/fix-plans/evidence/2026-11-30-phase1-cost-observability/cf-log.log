@@ -1,0 +1,42 @@
+    Finished `test` profile [unoptimized] target(s) in 0.58s
+     Running unittests src\lib.rs (C:/qidi-cfshell-test\debug\deps\cf_log-5de175b7a2637818.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\contract.rs (C:/qidi-cfshell-test\debug\deps\contract-67f18402d01ad9af.exe)
+
+running 24 tests
+test known_event_names_are_the_closed_production_vocabulary ... ok
+test blank_optional_association_ids_are_empty_field_errors ... ok
+test dedup_rejects_semantically_invalid_events ... ok
+test dedup_accepts_events_with_only_warning_issues ... ok
+test conflicting_payloads_invalidate_the_run ... ok
+test ctx_must_be_object_and_tokens_must_be_non_negative_integers ... ok
+test distinct_event_ids_are_all_kept ... ok
+test invalid_event_does_not_block_later_valid_event_with_same_key ... ok
+test known_event_names_pass_validation ... ok
+test deduplicate_ignores_key_order_and_keeps_first ... ok
+test interaction_round_id_is_required_for_active_phases ... ok
+test log_event_serde_roundtrip_uses_snake_case_enums ... ok
+test malformed_event_names_are_rejected ... ok
+test phase_requires_association_ids_and_outcome ... ok
+test progress_phase_requires_the_tool_call_it_reports ... ok
+test progress_phase_roundtrips_like_every_other_phase ... ok
+test read_jsonl_reports_line_numbers_without_skipping ... ok
+test reserved_extra_fields_are_errors_and_invalidate_dedup ... ok
+test scalar_contract_violations_are_reported ... ok
+test unknown_but_well_formed_event_names_are_rejected ... ok
+test read_then_dedup_round_trip ... ok
+test unknown_top_level_fields_are_preserved_and_flagged ... ok
+test validation_failure_reports_line_and_retains_event ... ok
+test unknown_enum_variants_fail_with_field_path ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests cf_log
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

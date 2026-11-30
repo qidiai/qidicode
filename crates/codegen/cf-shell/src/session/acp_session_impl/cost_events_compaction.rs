@@ -124,6 +124,13 @@ fn estimate_request_usage(est_total_tokens: u64) -> serde_json::Value {
 ///
 /// Fail-closed: a missing task id or an empty request/observation identity is
 /// warned and skipped, never synthesized.
+///
+/// `aggregator` is this actor's in-memory [`SessionCostAggregator`]. It is
+/// `Option` because the compaction path runs outside the actor module tree
+/// (`helpers/session_compact`) and some callers (tests, guard-less paths) have
+/// no aggregator to offer; `None` simply means this event is not aggregated.
+/// The estimate joins `estimated_compaction_tokens` and never the provider
+/// calibers.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_compaction(
     session_id: &str,
@@ -135,7 +142,9 @@ pub(crate) fn emit_compaction(
     outcome: CostOutcome,
     duration_ms: u64,
     receipt: &[u8],
+    aggregator: Option<&super::SessionCostAggregator>,
 ) {
+    let sequence = next_sequence();
     let Some(event) = compaction_detail_event(
         session_id,
         task_id,
@@ -146,7 +155,7 @@ pub(crate) fn emit_compaction(
         outcome,
         duration_ms,
         receipt,
-        next_sequence(),
+        sequence,
     ) else {
         tracing::warn!(
             session_id,
@@ -157,6 +166,9 @@ pub(crate) fn emit_compaction(
         );
         return;
     };
+    if let Some(aggregator) = aggregator {
+        aggregator.record_compaction(estimated_tokens, sequence);
+    }
     cf_telemetry::unified_log::info(DETAIL_EVENT, Some(session_id), Some(event));
 }
 

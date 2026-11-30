@@ -580,6 +580,20 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 边界：尚未构建包含本修复的 release exe，未推送远端。
 - 证据：`target/tmp/samplerconfig-redaction/`。
 
+### 2.32 Phase 1 成本可观测性（2026-11-30）
+
+- 目标：把已有 sampler/tool/latency 点事件汇总成 session 级成本视图，并提供本地查询出口，不改变模型行为。
+- 实现：
+  - 新增 `SessionCostAggregator` / `SessionCostSummary`，归 `SessionActor` 每 actor 一份，禁按 `session_id` 全局建表。
+  - 汇总交互轮次、tool proposed/denied/completed、成功率、denial 直方图、provider/ledger/estimate 三口径 token、attempts/TTFB、rework/compaction/verified progress、sequence 范围。
+  - 新增 `harness.task.cost.summary` 事件，进入 `cf-log` 契约；仅在 `/usage session` 查询时发一次，查询 JSON 与事件同源同值。
+  - pager 新增 `/usage session` 与 `/cost session` 别名，经 `x.ai/session/cost_summary` 拉取，渲染为 scrollback-only 系统块，不进模型 transcript。
+  - `UsageLedger` 对账：无子代理且 `incomplete=false` 时，`provider_input+output` 应等于 `ledger_input_plus_output_tokens`；`provider_wire_total_tokens` 并列展示，不参与相等断言。
+- 隐私：summary/查询输出只含 id、计数、分位、usage；闭合键集断言 + canary（命令/路径/receipt/`sk-` 边界）测试。
+- 验证：`tool_dispatch` 2/0、`slash::commands::usage` 6/0、`cf-log contract` 24/0、`session::acp_session::cost_events` 82/0、`cargo check --workspace --tests` 0 errors；cf-shell `--lib` 全量验收证据见 `docs/orchestra/日志/T-0305.log`。
+- 边界：未做真实 ACP RPC 往返；未跑 cf-pager 全量 lib；未构建 release exe；提交由指挥官统一做。
+- 证据：`docs/orchestra/回执/T-0303.md`、`docs/orchestra/回执/T-0305.md`、`docs/orchestra/日志/T-0305.log`、`target/tmp/phase1-verify/`。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则

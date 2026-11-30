@@ -5,7 +5,10 @@
 //! detail/metrics emitters. The tool-lifecycle stage events (proposed /
 //! denied / completed) live in the [`cost_events_tool`] child module; its four
 //! entry points are re-exported below so every caller keeps the single
-//! `cost_events::…` API surface.
+//! `cost_events::…` API surface. The same emitters also feed the per-actor
+//! [`cost_events_summary::SessionCostAggregator`], whose
+//! `harness.task.cost.summary` event is the query-side projection of exactly
+//! these point events.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -165,6 +168,10 @@ fn sampler_metrics_event(
 /// rather than misattributing the request to the session. `retry_of` /
 /// `retry_index` link a resubmitted request back to the failed attempt it
 /// retries; both stay `null` on an ordinary (non-retry) request.
+///
+/// `aggregator` is this actor's in-memory [`SessionCostAggregator`]: it is fed
+/// from the same values as the event, at the same moment, so the aggregate and
+/// the point events can never drift into two calibers.
 pub(super) fn emit_sampler_detail(
     session_id: &str,
     task_id: Option<&str>,
@@ -173,7 +180,9 @@ pub(super) fn emit_sampler_detail(
     usage: Option<&TokenUsage>,
     retry_of: Option<&str>,
     retry_index: Option<u32>,
+    aggregator: &SessionCostAggregator,
 ) {
+    let sequence = next_sequence();
     let Some(event) = sampler_detail_event(
         session_id,
         task_id,
@@ -182,7 +191,7 @@ pub(super) fn emit_sampler_detail(
         usage,
         retry_of,
         retry_index,
-        next_sequence(),
+        sequence,
     ) else {
         tracing::warn!(
             session_id,
@@ -191,12 +200,22 @@ pub(super) fn emit_sampler_detail(
         );
         return;
     };
+    aggregator.record_sampler_detail(
+        Some(&interaction_round_id(request_id)),
+        outcome,
+        usage,
+        sequence,
+    );
     cf_telemetry::unified_log::info(DETAIL_EVENT, Some(session_id), Some(event));
 }
 
 /// Emit the sampler's aggregate HTTP-attempt metrics for one logical request.
 /// `retry_of` / `retry_index` mirror [`emit_sampler_detail`]'s linkage so a
 /// resubmitted request's metrics row chains to the failed attempt.
+///
+/// The aggregator takes only `attempts` and `time_to_first_token_ms` — the
+/// Phase 1 summary deliberately leaves TTLB / ITL / chunk_count /
+/// truncation_retry in the event, out of the aggregate.
 pub(super) fn emit_sampler_metrics(
     session_id: &str,
     task_id: Option<&str>,
@@ -204,7 +223,9 @@ pub(super) fn emit_sampler_metrics(
     metrics: &InferenceLatencyStats,
     retry_of: Option<&str>,
     retry_index: Option<u32>,
+    aggregator: &SessionCostAggregator,
 ) {
+    let sequence = next_sequence();
     let Some(event) = sampler_metrics_event(
         session_id,
         task_id,
@@ -212,7 +233,7 @@ pub(super) fn emit_sampler_metrics(
         metrics,
         retry_of,
         retry_index,
-        next_sequence(),
+        sequence,
     ) else {
         tracing::warn!(
             session_id,
@@ -221,8 +242,24 @@ pub(super) fn emit_sampler_metrics(
         );
         return;
     };
+    aggregator.record_sampler_metrics(
+        metrics.attempts,
+        metrics.time_to_first_token_ms,
+        sequence,
+    );
     cf_telemetry::unified_log::info(METRICS_EVENT, Some(session_id), Some(event));
 }
+
+// Module assembly: the in-process per-actor cost aggregator and its
+// `harness.task.cost.summary` event live in the `cost_events_summary` child
+// module. Re-export the types the actor and the query path need so callers
+// keep addressing them as `cost_events::…` — the split is invisible at every
+// call site.
+#[path = "cost_events_summary.rs"]
+mod cost_events_summary;
+pub(crate) use cost_events_summary::{
+    SessionCostAggregator, SessionCostSummary, TokenUsageSummary, emit_summary,
+};
 
 // Module assembly: the tool-lifecycle stage events (proposed / denied /
 // completed) live in the `cost_events_tool` child module. Re-export its four

@@ -230,11 +230,22 @@ fn tool_event_attribution_present(
 
 /// Log a built tool event; a `None` build means the current task id was
 /// unavailable, which is warned rather than synthesized.
+///
+/// The remaining arguments are the aggregator feed: they ride the same
+/// attribution and task-id guards as the event itself, so a skipped event is
+/// never counted by the aggregate (the two stay reconcilable).
+#[allow(clippy::too_many_arguments)]
 fn log_tool_event(
     session_id: &str,
     tool_call_id: &str,
     tool_name: &str,
     event: Option<serde_json::Value>,
+    aggregator: &super::SessionCostAggregator,
+    stage: ToolStage,
+    outcome: CostOutcome,
+    denial_code: Option<&str>,
+    interaction_round_id: Option<&str>,
+    sequence: u64,
 ) {
     let Some(event) = event else {
         tracing::warn!(
@@ -245,6 +256,13 @@ fn log_tool_event(
         );
         return;
     };
+    aggregator.record_tool_stage(
+        stage,
+        outcome,
+        denial_code,
+        interaction_round_id,
+        sequence,
+    );
     cf_telemetry::unified_log::info(DETAIL_EVENT, Some(session_id), Some(event));
 }
 
@@ -256,6 +274,9 @@ fn log_tool_event(
 /// call (`round:<request_id>`); `parent_request_id` is that response's sampler
 /// request id. Both ids are mandatory — a call that cannot name its round and
 /// the request that produced it is skipped with a warning.
+///
+/// `aggregator` is this actor's in-memory [`SessionCostAggregator`], fed from
+/// the same values as the event at the same moment.
 pub(in super::super) fn emit_tool_proposed(
     session_id: &str,
     task_id: Option<&str>,
@@ -263,6 +284,7 @@ pub(in super::super) fn emit_tool_proposed(
     tool_name: &str,
     interaction_round_id: Option<&str>,
     parent_request_id: Option<&str>,
+    aggregator: &super::SessionCostAggregator,
 ) {
     if !tool_event_attribution_present(
         session_id,
@@ -273,6 +295,7 @@ pub(in super::super) fn emit_tool_proposed(
     ) {
         return;
     }
+    let sequence = next_sequence();
     log_tool_event(
         session_id,
         tool_call_id,
@@ -282,16 +305,25 @@ pub(in super::super) fn emit_tool_proposed(
             task_id,
             tool_call_id,
             tool_name,
-            next_sequence(),
+            sequence,
             interaction_round_id,
             parent_request_id,
         ),
+        aggregator,
+        ToolStage::Proposed,
+        CostOutcome::Ok,
+        None,
+        interaction_round_id,
+        sequence,
     );
 }
 
 /// Emit the `denied` stage: the call never reached dispatch (prepare failure,
 /// permission/hook denial, cancellation, followup, batch skip). Only
 /// `sha256(reason)` is logged — the reason text never enters the event.
+///
+/// `aggregator` is this actor's in-memory [`SessionCostAggregator`]; the denial
+/// code joins its histogram, the reason text never does.
 #[allow(clippy::too_many_arguments)]
 pub(in super::super) fn emit_tool_denied(
     session_id: &str,
@@ -303,6 +335,7 @@ pub(in super::super) fn emit_tool_denied(
     outcome: CostOutcome,
     interaction_round_id: Option<&str>,
     parent_request_id: Option<&str>,
+    aggregator: &super::SessionCostAggregator,
 ) {
     if !tool_event_attribution_present(
         session_id,
@@ -313,6 +346,7 @@ pub(in super::super) fn emit_tool_denied(
     ) {
         return;
     }
+    let sequence = next_sequence();
     log_tool_event(
         session_id,
         tool_call_id,
@@ -325,10 +359,16 @@ pub(in super::super) fn emit_tool_denied(
             denial_code,
             reason,
             outcome,
-            next_sequence(),
+            sequence,
             interaction_round_id,
             parent_request_id,
         ),
+        aggregator,
+        ToolStage::Denied,
+        outcome,
+        Some(denial_code),
+        interaction_round_id,
+        sequence,
     );
 }
 
@@ -341,6 +381,10 @@ pub(in super::super) fn emit_tool_denied(
 /// Both ids are mandatory — a dispatch that cannot name its round and the
 /// request that produced it is skipped with a warning instead of being logged
 /// with null association fields.
+///
+/// `aggregator` is this actor's in-memory [`SessionCostAggregator`]; the
+/// completed-stage count and the success-rate numerator come from here.
+#[allow(clippy::too_many_arguments)]
 pub(in super::super) fn emit_tool_detail(
     session_id: &str,
     task_id: Option<&str>,
@@ -351,6 +395,7 @@ pub(in super::super) fn emit_tool_detail(
     receipt: &[u8],
     interaction_round_id: Option<&str>,
     parent_request_id: Option<&str>,
+    aggregator: &super::SessionCostAggregator,
 ) {
     if !tool_event_attribution_present(
         session_id,
@@ -361,6 +406,7 @@ pub(in super::super) fn emit_tool_detail(
     ) {
         return;
     }
+    let sequence = next_sequence();
     log_tool_event(
         session_id,
         tool_call_id,
@@ -373,10 +419,16 @@ pub(in super::super) fn emit_tool_detail(
             outcome,
             duration_ms,
             receipt,
-            next_sequence(),
+            sequence,
             interaction_round_id,
             parent_request_id,
         ),
+        aggregator,
+        ToolStage::Completed,
+        outcome,
+        None,
+        interaction_round_id,
+        sequence,
     );
 }
 

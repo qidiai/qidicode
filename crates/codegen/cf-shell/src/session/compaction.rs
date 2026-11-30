@@ -71,13 +71,22 @@ fn fingerprint_prefix(items: &[ConversationItem]) -> u64 {
 /// `interaction_round_id(parent)`. Callers without a failing request in scope
 /// (manual `/compact`, prefire pass-1, model-switch, preflight overflow) pass
 /// `None`; a fabricated parent would corrupt the round linkage.
+/// `cost_aggregator` is this actor's in-memory aggregator: the compaction
+/// request itself runs in `helpers/session_compact` (outside the actor module
+/// tree), so the feed rides the context instead of a global registry — a
+/// subagent shares the parent's `session_id` and would otherwise be merged
+/// into the parent's totals.
 fn compaction_cost_context(
     task_id: Option<String>,
     parent_request_id: Option<&str>,
+    cost_aggregator: Option<
+        std::sync::Arc<crate::session::acp_session::cost_events::SessionCostAggregator>,
+    >,
 ) -> crate::session::acp_session::payload_accounting::CompactionCostContext {
     crate::session::acp_session::payload_accounting::CompactionCostContext {
         task_id,
         parent_request_id: parent_request_id.map(str::to_string),
+        cost_aggregator,
     }
 }
 #[cfg(test)]
@@ -90,7 +99,8 @@ mod compaction_cost_context_tests {
     /// events (`round:<parent_request_id>`).
     #[test]
     fn parent_request_joins_its_round() {
-        let ctx = compaction_cost_context(Some("task-1".to_string()), Some("req-failed"));
+        let ctx =
+            compaction_cost_context(Some("task-1".to_string()), Some("req-failed"), None);
         assert_eq!(ctx.parent_request_id.as_deref(), Some("req-failed"));
         assert_eq!(
             ctx.parent_request_id
@@ -105,7 +115,7 @@ mod compaction_cost_context_tests {
     /// parent is never fabricated.
     #[test]
     fn no_parent_leaves_round_null() {
-        let ctx = compaction_cost_context(Some("task-1".to_string()), None);
+        let ctx = compaction_cost_context(Some("task-1".to_string()), None, None);
         assert_eq!(ctx.parent_request_id, None);
         assert_eq!(
             ctx.parent_request_id
@@ -262,14 +272,14 @@ impl SessionActor {
         // task 关联：当前运行 prompt 的 id（缺失则成本事件 fail-closed
         // 跳过并 warn）。parent_request_id 来自调用方——prefire pass1 传
         // None（无失败请求在场），reactive 压缩传失败请求 id。
-        let cost_context = crate::session::acp_session::payload_accounting::CompactionCostContext {
-            task_id: self
-                .current_prompt_id
+        let cost_context = compaction_cost_context(
+            self.current_prompt_id
                 .lock()
                 .ok()
                 .and_then(|task_id| task_id.clone()),
-            parent_request_id: parent_request_id.map(str::to_string),
-        };
+            parent_request_id,
+            Some(self.cost_aggregator.clone()),
+        );
         match generate_session_compact(
             history,
             tools,
@@ -1091,6 +1101,7 @@ impl SessionActor {
                 .ok()
                 .and_then(|task_id| task_id.clone()),
             parent_request_id.as_deref(),
+            Some(self.cost_aggregator.clone()),
         );
         let sampler = crate::session::helpers::full_replace_compaction::ShellCompactionSampler::new(
             use_short_prompt,
@@ -2323,6 +2334,9 @@ mod inline_auto_compact_flow_tests {
                 id: acp::SessionId::new("test-auto-compact"),
                 cwd: cwd.as_str().to_string(),
             },
+            cost_aggregator: std::sync::Arc::new(
+                crate::session::acp_session::cost_events::SessionCostAggregator::new(),
+            ),
             auth_method_id: test_auth_method_id("test-auth"),
             model_auth_facts: std::cell::RefCell::new(None),
             last_request_header_fingerprint: std::cell::RefCell::new(None),

@@ -1,6 +1,11 @@
 //! Tool dispatch helpers for `SessionActor`: `dispatch_tool` and its lock /
 //! display helpers, direct bash-mode execution, and tool argument
 //! parse-error formatting.
+//!
+//! The dispatch-phase cost hooks (`cost_hook_tests`) prove that the completed
+//! stage event and the verified-progress signal both feed the actor's
+//! `SessionCostAggregator` from the same dispatch — the aggregate and the point
+//! events are one accounting path, not two.
 
 use super::*;
 
@@ -14,6 +19,9 @@ const BASH_MODE_FINAL_OUTPUT_LINES: usize = 10;
 /// `progress_tracker` is the session's shared verified-progress dedupe
 /// memory: after the `completed` cost event, a logically successful result
 /// also emits one `harness.task.progress` signal per *new* evidence.
+/// `cost_aggregator` is the actor's in-memory cost accumulator; both cost
+/// hooks below feed it from the same dispatch, under the same guards as the
+/// events they accompany.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn dispatch_tool(
     workspace_ops: &cf_workspace::WorkspaceOps,
@@ -23,6 +31,7 @@ pub(super) async fn dispatch_tool(
     interaction_round_id: Option<&str>,
     parent_request_id: Option<&str>,
     progress_tracker: &cost_events::ProgressTracker,
+    cost_aggregator: &cost_events::SessionCostAggregator,
 ) -> Result<ToolRunResult, cf_tool_runtime::ToolError> {
     tracing::debug!(
         tool = %prepared.tool_name,
@@ -61,6 +70,7 @@ pub(super) async fn dispatch_tool(
         receipt,
         interaction_round_id,
         parent_request_id,
+        cost_aggregator,
     );
     // Verified progress: real tool evidence, never the model's self-report.
     // Only a logically successful result counts — error / cancelled / timeout
@@ -80,6 +90,7 @@ pub(super) async fn dispatch_tool(
             tool_result,
             interaction_round_id,
             parent_request_id,
+            cost_aggregator,
         );
     }
     result
@@ -461,4 +472,139 @@ pub(super) fn build_tool_parse_error_message(
     }
 
     msg
+}
+
+/// Dispatch-phase cost hooks: one `dispatch_tool` call must feed both the
+/// completed-stage counter and the verified-progress histogram, and a failed
+/// dispatch must count as a completion with a zero success rate.
+///
+/// Every case passes a non-empty `interaction_round_id` / `parent_request_id`:
+/// `cost_events_tool` skips unattributed dispatches, so a null id here would
+/// make the assertions pass for the wrong reason.
+#[cfg(test)]
+mod cost_hook_tests {
+    use super::*;
+
+    use cf_tools::implementations::qidi_build::ReadFileTool;
+    use cf_tools::registry::types::ToolConfig;
+
+    const SESSION_ID: &str = "session-cost-hook";
+    const TASK_ID: &str = "task-cost-hook";
+    const ROUND_ID: &str = "round:req-cost-hook";
+    const PARENT_REQUEST_ID: &str = "req-cost-hook";
+
+    fn prepared_read_file(call_id: &str, path: &std::path::Path) -> PreparedToolCall {
+        let args = serde_json::json!({ "target_file": path.to_string_lossy() });
+        PreparedToolCall {
+            call_id: call_id.to_string(),
+            tool_call_id: acp::ToolCallId::new(call_id),
+            tool_name: "read_file".to_string(),
+            raw_arguments: args.to_string(),
+            parsed_args: args,
+            model_id: "test-model".to_string(),
+            concatenated_json_count: 0,
+            dispatch_target_name: None,
+            is_read_only: true,
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn successful_dispatch_records_completion_and_novel_receipt() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let temp = tempfile::TempDir::new().expect("create temp dir");
+                let file_path = temp.path().join("receipt.txt");
+                std::fs::write(&file_path, "cost hook receipt\n")
+                    .expect("write fixture file");
+
+                let workspace_ops = cf_workspace::WorkspaceOps::for_test_in(temp.path());
+                let agent = super::super::support::test_agent_with_tools(vec![
+                    ToolConfig::for_tool::<ReadFileTool>(),
+                ])
+                .await;
+                workspace_ops
+                    .bind_local_session(
+                        SESSION_ID,
+                        temp.path().to_path_buf(),
+                        cf_hunk_tracker::HunkTrackerHandle::noop(),
+                        agent.tool_bridge().toolset(),
+                        None,
+                    )
+                    .expect("bind local session");
+
+                let aggregator = cost_events::SessionCostAggregator::new();
+                let tracker = cost_events::ProgressTracker::new();
+                let prepared = prepared_read_file("call-ok", &file_path);
+
+                let result = dispatch_tool(
+                    &workspace_ops,
+                    &prepared,
+                    SESSION_ID,
+                    Some(TASK_ID),
+                    Some(ROUND_ID),
+                    Some(PARENT_REQUEST_ID),
+                    &tracker,
+                    &aggregator,
+                )
+                .await;
+                assert!(
+                    result.is_ok(),
+                    "read_file dispatch must succeed: {result:?}"
+                );
+
+                let summary = aggregator.summary(0);
+                assert_eq!(summary.tool_calls_completed, 1);
+                assert_eq!(summary.tool_success_rate, 1.0);
+                // read_file is not a write-class tool, so its receipt is a
+                // novel receipt — never an artifact write or a verification
+                // pass.
+                assert_eq!(summary.verified_progress.novel_receipt, 1);
+                assert_eq!(summary.verified_progress.artifact_write, 0);
+                assert_eq!(summary.verified_progress.verification_passed, 0);
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn failed_dispatch_records_error_and_no_progress() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let temp = tempfile::TempDir::new().expect("create temp dir");
+                // No session is bound on this workspace, so `call_tool` fails
+                // before any tool runs.
+                let workspace_ops =
+                    cf_workspace::WorkspaceOps::for_test_in(temp.path());
+
+                let aggregator = cost_events::SessionCostAggregator::new();
+                let tracker = cost_events::ProgressTracker::new();
+                let prepared =
+                    prepared_read_file("call-err", &temp.path().join("never-read.txt"));
+
+                let result = dispatch_tool(
+                    &workspace_ops,
+                    &prepared,
+                    "session-cost-hook-unbound",
+                    Some(TASK_ID),
+                    Some(ROUND_ID),
+                    Some(PARENT_REQUEST_ID),
+                    &tracker,
+                    &aggregator,
+                )
+                .await;
+                assert!(
+                    result.is_err(),
+                    "unbound session must fail the dispatch"
+                );
+
+                let summary = aggregator.summary(0);
+                assert_eq!(summary.tool_calls_completed, 1);
+                assert_eq!(summary.tool_success_rate, 0.0);
+                assert_eq!(summary.verified_progress.verification_passed, 0);
+                assert_eq!(summary.verified_progress.artifact_write, 0);
+                assert_eq!(summary.verified_progress.novel_receipt, 0);
+            })
+            .await;
+    }
 }

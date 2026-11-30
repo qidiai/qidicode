@@ -851,6 +851,7 @@ fn known_event_names_are_the_closed_production_vocabulary() {
             "harness.task.cost.detail",
             "harness.task.cost.sampler_metrics",
             "harness.task.progress",
+            "harness.task.cost.summary",
         ]
     );
 }

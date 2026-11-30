@@ -15,13 +15,16 @@ use super::cost_events_progress::{
     PROGRESS_EVENT, PROGRESS_EVENT_KIND, ProgressKind, progress_event,
 };
 use super::cost_events_recovery::rework_detail_event;
-use super::cost_events_tool::{tool_denied_event, tool_detail_event, tool_proposed_event};
+use super::cost_events_summary::{SUMMARY_EVENT, summary_event};
+use super::cost_events_tool::{
+    ToolStage, tool_denied_event, tool_detail_event, tool_proposed_event,
+};
 // The shared vocabulary (`CostOutcome`, `ReworkKind`, `sampler_detail_event`,
 // …) lives in the parent module and is reachable from this child module.
 use super::*;
 use cf_log::{
-    COST_DETAIL_EVENT, IssueSeverity, KNOWN_EVENT_NAMES, LogEvent, LogLevel, LogOutcome, LogPhase,
-    LogSource, PROGRESS_EVENT as CF_LOG_PROGRESS_EVENT, SAMPLER_METRICS_EVENT,
+    COST_DETAIL_EVENT, COST_SUMMARY_EVENT, IssueSeverity, KNOWN_EVENT_NAMES, LogEvent, LogLevel,
+    LogOutcome, LogPhase, LogSource, PROGRESS_EVENT as CF_LOG_PROGRESS_EVENT, SAMPLER_METRICS_EVENT,
 };
 use sha2::{Digest, Sha256};
 
@@ -479,4 +482,192 @@ fn progress_event_name_is_the_closed_dotted_shape() {
     let event = assert_projection_valid(&ctx);
     assert_eq!(event.event, "harness.task.progress");
     assert_eq!(event.phase, LogPhase::Progress);
+}
+
+/// One synthetic session that touches every ledger bucket the summary reports:
+/// a usage-bearing sampler detail, sampler metrics with a TTFB sample, an ok tool
+/// stage, a denied tool stage, a progress milestone, a compaction and a rework.
+///
+/// Kept in a single place so every assertion below reads the same numbers; the
+/// trailing `u64`s are stamped at 0 to keep the tests deterministic.
+fn synthetic_session() -> SessionCostAggregator {
+    let usage = TokenUsage {
+        prompt_tokens: 100,
+        completion_tokens: 10,
+        // Deliberately inconsistent with prompt + completion: the ledger must trust
+        // its own arithmetic (see `summary(110)` below), never this echo field.
+        total_tokens: 999,
+        reasoning_tokens: 0,
+        cached_prompt_tokens: 40,
+    };
+
+    let mut agg = SessionCostAggregator::new();
+    agg.record_sampler_detail(Some("round:req-1"), CostOutcome::Ok, Some(&usage), 0);
+    agg.record_sampler_metrics(2, Some(17), 0);
+    agg.record_tool_stage(ToolStage::Completed, CostOutcome::Ok, None, None, 0);
+    // Denial codes are part of the public payload: they are how operators tell a
+    // policy block apart from a crash without reading prompts or argv.
+    agg.record_tool_stage(
+        ToolStage::Denied,
+        CostOutcome::Error,
+        Some("permission_denied"),
+        None,
+        0,
+    );
+    agg.record_progress(ProgressKind::VerificationPassed, 0);
+    agg.record_compaction(Some(1234), 0);
+    agg.record_rework(0);
+    agg
+}
+
+#[test]
+fn summary_projects_into_the_cf_log_contract() {
+    let summary = synthetic_session().summary(110);
+    let ctx = summary_event("sess-contract", Some("task-contract"), &summary, 9)
+        .expect("a session with recorded cost buckets must emit a summary event");
+
+    let event = assert_projection_valid(&ctx);
+    // A summary describes the whole session; it is not scoped to a round, so it
+    // rides the system phase and must never claim an interaction round.
+    assert_eq!(event.phase, LogPhase::System);
+    assert_eq!(event.event, COST_SUMMARY_EVENT, "the shell must emit the cf-log name, not a local alias");
+    assert_eq!(event.outcome, Some(LogOutcome::Ok));
+    assert_eq!(event.sequence, 9);
+    assert!(event.interaction_round_id.is_none(), "a system-phase summary must not name the round it was taken in");
+    assert_eq!(event.task_id, "task-contract");
+}
+
+#[test]
+fn summary_event_without_task_id_uses_the_session_placeholder() {
+    let summary = synthetic_session().summary(110);
+    let ctx = summary_event("sess-contract", None, &summary, 10)
+        .expect("a session-level summary must still be emittable outside a task");
+
+    let event = assert_projection_valid(&ctx);
+    // The envelope requires a non-empty task id, so session-level rows carry the
+    // documented placeholder instead of an empty string. Readers must not join
+    // this back to a real task: it is a label, not an id.
+    assert_eq!(event.task_id, "session:sess-contract");
+}
+
+#[test]
+fn summary_ctx_and_query_response_are_the_same_value() {
+    use std::collections::BTreeSet;
+
+    let summary = synthetic_session().summary(110);
+    let ctx = summary_event("sess-contract", Some("task-contract"), &summary, 9)
+        .expect("a session with recorded cost buckets must emit a summary event");
+
+    // One source of truth: `cost_summary` answers from the ledger and the log
+    // event carries the same struct. If they ever diverge, an operator's query and
+    // their dashboard will disagree about the same session.
+    let serialized = serde_json::to_value(&summary).expect("SessionCostSummary must serialise");
+    let serialized = serialized.as_object().expect("SessionCostSummary serialises as an object");
+    for (key, value) in serialized {
+        assert_eq!(ctx.get(key), Some(value), "ctx must carry the summary's `{key}` verbatim");
+    }
+
+    let mut expected: BTreeSet<String> = ["event","schema_version","event_id","session_id","task_id","sequence",
+        "phase","outcome"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    expected.extend(serialized.keys().cloned());
+    let actual: BTreeSet<String> = ctx
+        .as_object()
+        .expect("summary ctx must serialise as a JSON object")
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(actual, expected, "the summary ctx is a closed set: envelope plus summary fields, nothing else");
+
+    let generated_at = serde_json::to_value(&summary.generated_at).expect("generated_at must serialise");
+    assert_eq!(ctx["generated_at"], generated_at, "the ctx must reuse the summary's timestamp, not read the clock twice");
+    assert!(
+        !ctx.as_object().expect("summary ctx must serialise as a JSON object").contains_key("interaction_round_id"),
+        "a system-phase summary must not advertise an interaction round"
+    );
+}
+
+#[test]
+fn summary_event_is_privacy_safe() {
+    use std::collections::BTreeSet;
+
+    // Keys are schema vocabulary; values are what a user can actually read back
+    // out of the log store, so only the leaves matter for leakage.
+    fn leaves(value: &serde_json::Value, out: &mut Vec<String>) {
+        match value {
+            serde_json::Value::String(text) => out.push(text.clone()),
+            serde_json::Value::Array(items) => items.iter().for_each(|item| leaves(item, out)),
+            serde_json::Value::Object(map) => map.values().for_each(|item| leaves(item, out)),
+            _ => {}
+        }
+    }
+
+    let summary = synthetic_session().summary(110);
+    let ctx = summary_event("sess-contract", Some("task-contract"), &summary, 9)
+        .expect("a session with recorded cost buckets must emit a summary event");
+    // A payload that fails the envelope never reaches a reader, so check both: a
+    // privacy leak in a dropped event is still a leak in the store.
+    assert_projection_valid(&ctx);
+
+    // Payload policy: ids, denial codes, token counts and durations are the whole
+    // vocabulary of a summary. Prompts, argv, file contents, receipts and provider
+    // keys never reach this event, and the canaries below are the shapes they
+    // would take if a future field started carrying them.
+    let mut found = Vec::new();
+    leaves(&ctx, &mut found);
+    for canary in ["rm -rf", "/etc/passwd", "receipt", "cargo test", "token"] {
+        assert!(
+            !found.iter().any(|text| text.contains(canary)),
+            "summary ctx leaked `{canary}`; only ids, denial codes, counts and durations may travel: {found:?}"
+        );
+    }
+    // Provider keys: the `sk-` prefix only counts when it starts a token. A bare
+    // substring match would fire on legitimate ids such as `task-<id>`, which
+    // both masks a real leak (everything trips) and makes the guard useless.
+    let leaked_key = found.iter().any(|text| {
+        text.match_indices("sk-").any(|(index, _)| {
+            index == 0
+                || !text[..index]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_alphanumeric())
+        })
+    });
+    assert!(
+        !leaked_key,
+        "summary ctx leaked a provider key shape; only ids, denial codes, counts and durations may travel: {found:?}"
+    );
+
+    let serialized = serde_json::to_value(&summary).expect("SessionCostSummary must serialise");
+    let mut closed: BTreeSet<String> = ["event","schema_version","event_id","session_id","task_id","sequence",
+        "phase","outcome"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    closed.extend(
+        serialized
+            .as_object()
+            .expect("SessionCostSummary serialises as an object")
+            .keys()
+            .cloned(),
+    );
+    for key in ctx.as_object().expect("summary ctx must serialise as a JSON object").keys() {
+        assert!(
+            closed.contains(key),
+            "summary ctx grew the unvetted key `{key}`; new fields must be reviewed for privacy before they ship"
+        );
+    }
+}
+
+#[test]
+fn shell_summary_event_name_is_bound_to_the_cf_log_vocabulary() {
+    // Costs are only queryable if both halves of the boundary agree on the name and
+    // cf-log accepts it as known; otherwise the row lands in the store unnamed.
+    assert_eq!(SUMMARY_EVENT, COST_SUMMARY_EVENT, "the shell and cf-log summary names must not drift");
+    assert!(
+        KNOWN_EVENT_NAMES.contains(&SUMMARY_EVENT),
+        "cf-log does not know `{SUMMARY_EVENT}`; summary rows would be unqueryable"
+    );
 }

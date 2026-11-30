@@ -1,0 +1,236 @@
+# T-0303 执行日志（orchestra-coder / deepseek-v4-1-flash-1017-ms-222）
+
+## 0. 元信息
+- task_id: T-0303（Phase 1 成本可观测性收口：pager `/usage session` 出口 + tool_dispatch 成本钩子测试）
+- cwd: G:\qidicode
+- 日期: 2026-11-30（会话内未执行 wall-clock 取时命令；时间依据运行环境 Current Date）
+- 结论: BLOCKED —— 基线工作树（前序未提交 WIP）`cf-shell` lib 自身编译失败，4 条 error 全在 T-0303 改动范围之外的文件；按任务书「不改 shell 侧已完成的成本聚合/契约逻辑（发现真缺陷先报 BLOCKED，不许顺手改）」停手。
+
+## 1. inputsRead（规格与源码，全部相对路径）
+- docs/orchestra/派工.md:337-402（T-0303 全节）
+- crates/codegen/cf-pager/src/slash/commands/usage.rs（整文件，70 行）
+- crates/codegen/cf-pager/src/slash/commands/mod.rs:145-240、:459-552（usage 既有测试与 CommandRegistry 用法）
+- crates/codegen/cf-pager/src/slash/command.rs（整文件，CommandResult / AppCtx / CommandExecCtx / SlashCommand）
+- crates/codegen/cf-pager/src/app/actions.rs:610-645、:1805-1835、:2425-2470（Action/Effect/TaskResult 插入点与 derive）
+- crates/codegen/cf-pager/src/app/dispatch/router.rs:915-940（Action 分支表 + status 导入表）
+- crates/codegen/cf-pager/src/app/dispatch/status.rs:1-120、:220-245（ShowSessionInfo / ShowContextInfo 范式）
+- crates/codegen/cf-pager/src/app/effects/mod.rs:2830-2900、:2911-2935、:4128-4155（Share/Rename/ShowSessionInfo 响应解析范式）
+- crates/codegen/cf-pager/src/app/dispatch/task_result.rs:1-40、:660-760、:1040-1065（TaskResult 应用与文件尾）
+- crates/codegen/cf-shell/src/session/acp_session_impl/cost_events_summary.rs:40-300、:455-530（SessionCostSummary / emit_summary / summary_event 键集）
+- crates/codegen/cf-shell/src/extensions/session_admin.rs:717-763（x.ai/session/cost_summary handler，params 为 camelCase `sessionId`，响应 `to_raw_response` 裸 JSON）
+- crates/codegen/cf-shell/src/extensions/mod.rs:45-83（to_raw_response 不套 ExtMethodResult）
+- crates/codegen/cf-acp-lib/src/channel.rs:34-59（acp_send）
+- crates/codegen/cf-shell/src/session/acp_session_impl/tool_dispatch.rs:1-100（dispatch_tool 与两处 cost hook）
+- crates/codegen/cf-shell/src/session/acp_session.rs:96-190、:536-568、:1425-1434（模块装配 / PreparedToolCall 私有字段 / support 模块声明）
+- crates/codegen/cf-shell/src/session/acp_session_tests/support.rs:46-162（test_agent_with_tools）
+- crates/codegen/cf-shell/src/session/acp_session_impl/cost_events.rs:31-100、:252-272（CostOutcome / cost_events 再导出）
+- crates/codegen/cf-shell/src/session/acp_session_impl/cost_events_progress.rs:73-101、:357-429（分类与 emitted 语义）
+- crates/codegen/cf-shell/src/session/acp_session_impl/cost_events_tool.rs:375-437（emit_tool_detail 归因守卫）
+- crates/codegen/cf-workspace/src/workspace_ops.rs:1529-1547、:1469-1495（for_test_in / call_tool 本地路径）
+- crates/codegen/cf-workspace/src/handle.rs:4303-4349（for_test_in 的 test-helpers 门）
+- crates/codegen/cf-shell/Cargo.toml:186-223（dev-deps：tempfile；cf-workspace features=["test-helpers"]）
+- crates/codegen/cf-tools/src/registry/types.rs:1421-1440、:1753-1790（FinalizedToolset / call）
+- crates/codegen/cf-log/src/event.rs:19-35、crates/codegen/cf-log/src/lib.rs:26-29（COST_SUMMARY_EVENT 定义与根再导出缺口）
+
+## 2. 已完成的代码编辑（因基线不编译，全部未验证）
+| 文件 | 改动 |
+|---|---|
+| crates/codegen/cf-pager/src/slash/commands/usage.rs | 新增 `session` 分支→`Action::ShowSessionCost`；description/usage/arg_placeholder/suggest_args（3 项 show/session/manage）/错误文案；文末新增 `#[cfg(test)] mod tests`（6 条：session、/cost alias、空白、show/manage 不变、未知参数、3 项建议+占位符） |
+| crates/codegen/cf-pager/src/app/actions.rs | `Action::ShowSessionCost`；`Effect::ShowSessionCost { agent_id, session_id }`；`TaskResult::SessionCostComplete { agent_id, response: Box<Value> }` / `SessionCostFailed` |
+| crates/codegen/cf-pager/src/app/dispatch/router.rs | `Action::ShowSessionCost => dispatch_show_session_cost(app)` + status 导入表加名 |
+| crates/codegen/cf-pager/src/app/dispatch/status.rs | `dispatch_show_session_cost`（ActiveView::Agent + session_id，缺会话返回空 Effect） |
+| crates/codegen/cf-pager/src/app/effects/mod.rs | `Effect::ShowSessionCost` 执行 `acp::ExtRequest::new("x.ai/session/cost_summary", {"sessionId": ...})`；`cost_summary_payload()` 解裸 JSON（容错 `result` 信封 + 显式 error→Failed）；成功把整个 response 对象交给 TaskResult |
+| crates/codegen/cf-pager/src/app/dispatch/task_result.rs | 两个 TaskResult 分支（只 push `RenderBlock::system`，不发 SendPrompt）；文件末新增纯格式化 `format_session_cost_summary()` 及白名单/形状校验 helper + `mod cost_summary_format_tests`（6 条：全字段族、成功率百分比、未知键 canary、白名单字符串形状校验、畸形载荷、空对象） |
+| crates/codegen/cf-shell/src/session/acp_session_impl/tool_dispatch.rs | 文末新增 `#[cfg(test)] mod cost_hook_tests`（成功路径：for_test_in + HunkTrackerHandle::noop + ReadFileTool toolset，断言 completed=1 / rate=1.0 / novel_receipt=1；失败路径：未绑定 session，断言 completed=1 / rate=0.0 / progress 三项 0；两条均传非空 round/parent id） |
+
+`git diff --stat`（exit 0）显示本任务 7 个文件改动：actions.rs +20、router.rs 5、status.rs +25、task_result.rs +386、effects/mod.rs +86、usage.rs +142、tool_dispatch.rs +127。
+
+## 3. 命令记录
+
+### 3.1 命令 1
+- 命令原文（cwd=G:\qidicode）：`cargo check -p cf-shell -p cf-pager --tests`
+- exit_code: killed（wrapper timeout 300000ms；编译进行到 1269/1324 时已产出 `cf-shell (lib)` 4 条 error 与 test target 大批 error）
+- 输出行数: 约 900 行（64.7KB，超 40 行仅留摘要；完整原文见会话 terminal 日志 `C:\Users\ASUS\.qidi\sessions\G%3A%5Cqidicode\01a22afc-b7dc-7e20-a46b-3a3f608955d3\terminal\call_8a4b1d19f0484d07a8edf594.log`）
+- 关键原文（截取）：
+  - `error: could not compile cf-shell (lib) due to 4 previous errors`
+  - `error[E0432]: unresolved import cf_log::COST_SUMMARY_EVENT`（`cost_events_contract_tests.rs:23`）
+  - `error[E0433]: cannot find type ToolStage in this scope`（同文件 :504/:508）
+  - `error[E0425]: cannot find function summary_event`（同文件 :523/:540/:555/:605）
+  - `error[E0063]: missing field cost_aggregator in initializer of acp_session::SessionActor`（support.rs:235、replay_buffer_send_update_tests.rs:74、inline_auto_compact_flow_tests.rs:66/:539/:1295、memory_config_tests.rs:156、cancel_running_task_tests.rs:110/:569/:842/:1891、idle_resume_tests.rs:123、compaction.rs:2330）
+  - `error[E0063]: missing field cost_aggregator in initializer of CompactionCostContext`（cost_events_compaction_tests.rs:456）
+  - `error[E0277]: SessionCostAggregator doesn't implement std::fmt::Debug`（payload_accounting.rs:913，来自 `#[derive(Debug, Clone, Default)]`）
+- 结论：基线工作树本身不可编译；pager 侧未进入编译阶段。
+
+### 3.2 命令 2
+- 命令原文（cwd=G:\qidicode）：`git status --short`
+- exit_code: 0
+- 输出行数: 约 130 行（摘要：33 个 M + 约 100 个 ??，其中 `crates/codegen/cf-shell/src/session/acp_session_impl/cost_events_summary.rs`、`cost_events_summary_tests.rs` 为未跟踪新文件）
+- 结论：工作树含前序任务未提交 WIP（shell 成本聚合、cf-log 契约、pager 等）。本任务只改其中 7 个文件，其余均为既有改动。
+
+### 3.3 命令 3
+- 命令原文（cwd=G:\qidicode）：`git diff --stat`
+- exit_code: 0
+- 输出行数: 40 行
+- 结论：33 files changed, 1322 insertions(+), 33 deletions(-)；本任务 7 文件见 §2。
+
+### 3.4 命令 4（隔离基线：lib-only）
+- 命令原文（cwd=G:\qidicode）：`cargo check -p cf-shell`
+- exit_code: 101
+- 输出行数: 约 110 行（4 error + 2 warning，原文关键段如下）
+```
+error: expected one of `!`, `.`, `::`, `;`, `?`, `{`, `}`, or an operator, found `the`
+   --> crates\codegen\cf-shell\src\session\acp_session_impl\run_loop.rs:345:18
+    |
+345 |             from the UsageLedger (input+output); a dead chat-state reads as 0 and
+    |                  ^^^ expected one of 8 possible tokens
+
+error[E0364]: `emit_summary` is private, and cannot be re-exported
+   --> crates\codegen\cf-shell\src\session\acp_session_impl\cost_events.rs:261:67
+
+error[E0433]: cannot find `cost_events` in `super`
+  --> crates\codegen\cf-shell\src\session\compaction.rs:82:58
+   |
+82 |     cost_aggregator: Option<std::sync::Arc<super::super::cost_events::SessionCostAggregator>>,
+
+error[E0277]: `SessionCostAggregator` doesn't implement `std::fmt::Debug`
+   --> crates\codegen\cf-shell\src\session\acp_session_impl\payload_accounting.rs:913:5
+```
+- 结论：**基线 lib 自身不编译**，与 T-0303 的 pager/tool_dispatch 改动无关（4 处全在 `run_loop.rs` / `cost_events.rs` / `compaction.rs` / `payload_accounting.rs`，均不在任务书「改动范围」）。
+
+### 3.5 命令 5
+- 命令原文（cwd=G:\qidicode）：`git diff --stat crates/codegen/cf-log/src/event.rs crates/codegen/cf-log/tests/contract.rs`
+- exit_code: 0
+- 输出行数: 4 行（`event.rs | 10 +++++++++-`、`contract.rs | 1 +`）
+- 结论：cf-log 的 `COST_SUMMARY_EVENT` 已定义在 `crates/codegen/cf-log/src/event.rs:34`，但根再导出 `crates/codegen/cf-log/src/lib.rs:26-29` 未列入 → `cf_log::COST_SUMMARY_EVENT` 解析失败（同为基线缺陷）。
+
+## 4. 阻塞证据清单（全部在 T-0303 允许改动范围之外）
+| 编号 | 文件:行 | 缺陷 | 编译报错 |
+|---|---|---|---|
+| A | crates/codegen/cf-shell/src/session/acp_session_impl/run_loop.rs:341-343 | 注释块丢了 `//` 前缀，正文被当代码 | parse error |
+| B | crates/codegen/cf-shell/src/session/acp_session_impl/cost_events.rs:261 + cost_events_summary.rs:517 | `pub(crate) use` 再导出 `pub(super) emit_summary`（可见性不足） | E0364 |
+| C | crates/codegen/cf-shell/src/session/compaction.rs:82 | `super::super::cost_events` 路径错误（应为 `acp_session::cost_events`） | E0433 |
+| D | crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs:909-914 + cost_events_summary.rs:281 | `CompactionCostContext` derive Debug，但 `SessionCostAggregator` 无 Debug | E0277 |
+| E | crates/codegen/cf-log/src/lib.rs:26-29 | 根再导出缺 `COST_SUMMARY_EVENT` | E0432（测试） |
+| F | acp_session_tests/support.rs:235、replay_buffer_send_update_tests.rs:74、inline_auto_compact_flow_tests.rs:66/539/1295、memory_config_tests.rs:156、cancel_running_task_tests.rs:110/569/842/1891、idle_resume_tests.rs:123、compaction.rs:2330 | `SessionActor { .. }` 初始化缺 `cost_aggregator` 字段（≥12 处） | E0063（测试） |
+| G | cost_events_compaction_tests.rs:456、cost_events_contract_tests.rs:504/508/523/540/555/605/649/651/652 | 缺字段 / 缺导入（ToolStage、summary_event、SUMMARY_EVENT） | E0063/E0433/E0425（测试） |
+
+任务书明确「不改 shell 侧已完成的成本聚合/契约逻辑（发现真缺陷先报 BLOCKED，不许顺手改）」，且 A–G 全部落在允许改动文件之外；修复需触碰 ≥20 个文件且涉及他人 WIP 语义，故停手报 BLOCKED。
+
+## 5. 未验证项（主动声明）
+1. 本任务 7 个文件的新增代码**未编译、未测试**（cf-shell lib 先失败，pager 未进入编译；`cargo test` 全部无法启动）。
+2. 断言 1–8 全部未验证：`/usage session` 解析、camelCase `sessionId`、成功/失败渲染、字段族覆盖、同源同值、tool_dispatch 两条测试绿、usage 占位符 3 项、`cargo check` 全绿。
+3. 未运行：`cargo test -p cf-shell --lib tool_dispatch`、`... --lib session::acp_session::cost_events`、`cargo test -p cf-pager --lib slash::commands::usage`、`... --lib cost_summary`、`cargo test -p cf-log`。
+4. 未做磁盘清理、未改他人文件、未 commit/git add/push、未杀进程。
+5. 产物哈希未计算（Bash 白名单仅 cargo/git/rg，未引入 hash 命令）；以 `git diff --stat` 与文件路径为指纹。
+
+## 6. CHECKPOINT
+
+## CHECKPOINT
+- task_id: T-0303
+- timestamp: 2026-11-30（会话内，未取 wall clock）
+- status: BLOCKED
+- 已完成步骤: 读规格/读源码 → 完成 7 文件编辑（§2）→ 首次 `cargo check --tests`（timeout，暴露基线错误）→ `git status`/`git diff --stat` 取证 → `cargo check -p cf-shell`（exit 101，4 条 lib error）→ 定位 A–G 7 类基线缺陷（§4）→ 落盘日志与回执
+- 已落盘产物: docs/orchestra/日志/T-0303.log（本文件）、docs/orchestra/回执/T-0303.md；代码改动见 §2 文件清单（hash 未取，以 `git diff --stat` 行为指纹）
+- 剩余步骤: 基线修复（A–G，超出本任务范围）→ 裁定断言 7 的 `slash/commands/mod.rs:520-545` 同步（该文件不在改动范围，SPEC GAP 子项）→ 重跑 §5 列出的全部判决命令 → 补回执 DONE
+- next_action: 指挥席先修基线并裁定 mod.rs 同步项（或撤回/重派前序 WIP 后重派 T-0303）；编码手侧无需重做，改动已在工作树中
+- 最近一条命令与 exit_code: `git diff --stat crates/codegen/cf-log/src/event.rs crates/codegen/cf-log/tests/contract.rs` → 0（最后一条编译类命令为 `cargo check -p cf-shell` → 101）
+- 阻塞项: 基线工作树 cf-shell lib 不编译（A–D），cf-log 根再导出缺常量（E），测试初始化缺字段（F/G）；均在 T-0303 允许改动范围之外
+
+---
+
+# T-0304 追记（同一工作树，T-0303 编辑保留）
+
+## T-0304-0 元信息
+- task_id: T-0304（Phase 1 基线修复 + T-0303 验收收口）
+- cwd: G:\qidicode；日期: 2026-11-30
+- 会话目录（terminal 日志实测路径）: `01a22b1a-d75f-7590-a47f-e2a6917c5b72`（任务书写 resume 席位 `01a22afc-…`，本次实际在新会话执行）
+- 结论: DONE / ready
+
+## T-0304-1 修复清单（A–J）
+| 项 | 文件 | 改动 |
+|---|---|---|
+| A | crates/codegen/cf-shell/src/session/acp_session_impl/run_loop.rs（GetCostSummary 分支） | 两段注释补回 `//` 前缀，逻辑未改 |
+| B | crates/codegen/cf-shell/src/session/acp_session_impl/cost_events_summary.rs（emit_summary） | `pub(super)` → `pub(crate)`，保留 cost_events.rs 的再导出 |
+| C | crates/codegen/cf-shell/src/session/compaction.rs（compaction_cost_context 形参） | `super::super::cost_events` → `crate::session::acp_session::cost_events` |
+| C' | crates/codegen/cf-shell/src/session/acp_session.rs（模块装配） | `mod cost_events;` → `pub(crate) mod cost_events;`，使 C 的 crate 级路径可解析 |
+| D | crates/codegen/cf-shell/src/session/acp_session_impl/cost_events_summary.rs（SessionCostAggregator） | 加 `#[derive(Debug)]`（AggregateState 已 Debug） |
+| E | crates/codegen/cf-log/src/lib.rs:26-29 | 根再导出补 `COST_SUMMARY_EVENT` |
+| F | acp_session_tests/{support,replay_buffer_send_update_tests,inline_auto_compact_flow_tests×3,memory_config_tests,cancel_running_task_tests×4,idle_resume_tests}.rs、session/compaction.rs（夹具） | 逐处补 `cost_aggregator: Arc::new(SessionCostAggregator::new())`（共 12 处） |
+| G | crates/codegen/cf-shell/src/session/acp_session_impl/cost_events_compaction_tests.rs（fixture） | 补 `cost_aggregator: None` |
+| H | crates/codegen/cf-shell/src/session/acp_session_impl/cost_events_contract_tests.rs（imports） | 补 `use super::cost_events_tool::{ToolStage, …}` 与 `use super::cost_events_summary::{SUMMARY_EVENT, summary_event}` |
+| I | crates/codegen/cf-pager/src/slash/commands/mod.rs:520-545 | 建议项断言 2→3（show/session/manage）、占位符改 `show | session | manage` |
+| J1 | cost_events_contract_tests.rs（privacy canary） | 基线自带失败：canary `sk-` 用裸子串匹配，被合法 id `task-…` 误命中（"ta**sk-**"）。改为「`sk-` 仅在 token 起始处才算」的边界判定；其余 canary 不变（rm -rf / /etc/passwd / receipt / cargo test / token） |
+| J2 | cost_events_summary_tests.rs（privacy canary） | 同上，新增 `leaks_provider_key` 边界判定 |
+
+说明：J1/J2 是被基线测试的**夹具缺陷**（误报），不是产品泄露；修正判定口径后 82 条 cost_events 测试全绿，且仍保留对 `sk-live-…` 类真实 key 形状的检出能力（任何非字母数字前缀后的 `sk-`）。
+
+## T-0304-2 命令记录
+### 命令 6
+- 命令原文（cwd=G:\qidicode）：`cargo check -p cf-shell --tests`
+- exit_code: 0
+- 输出行数: ≈1200（构建进度 + 10 条 warning）
+- 结论: 0 errors（仅 warning：private_interfaces / unused imports / unused_mut，均既有风格问题，未修）
+
+### 命令 7
+- 命令原文（cwd=G:\qidicode）：`cargo check -p cf-pager --tests`
+- exit_code: 0
+- 输出行数: ≈1100
+- 结论: 0 errors
+
+### 命令 8
+- 命令原文（cwd=G:\qidicode）：`cargo test -p cf-shell --lib tool_dispatch`
+- exit_code: 0（前两次因 300s 上限被 wrapper kill，属编译未完成；第三次命中缓存后完成，非代码失败）
+- 输出行数: 2 条测试行
+- 原文:
+```
+test session::acp_session::tool_dispatch::cost_hook_tests::failed_dispatch_records_error_and_no_progress ... ok
+test session::acp_session::tool_dispatch::cost_hook_tests::successful_dispatch_records_completion_and_novel_receipt ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5775 filtered out; finished in 0.36s
+```
+
+### 命令 9
+- 命令原文（cwd=G:\qidicode）：`cargo test -p cf-shell --lib session::acp_session::cost_events`
+- exit_code: 0
+- 原文: `test result: ok. 82 passed; 0 failed; 0 ignored; 0 measured; 5695 filtered out; finished in 2.36s`
+- 首次运行 exit 101：2 failed（summary_event_is_privacy_safe / summary_event_key_set_is_closed），原因是 canary `sk-` 误命中 `task-…`（见 J1/J2）；修正后 82/0/0。
+
+### 命令 10
+- 命令原文（cwd=G:\qidicode）：`cargo test -p cf-pager --lib slash::commands::usage`
+- exit_code: 0
+- 原文: `test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 7089 filtered out; finished in 0.00s`
+
+### 命令 11
+- 命令原文（cwd=G:\qidicode）：`cargo test -p cf-pager --lib cost_summary`
+- exit_code: 0
+- 原文: `test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 7089 filtered out; finished in 0.00s`
+
+### 命令 12
+- 命令原文（cwd=G:\qidicode）：`cargo test -p cf-log`
+- exit_code: 0
+- 原文: lib `test result: ok. 0 passed`；tests\contract.rs `test result: ok. 24 passed; 0 failed; 0 ignored`
+
+### 命令 13（补充，断言 7 的 mod.rs 旧断言）
+- 命令原文（cwd=G:\qidicode）：`cargo test -p cf-pager --lib slash::commands::tests::usage`
+- exit_code: 0
+- 原文: `test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 7085 filtered out; finished in 0.00s`
+
+### 命令 14
+- 命令原文（cwd=G:\qidicode）：`cargo check -p cf-shell -p cf-pager --tests`
+- exit_code: 0
+- 原文: `Finished dev profile [unoptimized + debuginfo] target(s) in 3m 10s`（0 errors；仅既有 warning）
+
+### 命令 15
+- 命令原文（cwd=G:\qidicode）：`git diff --stat`
+- exit_code: 0
+- 原文摘要: `42 files changed, 1450 insertions(+), 42 deletions(-)`（含 T-0303 的 7 文件与 T-0304 的基线修复；另 3 个未跟踪新文件 cost_events_summary.rs / cost_events_summary_tests.rs / 派工.md 追加段不在 stat 内）
+
+## T-0304-3 CHECKPOINT
+- task_id: T-0304
+- timestamp: 2026-11-30（会话内）
+- status: DONE
+- 已完成步骤: A–J 全部修复 → 两 crate check 0 errors → 8 条靶向测试全绿 → 回执改 ready
+- 已落盘产物: docs/orchestra/日志/T-0303.log（本文件）、docs/orchestra/回执/T-0303.md（ready）
+- 剩余步骤: 无（全量 cf-shell/cf-pager 由验收席另跑；未做 commit）
+- next_action: 指挥席复核回执 → 统一提交
+- 最近一条命令与 exit_code: `git diff --stat` → 0
+- 阻塞项: none

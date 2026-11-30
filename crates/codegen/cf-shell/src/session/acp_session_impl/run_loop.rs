@@ -340,6 +340,19 @@ pub(super) async fn run_session(
             .chat_state_handle.get_last_model_metadata(). await; let _ = responds_to
             .send(id); } SessionCommand::GetSessionInfo { responds_to } => { let info =
             session.build_session_info(). await; let _ = responds_to.send(info); }
+            SessionCommand::GetCostSummary { respond_to } => { let s = session.clone();
+            tokio::task::spawn_local(async move { // Reconciliation caliber comes
+            // from the UsageLedger (input+output); a dead chat-state reads as 0 and
+            // is never fabricated.
+            let ledger_tokens = s.chat_state_handle
+            .try_get_session_usage(). await .map(| ledger| ledger.totals
+            .total_tokens()). unwrap_or(0); let summary = s.cost_aggregator
+            .summary(ledger_tokens); let task_id = cost_events::current_task_id(& s
+            .current_prompt_id); // The summary event fires exactly once per
+            // query; the reply and the event are the same value.
+            let ctx =
+            cost_events::emit_summary(& s.session_info.id.0, task_id.as_deref(), &
+            summary,); let _ = respond_to.send(ctx); }); }
             SessionCommand::BackgroundForegroundCommand { tool_call_id, respond_to } => {
             let result = session.agent.borrow().tool_bridge()
             .background_foreground_command(& tool_call_id). await; let _ = respond_to

@@ -68,6 +68,9 @@ async fn create_test_actor(
             id: acp::SessionId::new("test-auto-compact"),
             cwd: cwd.as_str().to_string(),
         },
+        cost_aggregator: std::sync::Arc::new(
+            crate::session::acp_session::cost_events::SessionCostAggregator::new(),
+        ),
         rebuild_spec: crate::session::agent_rebuild::test_rebuild_spec_default(),
         auth_method_id: test_auth_method_id("test-auth"),
         model_auth_facts: std::cell::RefCell::new(None),
@@ -541,6 +544,9 @@ async fn create_test_actor_with_memory(
             id: acp::SessionId::new("test-memory"),
             cwd: cwd.as_str().to_string(),
         },
+        cost_aggregator: std::sync::Arc::new(
+            crate::session::acp_session::cost_events::SessionCostAggregator::new(),
+        ),
         rebuild_spec: crate::session::agent_rebuild::test_rebuild_spec_default(),
         auth_method_id: test_auth_method_id("test-auth"),
         model_auth_facts: std::cell::RefCell::new(None),
@@ -1297,6 +1303,9 @@ async fn test_e2e_idle_resume_refreshes_model_metadata() {
                     id: acp::SessionId::new("test-idle-resume"),
                     cwd: cwd.as_str().to_string(),
                 },
+                cost_aggregator: std::sync::Arc::new(
+                    crate::session::acp_session::cost_events::SessionCostAggregator::new(),
+                ),
                 rebuild_spec: crate::session::agent_rebuild::test_rebuild_spec_default(),
                 auth_method_id: test_auth_method_id("cached_token"),
                 model_auth_facts: std::cell::RefCell::new(None),

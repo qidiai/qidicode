@@ -1061,6 +1061,7 @@ impl SessionActor {
                     &metrics,
                     retry_of,
                     retry_index,
+                    &self.cost_aggregator,
                 );
                 cost_events::emit_sampler_detail(
                     self.session_info.id.0.as_ref(),
@@ -1070,6 +1071,7 @@ impl SessionActor {
                     response.usage.as_ref(),
                     retry_of,
                     retry_index,
+                    &self.cost_aggregator,
                 );
                 let span = tracing::Span::current();
                 span.record("request_id", request_id_str.as_str());
@@ -1104,6 +1106,7 @@ impl SessionActor {
                     None,
                     retry_of,
                     retry_index,
+                    &self.cost_aggregator,
                 );
                 self.turn_stream_drained.lock().take();
                 let info = cf_sampler::SamplingErrorInfo::from(&rich_err);
@@ -1114,6 +1117,7 @@ impl SessionActor {
                             task_id.as_deref(),
                             &request_id_str,
                             cost_events::ReworkKind::CompactionResubmit,
+                            &self.cost_aggregator,
                         );
                         Ok(SamplerTurnOutcome::CompactAndResubmit {
                             failed_request_id: request_id_str,
@@ -1125,6 +1129,7 @@ impl SessionActor {
                             task_id.as_deref(),
                             &request_id_str,
                             cost_events::ReworkKind::AuthRefreshResubmit,
+                            &self.cost_aggregator,
                         );
                         Ok(SamplerTurnOutcome::RefreshAuthAndResubmit {
                             failed_request_id: request_id_str,

@@ -363,6 +363,10 @@ fn progress_attribution_present(
 /// timeout results never reach here (the caller gates on `Ok` +
 /// `!output.is_error()`).
 ///
+/// `aggregator` is this actor's in-memory [`SessionCostAggregator`], fed only
+/// when a signal is actually emitted — the dedupe decision above is part of
+/// "emitted", so a repeated receipt never inflates the progress histogram.
+///
 /// Returns `true` when an event was emitted.
 #[allow(clippy::too_many_arguments)]
 pub(in super::super) fn emit_verified_progress(
@@ -375,6 +379,7 @@ pub(in super::super) fn emit_verified_progress(
     tool_result: &ToolRunResult,
     interaction_round_id: Option<&str>,
     parent_request_id: Option<&str>,
+    aggregator: &super::SessionCostAggregator,
 ) -> bool {
     if !progress_attribution_present(
         session_id,
@@ -389,6 +394,7 @@ pub(in super::super) fn emit_verified_progress(
     let receipt = tool_result.prompt_text.as_bytes();
     let hash = evidence_hash(tool_name, raw_arguments, receipt);
     let kind = classify_progress(tool_name, &tool_result.output);
+    let sequence = next_sequence();
     let Some(event) = progress_event(
         session_id,
         task_id,
@@ -396,7 +402,7 @@ pub(in super::super) fn emit_verified_progress(
         tool_name,
         kind,
         &hash,
-        next_sequence(),
+        sequence,
         interaction_round_id,
         parent_request_id,
     ) else {
@@ -413,6 +419,7 @@ pub(in super::super) fn emit_verified_progress(
     if !tracker.insert_if_new(session_id, &hash) {
         return false;
     }
+    aggregator.record_progress(kind, sequence);
     cf_telemetry::unified_log::info(PROGRESS_EVENT, Some(session_id), Some(event));
     true
 }

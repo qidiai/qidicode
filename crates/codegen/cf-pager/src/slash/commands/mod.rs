@@ -517,7 +517,7 @@ mod tests {
         }
     }
     #[test]
-    fn usage_suggest_args_returns_show_and_manage() {
+    fn usage_suggest_args_returns_show_session_and_manage() {
         let models = ModelState::default();
         let ctx = crate::slash::command::AppCtx {
             models: &models,
@@ -528,18 +528,20 @@ mod tests {
         let items = usage::UsageCommand
             .suggest_args(&ctx, "")
             .expect("should have suggestions");
-        assert_eq!(items.len(), 2);
+        assert_eq!(items.len(), 3);
         assert_eq!(items[0].display, "show");
         assert_eq!(items[0].insert_text, "show");
-        assert_eq!(items[1].display, "manage");
-        assert_eq!(items[1].insert_text, "manage");
+        assert_eq!(items[1].display, "session");
+        assert_eq!(items[1].insert_text, "session");
+        assert_eq!(items[2].display, "manage");
+        assert_eq!(items[2].insert_text, "manage");
     }
     #[test]
     fn usage_metadata() {
         let cmd = usage::UsageCommand;
         assert_eq!(cmd.name(), "usage");
         assert!(cmd.takes_args());
-        assert_eq!(cmd.arg_placeholder(), Some("show | manage"));
+        assert_eq!(cmd.arg_placeholder(), Some("show | session | manage"));
         assert!(!cmd.description().is_empty());
         assert!(!cmd.usage().is_empty());
     }

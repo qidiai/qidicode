@@ -231,6 +231,21 @@ pub enum SessionCommand {
     GetSessionInfo {
         responds_to: oneshot::Sender<SessionInfoData>,
     },
+    /// Phase 1 cost observability: snapshot this actor's in-memory
+    /// `SessionCostAggregator` for the `/usage session` query.
+    ///
+    /// The handler folds the `UsageLedger` reconciliation value in, emits
+    /// exactly one `harness.task.cost.summary` event, and responds with the
+    /// *same* ctx object that was emitted — the query answer and the log row
+    /// are one value, not two renderings. `None` means no summary could be
+    /// built (blank session id), which the caller surfaces as an error rather
+    /// than as an empty report.
+    ///
+    /// The actor answers from its own aggregator field; the extension handler
+    /// that relays this command must never read session state directly.
+    GetCostSummary {
+        respond_to: oneshot::Sender<Option<serde_json::Value>>,
+    },
     /// Compacts the current session, saving on the context window
     CompactSession {
         /// Optional user-provided context to guide the compaction

@@ -1228,6 +1228,9 @@ pub(crate) async fn spawn_session_actor(
         mcp_strategy,
         initial_client_mcp_servers: initial_client_mcp_servers.clone(),
         chat_state_handle,
+        // Phase 1 cost observability: one aggregator per actor (see the field
+        // doc — no session_id-keyed global table, subagents share the id).
+        cost_aggregator: Arc::new(cost_events::SessionCostAggregator::new()),
         current_prompt_id: current_prompt_id.clone(),
         pending_interactions: pending_interactions.clone(),
         telemetry_enabled,

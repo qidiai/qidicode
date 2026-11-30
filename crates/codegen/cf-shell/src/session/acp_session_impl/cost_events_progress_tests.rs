@@ -547,6 +547,7 @@ fn emit_verified_progress_dedupes_identical_receipts() {
             &result,
             Some("round:req-1"),
             Some("req-1"),
+            &SessionCostAggregator::new(),
         ),
         "a fresh successful verification receipt is progress"
     );
@@ -561,6 +562,7 @@ fn emit_verified_progress_dedupes_identical_receipts() {
             &result,
             Some("round:req-1"),
             Some("req-1"),
+            &SessionCostAggregator::new(),
         ),
         "the same tool, arguments and receipt is not new progress"
     );
@@ -579,6 +581,7 @@ fn emit_verified_progress_dedupes_identical_receipts() {
             &changed,
             Some("round:req-1"),
             Some("req-1"),
+            &SessionCostAggregator::new(),
         ),
         "a different receipt is new evidence"
     );
@@ -603,6 +606,7 @@ fn emit_verified_progress_skips_without_attribution() {
             &result,
             Some("round:req-1"),
             Some("req-1"),
+            &SessionCostAggregator::new(),
         ),
         "a missing task id skips the signal"
     );
@@ -617,6 +621,7 @@ fn emit_verified_progress_skips_without_attribution() {
             &result,
             None,
             Some("req-1"),
+            &SessionCostAggregator::new(),
         ),
         "a missing interaction round skips the signal"
     );
@@ -631,6 +636,7 @@ fn emit_verified_progress_skips_without_attribution() {
             &result,
             Some("round:req-1"),
             None,
+            &SessionCostAggregator::new(),
         ),
         "a missing parent request skips the signal"
     );
@@ -651,6 +657,7 @@ fn emit_verified_progress_skips_without_attribution() {
             &result,
             Some("round:req-1"),
             Some("req-1"),
+            &SessionCostAggregator::new(),
         ),
         "the same receipt still emits once attribution is complete"
     );

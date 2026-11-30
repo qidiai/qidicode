@@ -456,6 +456,7 @@ fn compaction_cost_context() -> CompactionCostContext {
     CompactionCostContext {
         task_id: Some("test-task".to_string()),
         parent_request_id: Some("req-parent".to_string()),
+        cost_aggregator: None,
     }
 }
 

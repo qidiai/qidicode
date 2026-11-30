@@ -1,0 +1,113 @@
+warning: unused imports: `SessionCostSummary` and `TokenUsageSummary`
+   --> crates\codegen\cf-shell\src\session\acp_session_impl\cost_events.rs:261:28
+    |
+261 |     SessionCostAggregator, SessionCostSummary, TokenUsageSummary, emit_summary,
+    |                            ^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `reasoning_pregenerate::*`
+   --> crates\codegen\cf-shell\src\session\acp_session.rs:145:5
+    |
+145 | use reasoning_pregenerate::*;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: type `acp_session::cost_events::CostOutcome` is more private than the item `SessionCostAggregator::record_sampler_detail`
+   --> crates\codegen\cf-shell\src\session\acp_session_impl\cost_events_summary.rs:308:5
+    |
+308 | /     pub(crate) fn record_sampler_detail(
+309 | |         &self,
+310 | |         interaction_round_id: Option<&str>,
+311 | |         outcome: CostOutcome,
+312 | |         usage: Option<&TokenUsage>,
+313 | |         sequence: u64,
+314 | |     ) {
+    | |_____^ method `SessionCostAggregator::record_sampler_detail` is reachable at visibility `pub(crate)`
+    |
+note: but type `acp_session::cost_events::CostOutcome` is only usable at visibility `pub(in crate::session::acp_session)`
+   --> crates\codegen\cf-shell\src\session\acp_session_impl\cost_events.rs:33:1
+    |
+ 33 | pub(super) enum CostOutcome {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_interfaces)]` on by default
+
+warning: type `ToolStage` is more private than the item `SessionCostAggregator::record_tool_stage`
+   --> crates\codegen\cf-shell\src\session\acp_session_impl\cost_events_summary.rs:362:5
+    |
+362 | /     pub(crate) fn record_tool_stage(
+363 | |         &self,
+364 | |         stage: ToolStage,
+365 | |         outcome: CostOutcome,
+...   |
+368 | |         sequence: u64,
+369 | |     ) {
+    | |_____^ method `SessionCostAggregator::record_tool_stage` is reachable at visibility `pub(crate)`
+    |
+note: but type `ToolStage` is only usable at visibility `pub(in crate::session::acp_session::cost_events)`
+   --> crates\codegen\cf-shell\src\session\acp_session_impl\cost_events_tool.rs:21:1
+    |
+ 21 | pub(super) enum ToolStage {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: type `acp_session::cost_events::CostOutcome` is more private than the item `SessionCostAggregator::record_tool_stage`
+   --> crates\codegen\cf-shell\src\session\acp_session_impl\cost_events_summary.rs:362:5
+    |
+362 | /     pub(crate) fn record_tool_stage(
+363 | |         &self,
+364 | |         stage: ToolStage,
+365 | |         outcome: CostOutcome,
+...   |
+368 | |         sequence: u64,
+369 | |     ) {
+    | |_____^ method `SessionCostAggregator::record_tool_stage` is reachable at visibility `pub(crate)`
+    |
+note: but type `acp_session::cost_events::CostOutcome` is only usable at visibility `pub(in crate::session::acp_session)`
+   --> crates\codegen\cf-shell\src\session\acp_session_impl\cost_events.rs:33:1
+    |
+ 33 | pub(super) enum CostOutcome {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: type `ProgressKind` is more private than the item `SessionCostAggregator::record_progress`
+   --> crates\codegen\cf-shell\src\session\acp_session_impl\cost_events_summary.rs:395:5
+    |
+395 |     pub(crate) fn record_progress(&self, kind: ProgressKind, sequence: u64) {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ method `SessionCostAggregator::record_progress` is reachable at visibility `pub(crate)`
+    |
+note: but type `ProgressKind` is only usable at visibility `pub(in crate::session::acp_session)`
+   --> crates\codegen\cf-shell\src\session\acp_session_impl\cost_events_progress.rs:43:1
+    |
+ 43 | pub(in super::super) enum ProgressKind {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: type `acp_session::cost_events::CostOutcome` is more private than the item `emit_compaction`
+   --> crates\codegen\cf-shell\src\session\acp_session_impl\cost_events_compaction.rs:135:1
+    |
+135 | / pub(crate) fn emit_compaction(
+136 | |     session_id: &str,
+137 | |     task_id: Option<&str>,
+138 | |     request_id: &str,
+...   |
+145 | |     aggregator: Option<&super::SessionCostAggregator>,
+146 | | ) {
+    | |_^ function `emit_compaction` is reachable at visibility `pub(crate)`
+    |
+note: but type `acp_session::cost_events::CostOutcome` is only usable at visibility `pub(in crate::session::acp_session)`
+   --> crates\codegen\cf-shell\src\session\acp_session_impl\cost_events.rs:33:1
+    |
+ 33 | pub(super) enum CostOutcome {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `cf-shell` (lib) generated 7 warnings (run `cargo fix --lib -p cf-shell` to apply 2 suggestions)
+   Compiling cf-pager v0.1.220-alpha.4 (G:\qidicode\crates\codegen\cf-pager)
+    Finished `test` profile [unoptimized] target(s) in 41.47s
+     Running unittests src\lib.rs (C:/qidi-cfshell-test\debug\deps\cf_pager-da84e48adec91cc7.exe)
+
+running 6 tests
+test slash::commands::usage::tests::usage_show_and_manage_unchanged ... ok
+test slash::commands::usage::tests::usage_session_returns_show_session_cost_action ... ok
+test slash::commands::usage::tests::usage_unknown_argument_is_an_error ... ok
+test slash::commands::usage::tests::usage_suggest_args_returns_three_items ... ok
+test slash::commands::usage::tests::usage_session_with_surrounding_whitespace ... ok
+test slash::commands::usage::tests::cost_alias_session_returns_show_session_cost_action ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 7089 filtered out; finished in 0.00s

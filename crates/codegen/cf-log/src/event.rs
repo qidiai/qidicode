@@ -16,7 +16,12 @@ pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 /// Adding a name is a contract change: older readers reject unknown names, so
 /// additions must be coordinated with the schema/version rather than silently
 /// broadening this list.
-pub const KNOWN_EVENT_NAMES: &[&str] = &[COST_DETAIL_EVENT, SAMPLER_METRICS_EVENT, PROGRESS_EVENT];
+pub const KNOWN_EVENT_NAMES: &[&str] = &[
+    COST_DETAIL_EVENT,
+    SAMPLER_METRICS_EVENT,
+    PROGRESS_EVENT,
+    COST_SUMMARY_EVENT,
+];
 
 /// Sampler/tool/compaction cost-detail projection event.
 pub const COST_DETAIL_EVENT: &str = "harness.task.cost.detail";
@@ -24,6 +29,9 @@ pub const COST_DETAIL_EVENT: &str = "harness.task.cost.detail";
 pub const SAMPLER_METRICS_EVENT: &str = "harness.task.cost.sampler_metrics";
 /// Verified round-progress projection event.
 pub const PROGRESS_EVENT: &str = "harness.task.progress";
+/// Session-level cost summary projection event (`phase="system"`), emitted
+/// only when `/usage session` queries the actor's in-memory aggregator.
+pub const COST_SUMMARY_EVENT: &str = "harness.task.cost.summary";
 
 /// Severity of a log event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

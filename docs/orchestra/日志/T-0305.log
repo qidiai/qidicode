@@ -1,0 +1,99 @@
+# T-0305 执行日志（验收席 orchestra-coder / deepseek-v4-1-flash-1017-ms-222，只跑命令不改源码）
+
+## 0. 元信息
+- task_id: T-0305（Phase 1 成本可观测性验收跑）
+- cwd: G:\qidicode；日期: 2026-11-30
+- 会话：terminal 日志路径 `01a22b50-6d02-76e0-84d8-346b6381bbf6`
+- 结论: ready（7/7 命令 exit 0；1–3 全部 0 failed；4 为 5752 passed / 0 failed；5 exit 0）
+- 边界遵守：未改任何源码；未 commit/git add/push；未清磁盘/删目录/杀进程/release；Bash 仅 cargo/git，无 cd/export/管道
+
+## 1. 命令记录
+### 命令 1
+- 命令原文（cwd=G:\qidicode）：`cargo test -p cf-shell --lib tool_dispatch`
+- exit_code: 0
+- 原文:
+```
+test session::acp_session::tool_dispatch::cost_hook_tests::failed_dispatch_records_error_and_no_progress ... ok
+test session::acp_session::tool_dispatch::cost_hook_tests::successful_dispatch_records_completion_and_novel_receipt ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5775 filtered out; finished in 0.26s
+```
+
+### 命令 2
+- 命令原文（cwd=G:\qidicode）：`cargo test -p cf-pager --lib slash::commands::usage`
+- exit_code: 0
+- 原文:
+```
+test slash::commands::usage::tests::usage_session_returns_show_session_cost_action ... ok
+test slash::commands::usage::tests::cost_alias_session_returns_show_session_cost_action ... ok
+test slash::commands::usage::tests::usage_session_with_surrounding_whitespace ... ok
+test slash::commands::usage::tests::usage_show_and_manage_unchanged ... ok
+test slash::commands::usage::tests::usage_unknown_argument_is_an_error ... ok
+test slash::commands::usage::tests::usage_suggest_args_returns_three_items ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 7089 filtered out; finished in 0.00s
+```
+
+### 命令 3
+- 命令原文（cwd=G:\qidicode）：`cargo test -p cf-log`
+- exit_code: 0
+- 原文:
+```
+（lib）test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+（tests\contract.rs）test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+（Doc-tests）test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+### 命令 4（cf-shell --lib 全量，带 §12 跳过清单）
+- 命令原文（cwd=G:\qidicode）：
+`cargo test -p cf-shell --lib -- --skip cli_models::tests::resolve_ --skip enterprise_byok --skip has_own_credentials --skip persist_ack_waits --skip drain_finished_thread_returns_immediately`
+- exit_code: 0
+- 输出行数: 约 5760 行测试行（607.1KB；超 40 行仅留结论）
+- 原文:
+```
+running 5759 tests
+...
+test result: ok. 5752 passed; 0 failed; 7 ignored; 0 measured; 18 filtered out; finished in 186.47s
+```
+- 结论: 0 failed；18 filtered out = 7 ignored + 11 被 --skip 清单过滤的既有环境失败族；无不知名失败。
+
+### 命令 5
+- 命令原文（cwd=G:\qidicode）：`cargo check --workspace --tests`
+- exit_code: 0
+- 输出行数: 约 1520 行构建进度 + 若干 warning（53.5KB）
+- 原文（尾部）: `Finished `dev` profile [unoptimized + debuginfo] target(s) in 4m 58s`
+- 结论: 0 errors（仅 warning：cf-update test_install_sh 未用导入/常量、cf-shell private_interfaces 与 unused_mut 等既有项）
+
+### 命令 6
+- 命令原文（cwd=G:\qidicode）：`git diff --stat`
+- exit_code: 0
+- 原文（摘要）: `42 files changed, 1492 insertions(+), 42 deletions(-)`
+- 说明: 其中 `docs/orchestra/派工.md`(144)、`docs/orchestra/决策台账.md`(2) 为指挥席文档改动；其余 40 个为 T-0301~T-0304 的代码/文档改动（未提交）。
+
+### 命令 7
+- 命令原文（cwd=G:\qidicode）：`git status --short`
+- exit_code: 0
+- 输出行数: 约 150 行
+- 结论: 42 个 M；新增未跟踪文件含 `docs/orchestra/回执/T-0303.md`、`docs/orchestra/日志/`、`crates/codegen/cf-shell/src/session/acp_session_impl/cost_events_summary{, _tests}.rs`；其余 ?? 为历史遗留（AGENTS.md §6 名单），与本次验收无关。
+
+## 2. 判定汇总
+| # | 命令 | exit | 判定 |
+|---|---|---|---|
+| 1 | cf-shell tool_dispatch | 0 | PASS（2 passed / 0 failed） |
+| 2 | cf-pager slash::commands::usage | 0 | PASS（6 / 0） |
+| 3 | cf-log | 0 | PASS（0 lib + 24 contract / 0 failed） |
+| 4 | cf-shell --lib 全量（跳过已知族） | 0 | PASS（5752 passed / 0 failed / 7 ignored / 18 filtered） |
+| 5 | cargo check --workspace --tests | 0 | PASS（0 errors） |
+| 6 | git diff --stat | 0 | 记录（42 files, +1492/-42） |
+| 7 | git status --short | 0 | 记录（42 M + 历史遗留 ??） |
+
+无 BLOCKED 项：没有出现已知环境失败族之外的失败。
+
+## 3. CHECKPOINT
+- task_id: T-0305
+- timestamp: 2026-11-30（会话内）
+- status: ready（验收通过）
+- 已完成步骤: 7 条命令全部执行并留存原文 → 判定汇总 → 落盘日志与回执
+- 已落盘产物: docs/orchestra/日志/T-0305.log（本文件）、docs/orchestra/回执/T-0305.md
+- 剩余步骤: 无（提交由指挥席统一做）
+- next_action: 指挥席复核回执并提交
+- 最近一条命令与 exit_code: `git status --short` → 0
+- 阻塞项: none

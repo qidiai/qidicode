@@ -363,6 +363,7 @@ impl SessionActor {
                 &call.function.name,
                 interaction_round_id.as_deref(),
                 parent_request_id.as_deref(),
+                &self.cost_aggregator,
             );
             if final_result.is_some() {
                 let message = match &final_result {
@@ -398,6 +399,7 @@ impl SessionActor {
                     cost_events::CostOutcome::Cancelled,
                     interaction_round_id.as_deref(),
                     parent_request_id.as_deref(),
+                    &self.cost_aggregator,
                 );
                 self.chat_state_handle
                     .push_tool_result(ConversationItem::tool_result(call.id.clone(), message));
@@ -431,6 +433,7 @@ impl SessionActor {
                         cost_events::CostOutcome::Error,
                         interaction_round_id.as_deref(),
                         parent_request_id.as_deref(),
+                        &self.cost_aggregator,
                     );
                     return Err(err);
                 }
@@ -448,6 +451,7 @@ impl SessionActor {
                         denial_outcome,
                         interaction_round_id.as_deref(),
                         parent_request_id.as_deref(),
+                        &self.cost_aggregator,
                     );
                     if let Some((server, tool)) =
                         crate::session::mcp_servers::parse_mcp_tool_name(&call_name)
@@ -531,6 +535,10 @@ impl SessionActor {
                 let pending_interjections = pending_interjections.clone();
                 let blocking_wait_depth = self.tool_context.blocking_wait_depth.clone();
                 let progress_tracker = self.tool_context.progress_tracker.clone();
+                // Per-actor cost accumulator: cloned (not borrowed) so the
+                // concurrent dispatch future owns its feed, mirroring the
+                // progress tracker above.
+                let cost_aggregator = self.cost_aggregator.clone();
                 let interruptible =
                     is_interruptible_wait_tool(&prepared.tool_name, &prepared.parsed_args);
                 let lock = lock_path_for_args(&prepared.parsed_args)
@@ -545,6 +553,7 @@ impl SessionActor {
                         let interaction_round_id = interaction_round_id.clone();
                         let parent_request_id = parent_request_id.clone();
                         let progress_tracker = progress_tracker.clone();
+                        let cost_aggregator = cost_aggregator.clone();
                         let lock = lock.clone();
                         async move {
                             let _guard = if let Some(ref l) = lock {
@@ -560,6 +569,7 @@ impl SessionActor {
                                 interaction_round_id.as_deref(),
                                 parent_request_id.as_deref(),
                                 &progress_tracker,
+                                &cost_aggregator,
                             )
                             .await
                         }
@@ -645,6 +655,7 @@ impl SessionActor {
                         interaction_round_id.as_deref(),
                         parent_request_id.as_deref(),
                         &self.tool_context.progress_tracker,
+                        &self.cost_aggregator,
                     )
                     .await;
                 }

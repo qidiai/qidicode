@@ -2935,6 +2935,63 @@ pub(crate) fn execute(
                     }
                 });
         }
+        Effect::ShowSessionCost { agent_id, session_id } => {
+            let tx = acp_tx.clone();
+            tasks
+                .spawn(async move {
+                    let request = acp::ExtRequest::new(
+                        "x.ai/session/cost_summary",
+                        serde_json::value::to_raw_value(
+                                &serde_json::json!({
+                                    "sessionId": session_id.0.to_string(),
+                                }),
+                            )
+                            .expect("serialize session/cost_summary params")
+                            .into(),
+                    );
+                    match acp_send(request, &tx).await {
+                        Ok(resp) => {
+                            match serde_json::from_str::<serde_json::Value>(
+                                resp.0.get(),
+                            ) {
+                                Ok(value) => {
+                                    match cost_summary_payload(value) {
+                                        Ok(payload) => {
+                                            TaskResult::SessionCostComplete {
+                                                agent_id,
+                                                response: Box::new(payload),
+                                            }
+                                        }
+                                        Err(error) => {
+                                            TaskResult::SessionCostFailed {
+                                                agent_id,
+                                                error,
+                                            }
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    tracing::debug!(
+                                        "session cost summary deser failed: {e}"
+                                    );
+                                    TaskResult::SessionCostFailed {
+                                        agent_id,
+                                        error: "invalid session cost response".to_string(),
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            TaskResult::SessionCostFailed {
+                                agent_id,
+                                error: sanitize_user_error(
+                                    &format!("couldn't fetch session cost: {e}"),
+                                ),
+                            }
+                        }
+                    }
+                });
+        }
         Effect::RenameSession { agent_id, session_id, title, cwd } => {
             let tx = acp_tx.clone();
             tasks
@@ -4125,6 +4182,35 @@ pub(crate) fn execute(
     (false, meta)
 }
 /// Fetch session info from ACP via `x.ai/session/info`.
+/// Unwrap an `x.ai/session/cost_summary` response and surface an explicit
+/// error.
+///
+/// The shell handler answers with the summary object itself
+/// (`to_raw_response`), so normally there is nothing to unwrap. An
+/// `ExtMethodResult`-shaped envelope is tolerated as a fallback so a transport
+/// change cannot silently turn a summary into a block of zeros. Only an
+/// explicitly-present `error` becomes `Err`; missing fields stay a successful
+/// (degraded) payload, because the formatter renders them as zeros rather than
+/// panicking.
+fn cost_summary_payload(
+    response: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let nested = response
+        .get("result")
+        .filter(|inner| {
+            inner.is_object() && response.get("interaction_rounds").is_none()
+        })
+        .cloned();
+    let payload = nested.unwrap_or(response);
+    if let Some(err) = payload.get("error").filter(|v| !v.is_null()) {
+        let msg = err
+            .as_str()
+            .map(String::from)
+            .unwrap_or_else(|| err.to_string());
+        return Err(sanitize_user_error(&msg));
+    }
+    Ok(payload)
+}
 async fn fetch_session_info(
     session_id: &acp::SessionId,
     tx: &AcpAgentTx,
