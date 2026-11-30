@@ -1,3 +1,5 @@
+> Pre-rework snapshot (f8e592eb); final counts see audit-fix-summary.md.
+
 # Phase 1 cost observability validation
 
 - `cargo test -p cf-shell --lib tool_dispatch`: 2 passed / 0 failed.

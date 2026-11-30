@@ -599,7 +599,7 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 独立审计结论：REJECT（1 P0 + 2 P1）。
 - P0：`x.ai/session/cost_summary` 未在顶层 ACP 路由登记，`/usage session` 运行时会走 `method_not_found`。已在 `acp_agent.rs` 路由到 `session_admin`，并新增路由测试 `ext_method_session_cost_summary_reaches_session_admin`。
 - P1-1：隐私 canary 测试空转且扫描跳过对象键。已将 `denial_codes` 收敛为闭合集合，新增 `denial_codes_reject_free_form_reason_text`；隐私扫描同时覆盖键与值，并跳过 schema 键 `novel_receipt` 以避免误报。
-- P1-2：UsageLedger 对账测试同义反复。新增 `ledger_reconciliation_reports_divergence_when_sampler_detail_is_skipped`，钉住 `task_id` 缺失时 ledger 可大于 provider 的口径。
+- P1-2：UsageLedger 对账测试同义反复。新增 `ledger_reconciliation_reports_divergence_when_sampler_detail_is_skipped`，通过真实 `emit_sampler_detail` 的 `task_id=None` 门槛钉住分歧（ledger 可大于 provider）。
 - 清理：移除 `SessionCostSummary/TokenUsageSummary` 无用再导出与一处 `mut`。
 - 回归：`cf-log` 24/0、`pager cost_summary` 6/0、`usage` 6/0、`tool_dispatch` 2/0、`session::acp_session::cost_events` 84/0、`cargo check --workspace --tests` 0 errors、cf-shell `--lib` 全量 5755 passed / 0 failed / 7 ignored / 18 filtered。
 - 状态：返工已提交 `90a996f2`；证据见 `docs/fix-plans/evidence/2026-11-30-phase1-cost-observability/audit-fix-summary.md`。
@@ -608,11 +608,19 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 ### 2.34 Phase 1 release 与 ACP live 验证（2026-11-30）
 
 - release exe：`qidi 0.1.220-alpha.4 (c692f6f7)`，SHA256 `38690f529b23d66e53221c8c969e5873e84d3f32e07b48ed34b4e57c0147d03c`。
-- 构建：`cargo build --release -p cf-pager-bin --bin qidi -j 4`，20m28s；可见性 warning 修复后增量重建 1m11s，仅剩既有 `reasoning_pregenerate::*` warning。
+- 构建：`cargo build --release -p cf-pager-bin --bin qidi -j 4`，20m28s；可见性 warning 修复后增量重建 1m11s；第三次 commit-hash rebuild 2m04s（产出最终 `c692f6f7` exe）；仅剩既有 `reasoning_pregenerate::*` warning。
 - ACP live：真实 `qidi agent stdio` + `GrokStdioClient` + mock inference，完成 initialize → authenticate → session/new → prompt → `x.ai/session/cost_summary`；探针运行于行为相同的 `90a996f2`，最终 `c692f6f7` 仅追加可见性修复。
 - 结果：1 passed / 0 failed；summary 返回 `interaction_rounds=1`、provider 10/5/15、ledger 15、attempts 1、`includes_subagents=false`、`phase=system`、`outcome=ok`；prompt 文本未泄漏。
 - 证据：`docs/fix-plans/evidence/2026-11-30-phase1-cost-observability/live-probe.log`、`live-probe-summary.md`。
 - 边界：live 使用 mock inference，未调用外部真实模型；未推送远端。
+
+### 2.35 Phase 1 最终审计闭环（2026-12-01）
+
+- 独立复审：CONDITIONAL PASS；无 P0，1 个 P1（live 探针源码未入库）与 6 个 P2。
+- P1：将 `phase1_live_probe.rs` 作为 `#[ignore]` 集成测试正式入库，使用 `QIDI_BINARY`/`CARGO_BIN_EXE_qidi` 解析二进制，完整复现 ACP live 链路。
+- P2：路由测试改断言 `err.data` 中的 unknown-session 原因；denial 词表与全部生产 emit 点双向闭合测试 + 未知码仅记录长度告警；隐私扫描增加键/值/豁免键值阳性对照；对账测试改走真实 `emit_sampler_detail(task_id=None)` 门槛；文档补第三次构建与 pre-rework 快照标识。
+- 最终回归：cf-shell `--lib` 5756 passed / 0 failed / 7 ignored / 18 filtered；live probe 1/0；workspace check 0 errors；`git diff --check` 通过。
+- 证据：`docs/fix-plans/evidence/2026-11-30-phase1-cost-observability/final-audit-fix/`。
 
 ---
 

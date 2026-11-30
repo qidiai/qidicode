@@ -398,6 +398,16 @@ impl SessionCostAggregator {
                 if let Some(code) = denial_code {
                     if CLOSED_DENIAL_CODES.contains(&code) {
                         *state.denial_codes.entry(code.to_owned()).or_insert(0) += 1;
+                    } else {
+                        // Off-vocabulary code. By construction it is not one of
+                        // the constants above, so it may be free-form reason
+                        // text: the value is never logged — only its length,
+                        // which is enough to see the defect and correlate
+                        // repeats without carrying content into the log.
+                        tracing::warn!(
+                            code_len = code.len(),
+                            "dropping denied-stage denial code: not in the closed vocabulary"
+                        );
                     }
                 }
             }

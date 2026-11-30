@@ -1,5 +1,7 @@
 use super::*;
 
+use super::super::{denial_code_for_tool_loop, emit_sampler_detail};
+use crate::session::ToolLoop;
 use cf_chat_state::usage::{UsageLedger, UsageTotals};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -299,11 +301,25 @@ fn ledger_reconciliation_reports_divergence_when_sampler_detail_is_skipped() {
     let agg = SessionCostAggregator::new();
     let usage = sample_usage(100, 10, 999, 40);
 
-    // Production path: `record_response_token_usage` always books the ledger,
-    // while `emit_sampler_detail` skips when `task_id` is unavailable. The
-    // summary must surface that gap rather than silently claiming equality.
+    // Production path, driven through the real emitter: `record_response_token_usage`
+    // always books the ledger, while `emit_sampler_detail` skips the detail
+    // event *and* the aggregator feed when `task_id` is unavailable. Going
+    // through `emit_sampler_detail` with `task_id = None` (instead of merely
+    // never calling the aggregator) pins the divergence to that production
+    // gate: feeding the aggregator before the gate would fail this test.
     ledger.record_main_loop_call("model-x", &usage, None, None);
+    emit_sampler_detail(
+        "s",
+        None,
+        "r",
+        CostOutcome::Ok,
+        Some(&usage),
+        None,
+        None,
+        &agg,
+    );
     let ledger_total = ledger.totals.total_tokens();
+    assert_eq!(ledger_total, 110);
 
     let summary = agg.summary(ledger_total);
     assert_eq!(
@@ -311,6 +327,11 @@ fn ledger_reconciliation_reports_divergence_when_sampler_detail_is_skipped() {
             + summary.token_usage.provider_output_tokens,
         0
     );
+    assert!(!summary.token_usage.provider_usage_present);
+    // The skipped emit must leave no trace at all: no sequence, no round.
+    assert_eq!(summary.sequence_min, 0);
+    assert_eq!(summary.sequence_max, 0);
+    assert_eq!(summary.interaction_rounds, 0);
     assert_eq!(summary.token_usage.ledger_input_plus_output_tokens, 110);
     assert!(
         summary.token_usage.ledger_input_plus_output_tokens
@@ -467,6 +488,27 @@ fn summary_event_key_set_is_closed() {
         }
     }
 
+    // Positive controls: the scanner must actually fire on every canary class
+    // it is trusted to rule out below — a key that *is* the canary, a value
+    // that *is* the canary, and a value that merely *contains* the canary
+    // under the exempted schema key. Without these, the negative assertions
+    // would also pass against a scanner that always returns `false`.
+    assert!(
+        contains_canary(&serde_json::json!({"rm -rf": 1}), "rm -rf"),
+        "scanner must fire on a canary object key"
+    );
+    assert!(
+        contains_canary(&serde_json::json!({"x": "cargo test"}), "cargo test"),
+        "scanner must fire on a canary object value"
+    );
+    assert!(
+        contains_canary(
+            &serde_json::json!({"novel_receipt": "receipt text"}),
+            "receipt"
+        ),
+        "the `novel_receipt` key exemption must not skip the value under it"
+    );
+
     for canary in ["rm -rf", "/etc/passwd", "receipt", "cargo test"] {
         assert!(
             !contains_canary(&ctx, canary),
@@ -534,4 +576,55 @@ fn denial_codes_reject_free_form_reason_text() {
             "summary event leaked denial canary {canary}"
         );
     }
+}
+
+#[test]
+fn denial_code_vocabulary_is_closed_over_every_production_emitter() {
+    // Every `ToolLoop` variant the prepare phase can produce, mapped through
+    // the production function rather than a hand-copied table.
+    let tool_loops = [
+        ToolLoop::Continue,
+        ToolLoop::NonExistingTool,
+        ToolLoop::ToolParsingError,
+        ToolLoop::PermissionReject {
+            tool_name: "rm -rf".to_string(),
+            reason: "user clicked No".to_string(),
+        },
+        ToolLoop::Cancelled,
+        ToolLoop::FollowupMessage("do this instead".to_string()),
+        ToolLoop::HookDenied {
+            hook_name: "pre_tool_use".to_string(),
+        },
+    ];
+
+    let mut produced: BTreeSet<&'static str> = BTreeSet::new();
+    for tool_loop in &tool_loops {
+        let (code, _outcome) = denial_code_for_tool_loop(tool_loop);
+        assert!(
+            CLOSED_DENIAL_CODES.contains(&code),
+            "`denial_code_for_tool_loop({tool_loop:?})` returned {code:?}, \
+             which is outside CLOSED_DENIAL_CODES"
+        );
+        produced.insert(code);
+    }
+
+    // The two codes that are not `ToolLoop` variants are passed as literals at
+    // their emit sites (`acp_session_impl/tool_calls.rs`: batch skip and
+    // prepare failure). Keep these literals identical to the call sites.
+    for literal in ["prepare_error", "batch_cancelled"] {
+        assert!(
+            CLOSED_DENIAL_CODES.contains(&literal),
+            "literal emit-site denial code {literal:?} is outside CLOSED_DENIAL_CODES"
+        );
+        produced.insert(literal);
+    }
+
+    // Closed in both directions: no emitter produces a code outside the
+    // vocabulary, and no vocabulary entry is unreachable from every emitter
+    // (a stale entry would widen the summary key set for nothing).
+    let closed: BTreeSet<&str> = CLOSED_DENIAL_CODES.iter().copied().collect();
+    assert_eq!(
+        produced, closed,
+        "CLOSED_DENIAL_CODES must equal the set of codes production actually emits"
+    );
 }

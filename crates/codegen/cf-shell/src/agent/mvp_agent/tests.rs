@@ -3130,6 +3130,19 @@ fn ext_method_session_cost_summary_reaches_session_admin() {
             acp::Error::invalid_params().code,
             "the method must reach session_admin and fail on the unknown session id, not method_not_found"
         );
+        // ACP `Error::data(..)` populates `data`, not `message` (which stays
+        // "Invalid params"), so the handler's reason is asserted on `data`.
+        // This pins the error to the handler's unknown-session branch rather
+        // than to any other `invalid_params` source on the route.
+        let detail = err
+            .data
+            .as_ref()
+            .and_then(|data| data.as_str())
+            .unwrap_or_else(|| panic!("unknown-session error must carry its reason in `data`, got: {err:?}"));
+        assert!(
+            detail.contains("unknown session id"),
+            "the handler must fail on the unknown session id, got data: {detail:?}"
+        );
     });
 }
 #[test]
