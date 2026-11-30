@@ -11,3 +11,9 @@
 - Result: 1 passed / 0 failed.
 - Summary observed: interaction_rounds=1, provider input=10/output=5/wire total=15, ledger=15, attempts=1, includes_subagents=false, phase=system, outcome=ok.
 - Privacy: prompt text `say hello` absent from summary.
+
+## Final audit-fix release rerun
+
+- Binary: `qidi 0.1.220-alpha.4 (a9850fd3)`.
+- SHA256: `835ae52c9685be6016ef0b3bc6978a33deadf2a15299a2bece815a6e5e3b1c2c`.
+- The committed `phase1_live_probe.rs` was rerun against this binary: 1 passed / 0 failed.

@@ -620,6 +620,7 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - P1：将 `phase1_live_probe.rs` 作为 `#[ignore]` 集成测试正式入库，使用 `QIDI_BINARY`/`CARGO_BIN_EXE_qidi` 解析二进制，完整复现 ACP live 链路。
 - P2：路由测试改断言 `err.data` 中的 unknown-session 原因；denial 词表与全部生产 emit 点双向闭合测试 + 未知码仅记录长度告警；隐私扫描增加键/值/豁免键值阳性对照；对账测试改走真实 `emit_sampler_detail(task_id=None)` 门槛；文档补第三次构建与 pre-rework 快照标识。
 - 最终回归：cf-shell `--lib` 5756 passed / 0 failed / 7 ignored / 18 filtered；live probe 1/0；workspace check 0 errors；`git diff --check` 通过。
+- 最终 release：`qidi 0.1.220-alpha.4 (a9850fd3)`，SHA256 `835ae52c9685be6016ef0b3bc6978a33deadf2a15299a2bece815a6e5e3b1c2c`；入库 live 探针复跑 1/0。
 - 证据：`docs/fix-plans/evidence/2026-11-30-phase1-cost-observability/final-audit-fix/`。
 
 ---
