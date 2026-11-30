@@ -607,9 +607,9 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 
 ### 2.34 Phase 1 release 与 ACP live 验证（2026-11-30）
 
-- release exe：`qidi 0.1.220-alpha.4 (90a996f2)`，SHA256 `58a23b6a33d260fc454c01bd76fe4b17fba08f5a38064740058374fc50cc7a5b`。
+- release exe：`qidi 0.1.220-alpha.4 (c692f6f7)`，SHA256 `38690f529b23d66e53221c8c969e5873e84d3f32e07b48ed34b4e57c0147d03c`。
 - 构建：`cargo build --release -p cf-pager-bin --bin qidi -j 4`，20m28s；可见性 warning 修复后增量重建 1m11s，仅剩既有 `reasoning_pregenerate::*` warning。
-- ACP live：真实 `qidi agent stdio` + `GrokStdioClient` + mock inference，完成 initialize → authenticate → session/new → prompt → `x.ai/session/cost_summary`。
+- ACP live：真实 `qidi agent stdio` + `GrokStdioClient` + mock inference，完成 initialize → authenticate → session/new → prompt → `x.ai/session/cost_summary`；探针运行于行为相同的 `90a996f2`，最终 `c692f6f7` 仅追加可见性修复。
 - 结果：1 passed / 0 failed；summary 返回 `interaction_rounds=1`、provider 10/5/15、ledger 15、attempts 1、`includes_subagents=false`、`phase=system`、`outcome=ok`；prompt 文本未泄漏。
 - 证据：`docs/fix-plans/evidence/2026-11-30-phase1-cost-observability/live-probe.log`、`live-probe-summary.md`。
 - 边界：live 使用 mock inference，未调用外部真实模型；未推送远端。
