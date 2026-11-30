@@ -602,8 +602,17 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - P1-2：UsageLedger 对账测试同义反复。新增 `ledger_reconciliation_reports_divergence_when_sampler_detail_is_skipped`，钉住 `task_id` 缺失时 ledger 可大于 provider 的口径。
 - 清理：移除 `SessionCostSummary/TokenUsageSummary` 无用再导出与一处 `mut`。
 - 回归：`cf-log` 24/0、`pager cost_summary` 6/0、`usage` 6/0、`tool_dispatch` 2/0、`session::acp_session::cost_events` 84/0、`cargo check --workspace --tests` 0 errors、cf-shell `--lib` 全量 5755 passed / 0 failed / 7 ignored / 18 filtered。
-- 状态：返工代码待提交；证据见 `docs/fix-plans/evidence/2026-11-30-phase1-cost-observability/audit-fix-summary.md`。
+- 状态：返工已提交 `90a996f2`；证据见 `docs/fix-plans/evidence/2026-11-30-phase1-cost-observability/audit-fix-summary.md`。
 - 交接文档：`G:\qidiwork-docs-working-tree\会话纪要\2026-11-30-Phase1-成本可观测-交接.md`。
+
+### 2.34 Phase 1 release 与 ACP live 验证（2026-11-30）
+
+- release exe：`qidi 0.1.220-alpha.4 (90a996f2)`，SHA256 `58a23b6a33d260fc454c01bd76fe4b17fba08f5a38064740058374fc50cc7a5b`。
+- 构建：`cargo build --release -p cf-pager-bin --bin qidi -j 4`，20m28s；可见性 warning 修复后增量重建 1m11s，仅剩既有 `reasoning_pregenerate::*` warning。
+- ACP live：真实 `qidi agent stdio` + `GrokStdioClient` + mock inference，完成 initialize → authenticate → session/new → prompt → `x.ai/session/cost_summary`。
+- 结果：1 passed / 0 failed；summary 返回 `interaction_rounds=1`、provider 10/5/15、ledger 15、attempts 1、`includes_subagents=false`、`phase=system`、`outcome=ok`；prompt 文本未泄漏。
+- 证据：`docs/fix-plans/evidence/2026-11-30-phase1-cost-observability/live-probe.log`、`live-probe-summary.md`。
+- 边界：live 使用 mock inference，未调用外部真实模型；未推送远端。
 
 ---
 

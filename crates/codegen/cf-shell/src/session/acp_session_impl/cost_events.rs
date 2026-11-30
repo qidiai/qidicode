@@ -30,7 +30,7 @@ fn next_sequence() -> u64 {
 
 /// Closed outcome vocabulary shared by sampler and tool detail events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CostOutcome {
+pub(crate) enum CostOutcome {
     Ok,
     Error,
     Cancelled,

@@ -18,7 +18,7 @@ use crate::session::ToolLoop;
 /// failure, permission/hook denial, cancellation, followup, batch skip) or
 /// `completed` by a real dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ToolStage {
+pub(crate) enum ToolStage {
     Proposed,
     Denied,
     Completed,

@@ -40,7 +40,7 @@ const PROGRESS_CAPACITY: usize = 8192;
 /// progress must add a variant here (with its `verification_level`) instead
 /// of passing free-form strings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in super::super) enum ProgressKind {
+pub(crate) enum ProgressKind {
     /// A verification command (`cargo test`/`cargo check`, `pytest`,
     /// `npm`/`pnpm`/`yarn test`, `go test`, `dotnet test`, `mvn test`,
     /// `gradle test`) ran and exited 0.

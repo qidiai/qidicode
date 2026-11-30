@@ -1,0 +1,18 @@
+   Compiling cf-shell v0.1.220-alpha.4 (G:\qidicode\crates\codegen\cf-shell)
+warning: unused import: `reasoning_pregenerate::*`
+   --> crates\codegen\cf-shell\src\session\acp_session.rs:145:5
+    |
+145 | use reasoning_pregenerate::*;
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `cf-shell` (lib) generated 1 warning (run `cargo fix --lib -p cf-shell` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 2m 34s
+     Running tests\phase1_live_probe.rs (C:/qidi-cfshell-test\debug\deps\phase1_live_probe-0bff2a32bc15e6d3.exe)
+
+running 1 test
+COST_SUMMARY_RESPONSE={"interaction_rounds":1,"tool_calls_proposed":0,"tool_calls_denied":0,"tool_calls_completed":0,"tool_success_rate":0.0,"denial_codes":{},"token_usage":{"provider_usage_present":true,"provider_input_tokens":10,"provider_output_tokens":5,"provider_cached_input_tokens":0,"provider_wire_total_tokens":15,"ledger_input_plus_output_tokens":15,"estimated_compaction_tokens":0,"usage_source":"provider"},"inference":{"attempts_total":1,"ttfb_ms_p50":0,"ttfb_ms_max":0},"rework_count":0,"compaction_count":0,"verified_progress":{"verification_passed":0,"artifact_write":0,"novel_receipt":0},"sequence_min":1,"sequence_max":2,"includes_subagents":false,"generated_at":"2026-11-30T15:46:26.796613500+00:00","event":"harness.task.cost.summary","schema_version":1,"event_id":"summary:01a22d22-cdff-7602-9917-ca12a15fccf7:3","session_id":"01a22d22-cdff-7602-9917-ca12a15fccf7","task_id":"session:01a22d22-cdff-7602-9917-ca12a15fccf7","sequence":3,"phase":"system","outcome":"ok"}
+test phase1_live_cost_summary_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.43s
