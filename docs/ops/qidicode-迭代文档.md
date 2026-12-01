@@ -623,6 +623,15 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 最终 release：`qidi 0.1.220-alpha.4 (a9850fd3)`，SHA256 `835ae52c9685be6016ef0b3bc6978a33deadf2a15299a2bece815a6e5e3b1c2c`；入库 live 探针复跑 1/0。
 - 证据：`docs/fix-plans/evidence/2026-11-30-phase1-cost-observability/final-audit-fix/`。
 
+### 2.36 Phase 1 最终审计 PASS 与交接（2026-12-01）
+
+- 同席窄口径复审：**PASS**；上轮 P1 与 P2-a..f 全部闭环。
+- 最终 exe：`qidi 0.1.220-alpha.4 (a9850fd3)`，SHA256 `835ae52c9685be6016ef0b3bc6978a33deadf2a15299a2bece815a6e5e3b1c2c`；入库 live 探针复跑 1/0。
+- Phase 1 提交链：`f8e592eb` → `90a996f2` → `c692f6f7` → `bff144e9` → `a9850fd3` → `7c35eefb` → `b062e26a`。
+- 交接文档：`G:\qidiwork-docs-working-tree\会话纪要\2026-11-30-Phase1-成本可观测-交接.md`（已更新到最终状态）。
+- 工作区仍有用户/其他会话改动：`external_otlp_*`、`docs/audit-rubrics/RUBRICS.md`、`docs/ops/relay-provider-config.md`；未提交、未回滚。
+- 未推送远端。下一步建议进入 Phase 2：成本日志查询与报表。
+
 ---
 
 ## 3. 从 HarnessMM 学到的原则
