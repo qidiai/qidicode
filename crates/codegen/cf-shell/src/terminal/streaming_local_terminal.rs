@@ -839,6 +839,7 @@ impl StreamingLocalTerminalRunner {
             total_bytes: output.len(),
             output_delta: None,
             was_bare_echo: false,
+            capture: None,
         };
 
         let _ = self
@@ -1091,6 +1092,7 @@ async fn wait_background_completion(
                 total_bytes: 0,
                 output_delta: None,
                 was_bare_echo: false,
+                capture: None,
             };
 
             let _ = notifier
@@ -1347,12 +1349,7 @@ mod tests {
         start: &std::path::Path,
         finish: &std::path::Path,
     ) -> String {
-        marker_probe_snippet(
-            start,
-            finish,
-            "Start-Sleep -Milliseconds 300",
-            "sleep 0.3",
-        )
+        marker_probe_snippet(start, finish, "Start-Sleep -Milliseconds 300", "sleep 0.3")
     }
     use super::*;
     use crate::terminal::DEFAULT_OUTPUT_BYTE_LIMIT;
@@ -1515,7 +1512,6 @@ mod tests {
             .filter(|pid| *pid != std::process::id())
             .collect()
     }
-
 
     /// Deadline for the probe to reach its start marker. Generous on purpose:
     /// PowerShell has to boot a CLR runtime, Git Bash has to fork MSYS, and a
@@ -1769,7 +1765,12 @@ mod tests {
                 #[cfg(not(unix))]
                 let id = create_terminal(
                     &session_id,
-                    &marker_probe_snippet(&markers.0, &markers.1, "Start-Sleep -Seconds 30", "sleep 30"),
+                    &marker_probe_snippet(
+                        &markers.0,
+                        &markers.1,
+                        "Start-Sleep -Seconds 30",
+                        "sleep 30",
+                    ),
                     &[],
                     HashMap::new(),
                     None,
@@ -2246,7 +2247,12 @@ mod tests {
                 #[cfg(not(unix))]
                 let id_b = create_terminal(
                     &session_b,
-                    &marker_probe_snippet(&markers.0, &markers.1, "Start-Sleep -Seconds 30", "sleep 30"),
+                    &marker_probe_snippet(
+                        &markers.0,
+                        &markers.1,
+                        "Start-Sleep -Seconds 30",
+                        "sleep 30",
+                    ),
                     &[],
                     HashMap::new(),
                     None,

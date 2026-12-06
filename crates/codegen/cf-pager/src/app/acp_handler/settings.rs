@@ -127,6 +127,8 @@ pub(super) fn handle_settings_update(notif: &acp::ExtNotification, app: &mut App
         app.apply_tier_restrictions();
         // Leaving API Key → free/X Basic without a voice field: drop force-on.
         // Paid tiers keep voice; remote settings may send voice_mode_enabled later.
+        // Local backend ignores tier entirely (only env=false tears it down).
+        let voice_env = cf_config::env_bool("QIDI_VOICE_MODE");
         if was_api_key
             && !is_key
             && update.voice_mode_enabled.is_none()
@@ -134,31 +136,18 @@ pub(super) fn handle_settings_update(notif: &acp::ExtNotification, app: &mut App
                 .subscription_tier
                 .as_deref()
                 .is_some_and(cf_shell::tier::is_restricted_tier_name)
+            && (!app.is_local_voice_backend() || voice_env == Some(false))
         {
             app.voice_reset();
             app.voice_ui_active = false;
             app.apply_voice_mode_enabled(false);
         }
     }
-    if let Some(remote_v) = update.voice_mode_enabled {
-        // Same resolution as startup: env > remote > default on. API-key sessions
-        // keep voice on (billable STT) even when remote is a kill switch.
-        let v = crate::app::resolve_voice_mode_enabled(
-            cf_config::env_bool("QIDI_VOICE_MODE"),
-            Some(remote_v),
-        ) || app.is_api_key_auth;
-        // Kill-switch: tear down capture so a remote false doesn't leave the mic armed
-        // (skipped for API keys via the OR above).
-        if !v {
-            app.voice_reset();
-            app.voice_ui_active = false;
-        }
-        // Sync the flag into the execution gate + every slash surface so
-        // `/voice` shows/hides in lockstep with the gate.
-        app.apply_voice_mode_enabled(v);
-    } else {
-        app.ensure_voice_for_api_key();
-    }
+    apply_remote_voice_mode_setting(
+        app,
+        update.voice_mode_enabled,
+        cf_config::env_bool("QIDI_VOICE_MODE"),
+    );
     // TODO: extract resolve_session_picker_grouped helper (duplicates event_loop.rs:143-160)
     // Respect env var > config > remote precedence (mirrors event_loop.rs startup).
     if let Some(remote_val) = update.session_picker_grouped {
@@ -517,6 +506,41 @@ pub(super) struct PagerSettingsUpdate {
     collapsed_edit_blocks: Option<bool>,
     #[serde(default)]
     subscription_watch_interval_secs: Option<u64>,
+}
+
+/// Apply the remote `voice_mode_enabled` push with the backend-aware gate.
+///
+/// `env` is the resolved `QIDI_VOICE_MODE` override (production reads it from
+/// the environment; tests inject it). Semantics:
+///
+/// - `None` (field absent): re-apply the API-key force-on, env-guarded so
+///   `QIDI_VOICE_MODE=0` still wins.
+/// - `Some(remote)`: [`crate::app::resolve_voice_mode_enabled_for_backend`] —
+///   local mode ignores a remote `false`, remote keeps env > remote > on. The
+///   API-key OR is applied only when env isn't a hard off.
+/// - A resulting `false` tears down any in-flight capture (remote kill switch
+///   or env force-off); local recording survives a remote `false`.
+pub(super) fn apply_remote_voice_mode_setting(
+    app: &mut AppView,
+    remote: Option<bool>,
+    env: Option<bool>,
+) {
+    let Some(remote_v) = remote else {
+        app.ensure_voice_for_api_key_with_env(env);
+        return;
+    };
+    let v = crate::app::resolve_voice_mode_enabled_for_backend(
+        app.voice_config.backend,
+        env,
+        Some(remote_v),
+    ) || (app.is_api_key_auth && env != Some(false));
+    if !v {
+        app.voice_reset();
+        app.voice_ui_active = false;
+    }
+    // Sync the flag into the execution gate + every slash surface so
+    // `/voice` shows/hides in lockstep with the gate.
+    app.apply_voice_mode_enabled(v);
 }
 
 /// Presence-aware string: omit → `None` (`#[serde(default)]`), null →

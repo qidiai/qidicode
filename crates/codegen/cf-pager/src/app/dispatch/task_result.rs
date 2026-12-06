@@ -482,8 +482,7 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
         }
         TaskResult::ChangelogFetched { markdown, entries } => {
             app.changelog_markdown = markdown;
-            app.changelog_bullets =
-                cf_shell::util::changelog::bullets_from_entries(&entries, 3);
+            app.changelog_bullets = cf_shell::util::changelog::bullets_from_entries(&entries, 3);
             vec![]
         }
         TaskResult::ClipboardAttachmentProbed {
@@ -1190,7 +1189,10 @@ fn cost_usage_source(value: Option<&serde_json::Value>) -> &'static str {
 /// `generated_at` must look like an RFC3339 timestamp; otherwise
 /// `<unavailable>`. This keeps arbitrary strings out of the block.
 fn cost_generated_at(value: &serde_json::Value) -> String {
-    let Some(raw) = value.get("generated_at").and_then(serde_json::Value::as_str) else {
+    let Some(raw) = value
+        .get("generated_at")
+        .and_then(serde_json::Value::as_str)
+    else {
         return "<unavailable>".to_string();
     };
     let raw = raw.trim();
@@ -1206,6 +1208,17 @@ fn cost_generated_at(value: &serde_json::Value) -> String {
     }
 }
 
+/// Provider cache-hit percentage: cached / input over usage-bearing provider
+/// details. Missing or zero input degrades to 0.0 rather than NaN.
+fn provider_cache_hit_pct(token_usage: Option<&serde_json::Value>) -> f64 {
+    let input = cost_number_at(token_usage, "provider_input_tokens");
+    let cached = cost_number_at(token_usage, "provider_cached_input_tokens");
+    if input == 0 {
+        return 0.0;
+    }
+    (cached as f64 / input as f64 * 100.0).clamp(0.0, 100.0)
+}
+
 /// Render the `x.ai/session/cost_summary` response as the scrollback system
 /// block text for `/usage session`.
 ///
@@ -1217,6 +1230,8 @@ pub(crate) fn format_session_cost_summary(response: &serde_json::Value) -> Strin
     let token_usage = response.get("token_usage");
     let inference = response.get("inference");
     let progress = response.get("verified_progress");
+    let tool_result = response.get("tool_result");
+    let tool_duration = response.get("tool_duration");
 
     let completed = cost_number_at(Some(response), "tool_calls_completed");
     let success_rate = cost_fraction_at(response, "tool_success_rate");
@@ -1260,10 +1275,35 @@ pub(crate) fn format_session_cost_summary(response: &serde_json::Value) -> Strin
         ),
         format!("  usage_source: {}", cost_usage_source(token_usage)),
         format!(
-            "  inference: attempts={} ttfb_ms_p50={} ttfb_ms_max={}",
+            "  inference: attempts={} ttfb_ms_p50={} ttfb_ms_max={} ttlb_ms_p50={} ttlb_ms_max={}",
             cost_number_at(inference, "attempts_total"),
             cost_number_at(inference, "ttfb_ms_p50"),
-            cost_number_at(inference, "ttfb_ms_max")
+            cost_number_at(inference, "ttfb_ms_max"),
+            cost_number_at(inference, "ttlb_ms_p50"),
+            cost_number_at(inference, "ttlb_ms_max")
+        ),
+        format!(
+            "  tool_result: tokens={} raw_bytes={} model_visible_bytes={} saved_bytes={} (raw_measured={})",
+            cost_number_at(tool_result, "model_visible_tokens"),
+            cost_number_at(tool_result, "raw_bytes"),
+            cost_number_at(tool_result, "model_visible_bytes"),
+            cost_number_at(tool_result, "saved_bytes"),
+            cost_number_at(tool_result, "raw_measured_count")
+        ),
+        format!(
+            "  tool_result.final: model_visible_bytes={} model_visible_tokens={}",
+            cost_number_at(tool_result, "final_model_visible_bytes"),
+            cost_number_at(tool_result, "final_model_visible_tokens")
+        ),
+        format!(
+            "  tool_duration: total_ms={} p50_ms={} max_ms={}",
+            cost_number_at(tool_duration, "total_ms"),
+            cost_number_at(tool_duration, "p50_ms"),
+            cost_number_at(tool_duration, "max_ms")
+        ),
+        format!(
+            "  cache_hit_pct: {:.1}%",
+            provider_cache_hit_pct(token_usage)
         ),
         format!(
             "  rework_count: {}",
@@ -1325,7 +1365,17 @@ mod cost_summary_format_tests {
                 "estimated_compaction_tokens": 800,
                 "usage_source": "provider"
             },
-            "inference": { "attempts_total": 4, "ttfb_ms_p50": 120, "ttfb_ms_max": 340 },
+            "inference": { "attempts_total": 4, "ttfb_ms_p50": 120, "ttfb_ms_max": 340, "ttlb_ms_p50": 200, "ttlb_ms_max": 500 },
+            "tool_result": {
+                "raw_bytes": 9000,
+                "raw_measured_count": 2,
+                "model_visible_bytes": 4000,
+                "model_visible_tokens": 1200,
+                "saved_bytes": 5000,
+                "final_model_visible_bytes": 4200,
+                "final_model_visible_tokens": 1300
+            },
+            "tool_duration": { "total_ms": 850, "p50_ms": 300, "max_ms": 600 },
             "rework_count": 2,
             "compaction_count": 1,
             "verified_progress": {
@@ -1362,6 +1412,18 @@ mod cost_summary_format_tests {
             "attempts=4",
             "ttfb_ms_p50=120",
             "ttfb_ms_max=340",
+            "ttlb_ms_p50=200",
+            "ttlb_ms_max=500",
+            "tool_result: tokens=1200",
+            "raw_bytes=9000",
+            "model_visible_bytes=4000",
+            "saved_bytes=5000",
+            "raw_measured=2",
+            "model_visible_bytes=4200",
+            "tool_duration: total_ms=850",
+            "p50_ms=300",
+            "max_ms=600",
+            "cache_hit_pct: 40.0%",
             "rework_count: 2",
             "compaction_count: 1",
             "verification_passed=5",
@@ -1381,7 +1443,10 @@ mod cost_summary_format_tests {
         value["tool_success_rate"] = serde_json::json!(1.0);
         value["tool_calls_completed"] = serde_json::json!(4);
         let text = format_session_cost_summary(&value);
-        assert!(text.contains("tool_success_rate: 100.0% (4/4)"), "got:\n{text}");
+        assert!(
+            text.contains("tool_success_rate: 100.0% (4/4)"),
+            "got:\n{text}"
+        );
     }
 
     /// Unknown keys — and arbitrary strings planted in them — never reach the
@@ -1397,7 +1462,10 @@ mod cost_summary_format_tests {
         for canary in ["rm -rf", "/etc/passwd", "sk-live-123", "curl http://evil"] {
             assert!(!text.contains(canary), "canary {canary:?} leaked:\n{text}");
         }
-        assert!(text.contains("interaction_rounds: 2"), "summary body must survive:\n{text}");
+        assert!(
+            text.contains("interaction_rounds: 2"),
+            "summary body must survive:\n{text}"
+        );
     }
 
     /// Strings in *whitelisted* slots are shape-checked: a denial code that is
@@ -1434,11 +1502,39 @@ mod cost_summary_format_tests {
         });
         let text = format_session_cost_summary(&value);
         assert!(text.contains("interaction_rounds: 0"), "got:\n{text}");
-        assert!(text.contains("tool_success_rate: 0.0% (0/0)"), "got:\n{text}");
+        assert!(
+            text.contains("tool_success_rate: 0.0% (0/0)"),
+            "got:\n{text}"
+        );
         assert!(text.contains("denial_codes: none"), "got:\n{text}");
         assert!(text.contains("usage_source: <unknown>"), "got:\n{text}");
         assert!(text.contains("generated_at: <unavailable>"), "got:\n{text}");
         assert!(text.contains("includes_subagents: false"), "got:\n{text}");
+        // L6: a payload with no usable measurement must report zero cache hit
+        // and zero raw-measured count instead of implying data.
+        assert!(text.contains("cache_hit_pct: 0.0%"), "got:\n{text}");
+        assert!(text.contains("raw_measured=0"), "got:\n{text}");
+    }
+
+    /// L6 (audit): the cache-hit figure degrades to 0.0% on zero/missing input
+    /// even when a cached count is present, and clamps when cached > input.
+    #[test]
+    fn cache_hit_pct_degrades_on_zero_input_and_clamps_overflow() {
+        let mut value = full_summary();
+        value["token_usage"]["provider_input_tokens"] = serde_json::json!(0);
+        value["token_usage"]["provider_cached_input_tokens"] = serde_json::json!(40);
+        let text = format_session_cost_summary(&value);
+        assert!(
+            text.contains("cache_hit_pct: 0.0%"),
+            "zero input must not divide: {text}"
+        );
+
+        value["token_usage"]["provider_input_tokens"] = serde_json::json!(10);
+        let text = format_session_cost_summary(&value);
+        assert!(
+            text.contains("cache_hit_pct: 100.0%"),
+            "cached > input must clamp to 100%: {text}"
+        );
     }
 
     /// An empty object is the degenerate case of the same contract.
@@ -1447,5 +1543,7 @@ mod cost_summary_format_tests {
         let text = format_session_cost_summary(&serde_json::json!({}));
         assert!(text.starts_with("Session cost summary"), "got:\n{text}");
         assert!(text.contains("includes_subagents: false"), "got:\n{text}");
+        assert!(text.contains("cache_hit_pct: 0.0%"), "got:\n{text}");
+        assert!(text.contains("raw_measured=0"), "got:\n{text}");
     }
 }

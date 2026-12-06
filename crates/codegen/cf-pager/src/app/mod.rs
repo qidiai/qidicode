@@ -169,6 +169,32 @@ pub(crate) fn voice_mode_enabled() -> bool {
 pub(crate) fn resolve_voice_mode_enabled(env: Option<bool>, remote: Option<bool>) -> bool {
     env.or(remote).unwrap_or(true)
 }
+
+/// Backend-aware variant of [`resolve_voice_mode_enabled`].
+///
+/// `QIDI_VOICE_MODE=0` (`env == Some(false)`) is the highest-priority hard kill
+/// for **both** backends. Otherwise:
+///
+/// - [`VoiceBackend::Local`] is enabled whenever the env kill switch is not
+///   set; the remote `voice_mode_enabled` flag and tier restrictions do not
+///   apply to an offline engine (audio support is checked separately by
+///   `voice_can_start_pipeline` / `dispatch_enable_voice_mode`).
+/// - [`VoiceBackend::Remote`] keeps the existing
+///   `env > remote > default on` precedence.
+pub(crate) fn resolve_voice_mode_enabled_for_backend(
+    backend: cf_voice::config::VoiceBackend,
+    env: Option<bool>,
+    remote: Option<bool>,
+) -> bool {
+    if env == Some(false) {
+        return false;
+    }
+    match backend {
+        cf_voice::config::VoiceBackend::Local => true,
+        cf_voice::config::VoiceBackend::Remote => resolve_voice_mode_enabled(env, remote),
+    }
+}
+
 #[cfg(test)]
 mod voice_gate_tests {
     use super::resolve_voice_mode_enabled;
@@ -195,6 +221,68 @@ mod voice_gate_tests {
     #[test]
     fn voice_env_force_off_overrides_default_on() {
         assert!(!resolve_voice_mode_enabled(Some(false), None));
+    }
+
+    // --- backend-aware resolver -------------------------------------------
+
+    use super::resolve_voice_mode_enabled_for_backend;
+    use cf_voice::config::VoiceBackend;
+
+    #[test]
+    fn local_backend_ignores_remote_kill_switch() {
+        assert!(resolve_voice_mode_enabled_for_backend(
+            VoiceBackend::Local,
+            None,
+            Some(false)
+        ));
+        assert!(resolve_voice_mode_enabled_for_backend(
+            VoiceBackend::Local,
+            None,
+            None
+        ));
+        assert!(resolve_voice_mode_enabled_for_backend(
+            VoiceBackend::Local,
+            Some(true),
+            Some(false)
+        ));
+    }
+
+    #[test]
+    fn env_force_off_kills_local_backend() {
+        assert!(!resolve_voice_mode_enabled_for_backend(
+            VoiceBackend::Local,
+            Some(false),
+            Some(true)
+        ));
+        assert!(!resolve_voice_mode_enabled_for_backend(
+            VoiceBackend::Local,
+            Some(false),
+            None
+        ));
+    }
+
+    #[test]
+    fn remote_backend_keeps_legacy_precedence() {
+        assert!(resolve_voice_mode_enabled_for_backend(
+            VoiceBackend::Remote,
+            None,
+            None
+        ));
+        assert!(!resolve_voice_mode_enabled_for_backend(
+            VoiceBackend::Remote,
+            None,
+            Some(false)
+        ));
+        assert!(resolve_voice_mode_enabled_for_backend(
+            VoiceBackend::Remote,
+            Some(true),
+            Some(false)
+        ));
+        assert!(!resolve_voice_mode_enabled_for_backend(
+            VoiceBackend::Remote,
+            Some(false),
+            Some(true)
+        ));
     }
 }
 /// Sticky banner shown while mouse reporting is off, telling the user how to

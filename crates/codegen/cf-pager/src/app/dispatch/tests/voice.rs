@@ -649,3 +649,244 @@ fn voice_stt_language_auto_stored_unresolved() {
     assert_eq!(app.voice_config.language, "auto");
     assert_eq!(app.current_ui.voice_stt_language.as_deref(), Some("auto"));
 }
+
+// --- Local (offline) backend: gate, tier, language, toast ------------------
+
+use cf_voice::config::VoiceBackend;
+
+/// Local backend resolves its gate from the environment only: a free / X Basic
+/// tier and a remote `voice_mode_enabled=false` push must not block `/voice`.
+#[test]
+fn local_voice_enabled_on_restricted_tier_despite_remote_false() {
+    if !cf_voice::AUDIO_SUPPORTED {
+        return;
+    }
+    let mut app = test_app_with_agent();
+    app.voice_config.backend = VoiceBackend::Local;
+    app.subscription_tier = Some("Free".into());
+    app.apply_tier_restrictions();
+    let enabled =
+        crate::app::resolve_voice_mode_enabled_for_backend(VoiceBackend::Local, None, Some(false));
+    app.apply_voice_mode_enabled(enabled);
+    assert!(
+        !app.is_voice_tier_restricted(),
+        "local voice is never tier-restricted"
+    );
+    assert!(
+        !app.tier_restricted_commands.iter().any(|c| c == "voice"),
+        "local mode lifts only the /voice denial"
+    );
+    for name in crate::app::app_view::TIER_RESTRICTED_COMMANDS
+        .iter()
+        .filter(|n| **n != "voice")
+    {
+        assert!(
+            app.tier_restricted_commands.iter().any(|c| c == name),
+            "/{name} must stay restricted in local mode"
+        );
+    }
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    app.voice_cmd_tx = Some(tx);
+
+    dispatch(Action::EnableVoiceMode, &mut app);
+
+    assert!(
+        app.voice_listening(),
+        "local free-tier session must start recording with remote gate false"
+    );
+}
+
+/// Remote backend keeps the tier upsell: the same setup with the default
+/// backend must not start recording.
+#[test]
+fn remote_voice_on_restricted_tier_still_blocked() {
+    if !cf_voice::AUDIO_SUPPORTED {
+        return;
+    }
+    let mut app = test_app_with_agent();
+    assert_eq!(app.voice_config.backend, VoiceBackend::Remote);
+    app.subscription_tier = Some("Free".into());
+    app.apply_tier_restrictions();
+    app.apply_voice_mode_enabled(true);
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    app.voice_cmd_tx = Some(tx);
+
+    dispatch(Action::EnableVoiceMode, &mut app);
+
+    assert!(
+        !app.voice_listening(),
+        "remote free-tier session must stay blocked by the tier gate"
+    );
+}
+
+/// Stub channel so the toast assertions don't depend on the audio feature: the
+/// stop paths are what's under test, not the capture device.
+fn local_app_recording() -> AppView {
+    let mut app = test_app_with_agent();
+    app.voice_config.backend = VoiceBackend::Local;
+    app.apply_voice_mode_enabled(true);
+    let (tx, _rx) = tokio::sync::mpsc::channel(8);
+    app.voice_cmd_tx = Some(tx);
+    app.voice_ui_active = true;
+    app.voice_state = VoiceState::Recording {
+        hold: false,
+        target: VoiceTarget::Agent(AgentId(0)),
+        interim: None,
+    };
+    app
+}
+
+#[test]
+fn local_toggle_stop_shows_transcribing_toast() {
+    let mut app = local_app_recording();
+
+    dispatch(Action::VoiceToggle, &mut app);
+
+    assert!(matches!(app.voice_state, VoiceState::Stopping { .. }));
+    let toast = app
+        .agents
+        .get(&AgentId(0))
+        .and_then(|a| a.toast.as_ref().map(|(m, _)| m.as_str()));
+    assert_eq!(toast, Some("Transcribing locally\u{2026}"));
+}
+
+#[test]
+fn local_hold_release_stop_shows_transcribing_toast() {
+    let mut app = local_app_recording();
+    app.voice_state = VoiceState::Recording {
+        hold: true,
+        target: VoiceTarget::Agent(AgentId(0)),
+        interim: None,
+    };
+
+    dispatch(Action::VoiceStop, &mut app);
+
+    assert!(matches!(app.voice_state, VoiceState::Stopping { .. }));
+    let toast = app
+        .agents
+        .get(&AgentId(0))
+        .and_then(|a| a.toast.as_ref().map(|(m, _)| m.as_str()));
+    assert_eq!(toast, Some("Transcribing locally\u{2026}"));
+}
+
+/// A Ctrl+Space release over a non-hold (toggle) session stops nothing and must
+/// not claim to be transcribing.
+#[test]
+fn local_non_hold_release_shows_no_transcribing_toast() {
+    let mut app = local_app_recording();
+
+    dispatch(Action::VoiceStop, &mut app);
+
+    assert!(app.voice_listening());
+    let toast = app
+        .agents
+        .get(&AgentId(0))
+        .and_then(|a| a.toast.as_ref().map(|(m, _)| m.as_str()));
+    assert_ne!(toast, Some("Transcribing locally\u{2026}"));
+}
+
+/// Submit / discard teardown is not a transcription: no toast.
+#[test]
+fn local_discard_reset_shows_no_transcribing_toast() {
+    let mut app = local_app_recording();
+
+    app.voice_reset();
+
+    assert!(!app.voice_listening());
+    let toast = app
+        .agents
+        .get(&AgentId(0))
+        .and_then(|a| a.toast.as_ref().map(|(m, _)| m.as_str()));
+    assert_ne!(toast, Some("Transcribing locally\u{2026}"));
+}
+
+/// Remote backend keeps the old stop UX: no "Transcribing locally" toast.
+#[test]
+fn remote_stop_shows_no_local_transcribing_toast() {
+    let mut app = local_app_recording();
+    app.voice_config.backend = VoiceBackend::Remote;
+
+    dispatch(Action::VoiceToggle, &mut app);
+
+    let toast = app
+        .agents
+        .get(&AgentId(0))
+        .and_then(|a| a.toast.as_ref().map(|(m, _)| m.as_str()));
+    assert_ne!(toast, Some("Transcribing locally\u{2026}"));
+}
+
+/// Local backend: `[ui]`/settings writes never touch `voice_config.language`
+/// (the offline engine reads `[voice].language`) and never recycle the pipeline.
+#[test]
+fn local_voice_language_setter_is_inert() {
+    let mut app = test_app_with_agent();
+    app.voice_config.backend = VoiceBackend::Local;
+    app.voice_config.language = "zh".into();
+    app.current_ui.voice_stt_language = Some("en".into());
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    app.voice_cmd_tx = Some(tx);
+
+    let effects = dispatch(Action::SetVoiceSttLanguage("en".to_string()), &mut app);
+
+    assert!(effects.is_empty(), "no PersistSetting in local mode");
+    assert_eq!(app.voice_config.language, "zh", "[voice].language wins");
+    assert_eq!(app.current_ui.voice_stt_language.as_deref(), Some("en"));
+    assert!(app.voice_cmd_tx.is_some(), "pipeline stays up");
+    assert!(rx.try_recv().is_err(), "no Shutdown in local mode");
+    let toast = app
+        .agents
+        .get(&AgentId(0))
+        .and_then(|a| a.toast.as_ref().map(|(m, _)| m.as_str()));
+    assert!(
+        toast.is_some_and(|t| t.contains("[voice].language")),
+        "toast must point at [voice].language, got {toast:?}"
+    );
+}
+
+/// The rollback path (failed persist) must not clobber the local language
+/// either — it routes through the same inner setter.
+#[test]
+fn local_voice_language_rollback_is_inert() {
+    let mut app = test_app_with_agent();
+    app.voice_config.backend = VoiceBackend::Local;
+    app.voice_config.language = "zh".into();
+    app.current_ui.voice_stt_language = Some("en".into());
+
+    let effects = apply_setting_rollback(
+        &mut app,
+        "voice_stt_language",
+        &crate::settings::SettingValue::Enum("en"),
+    );
+
+    assert!(effects.is_empty());
+    assert_eq!(app.voice_config.language, "zh");
+    assert_eq!(app.current_ui.voice_stt_language.as_deref(), Some("en"));
+}
+
+/// Local final still inserts into the bound prompt and never auto-sends.
+#[test]
+fn local_final_inserts_without_sending() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    app.voice_config.backend = VoiceBackend::Local;
+    app.voice_state = VoiceState::Stopping {
+        target: VoiceTarget::Agent(id),
+        interim: None,
+    };
+    app.agents.get_mut(&id).unwrap().prompt.set_text("hello");
+
+    crate::voice::handle_voice_event(
+        &mut app,
+        cf_voice::VoiceEvent::UtteranceFinal {
+            text: "world".into(),
+        },
+    );
+
+    let agent = app.agents.get(&id).unwrap();
+    assert_eq!(agent.prompt.text(), "hello world");
+    assert!(
+        agent.session.pending_prompts.is_empty(),
+        "dictation must never auto-send"
+    );
+    assert!(matches!(agent.session.state, AgentState::Idle));
+}

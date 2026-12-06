@@ -24,8 +24,21 @@ const METRICS_PROVENANCE: &str = "sampler_turn.rs:run_turn_via_sampler";
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
+/// Private by design: sequence numbers are allocated only by the emit/record
+/// helpers in this module, so no caller can mint a sequence for a record that
+/// never happens.
 fn next_sequence() -> u64 {
     SEQUENCE.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Record the **final** model-visible measurement for one tool result, after
+/// every bridge transformation (JSON reminder concatenation, image
+/// normalization, path rewriting). The sequence number is allocated inside this
+/// helper so the caller cannot burn a phantom sequence when it forgets to
+/// record.
+pub(crate) fn emit_tool_result_final(prompt_text: &str, aggregator: &SessionCostAggregator) {
+    let (bytes, tokens) = model_visible_measurement(prompt_text);
+    aggregator.record_tool_result_final(bytes, tokens, next_sequence());
 }
 
 /// Closed outcome vocabulary shared by sampler and tool detail events.
@@ -63,6 +76,148 @@ impl CostOutcome {
         } else {
             Self::Ok
         }
+    }
+}
+
+/// Where a tool result's **raw** byte measurement came from. Closed vocabulary:
+/// a tool class that cannot produce a raw measurement is [`RawMeasurementSource::Unavailable`],
+/// never a guess — the aggregator then reports `raw_bytes` as absent rather than
+/// inventing a number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RawMeasurementSource {
+    /// `BashOutput.total_bytes`: raw terminal output bytes before truncation.
+    ToolOutputTotalBytes,
+    /// No raw measurement available for this tool class.
+    Unavailable,
+}
+
+impl RawMeasurementSource {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::ToolOutputTotalBytes => "tool_output_total_bytes",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+/// Model-visible measurement of one tool result: byte length plus the CJK-aware
+/// token estimate (`cf_token_estimation::estimate_tokens_aware`), the same
+/// caliber the context gates and `/context` use. Never the receipt text itself.
+pub(super) fn model_visible_measurement(prompt_text: &str) -> (u64, u64) {
+    (
+        prompt_text.len() as u64,
+        cf_token_estimation::estimate_tokens_aware(prompt_text),
+    )
+}
+
+/// Raw-byte token estimate for one tool result. Raw bytes are byte counts (not
+/// text), so the legacy bytes/4 heuristic is the honest caliber here; the
+/// CJK-aware estimator needs text and must not be fed a byte length.
+pub(super) fn raw_tokens_estimate(raw_bytes: u64) -> u64 {
+    raw_bytes / cf_token_estimation::BYTES_PER_TOKEN
+}
+
+/// Structured terminal-capture evidence carried on one completed tool result.
+///
+/// Scalars only: hashes, byte counts and booleans. Captured text, error-window
+/// previews and omitted-range payloads never enter this struct, so they can
+/// never enter a cost event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TerminalCaptureMeasurement {
+    /// SHA-256 (lowercase hex) of all ingested captured bytes, when finalized.
+    pub capture_hash: Option<String>,
+    /// Total ingested captured bytes.
+    pub capture_bytes: u64,
+    pub capture_complete: bool,
+    /// Size of the retained output file as observed at flush time.
+    pub retained_bytes: Option<u64>,
+    /// Number of truncated ranges omitted from the retained file.
+    pub omitted_ranges_count: u64,
+    pub evidence_incomplete: bool,
+}
+
+/// Closed vocabulary for the per-result reducer decision. Phase 0 ships no
+/// reducer, so every completed dispatch is `passthrough`; a future reducer adds
+/// a named variant here instead of passing an unvalidated string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReducerDecision {
+    Passthrough,
+}
+
+impl ReducerDecision {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Passthrough => "passthrough",
+        }
+    }
+}
+
+/// Closed vocabulary for tool-stage fallback reasons.
+///
+/// Nothing in Phase 0 falls back at the tool stage, so the type is uninhabited:
+/// adding a fallback path requires naming a variant here rather than passing a
+/// free-form string into the event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToolFallbackReason {}
+
+impl ToolFallbackReason {
+    /// Uninhabited: no Phase 0 value can ever reach this call.
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {}
+    }
+}
+
+/// Typed stage annotations carried alongside one completed tool result.
+///
+/// Keeping them on the measurement (rather than as loose `Option<&str>`
+/// arguments) means a stage event cannot carry a reducer/fallback/evidence
+/// value that is not part of a closed vocabulary.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ToolStageEvidence {
+    pub reducer_decision: Option<ReducerDecision>,
+    pub fallback_reason: Option<ToolFallbackReason>,
+    /// Evidence-sidecar identifier (for example an artifact/log id), never the
+    /// evidence payload itself.
+    pub evidence_id: Option<String>,
+}
+
+impl ToolStageEvidence {
+    /// Phase 0 ships no reducer: every completed dispatch is passthrough.
+    pub(crate) fn passthrough() -> Self {
+        Self {
+            reducer_decision: Some(ReducerDecision::Passthrough),
+            ..Self::default()
+        }
+    }
+}
+
+/// One tool result's raw-vs-model-visible ledger entry. `raw_bytes` is
+/// `None` exactly when the tool class cannot produce a raw measurement
+/// ([`RawMeasurementSource::Unavailable`]); `saved_bytes` is `None` in that
+/// same case because it cannot be derived from an unknown raw size.
+#[derive(Debug, Clone)]
+pub(crate) struct ToolResultMeasurement {
+    pub raw_bytes: Option<u64>,
+    pub raw_measurement_source: RawMeasurementSource,
+    pub model_visible_bytes: u64,
+    pub model_visible_tokens: u64,
+    /// B1 terminal capture evidence, when this result came from a bash tool
+    /// whose output carried a capture summary.
+    pub terminal_capture: Option<TerminalCaptureMeasurement>,
+    /// Typed reducer / fallback / evidence annotations for this stage.
+    pub stage_evidence: ToolStageEvidence,
+}
+
+impl ToolResultMeasurement {
+    /// `saved_bytes = raw.saturating_sub(model_visible)`, `None` when raw is
+    /// unknown — never a guess.
+    ///
+    /// Phase 0 this is **legacy truncation savings** (raw terminal bytes minus
+    /// the bytes actually shown to the model), not a reducer payoff: no reducer
+    /// exists yet, so the number must not be read as reclaimed context.
+    pub(super) fn saved_bytes(&self) -> Option<u64> {
+        self.raw_bytes
+            .map(|raw| raw.saturating_sub(self.model_visible_bytes))
     }
 }
 
@@ -245,6 +400,7 @@ pub(super) fn emit_sampler_metrics(
     aggregator.record_sampler_metrics(
         metrics.attempts,
         metrics.time_to_first_token_ms,
+        Some(metrics.time_to_last_byte_ms),
         sequence,
     );
     cf_telemetry::unified_log::info(METRICS_EVENT, Some(session_id), Some(event));

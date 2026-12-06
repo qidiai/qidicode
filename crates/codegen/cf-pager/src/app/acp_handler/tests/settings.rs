@@ -634,3 +634,83 @@
             "gated-off Auto must display as Ask"
         );
     }
+
+    // --- local backend / env hard-kill at the settings-push site -----------
+
+    use cf_voice::config::VoiceBackend;
+
+    #[test]
+    fn local_remote_false_push_does_not_tear_down_recording() {
+        let mut app = make_app_with_agent("sess-local");
+        app.voice_config.backend = VoiceBackend::Local;
+        app.apply_voice_mode_enabled(true);
+        app.voice_ui_active = true;
+        app.voice_state = crate::app::app_view::VoiceState::Recording {
+            hold: false,
+            target: crate::app::app_view::VoiceTarget::DashboardDispatch,
+            interim: None,
+        };
+
+        assert!(handle_ext_notification(&voice_settings_update(false), &mut app));
+
+        assert!(app.voice_mode_enabled, "local ignores remote kill switch");
+        assert!(app.voice_ui_active, "local recording stays armed");
+        assert!(
+            matches!(
+                app.voice_state,
+                crate::app::app_view::VoiceState::Recording { .. }
+            ),
+            "remote false must not reset a local recording"
+        );
+    }
+
+    #[test]
+    fn env_false_wins_over_api_key_on_remote_push() {
+        let mut app = make_app_with_agent("sess-env-off");
+        assert_eq!(app.voice_config.backend, VoiceBackend::Remote);
+        app.is_api_key_auth = true;
+        app.apply_voice_mode_enabled(true);
+        app.voice_ui_active = true;
+        app.voice_state = crate::app::app_view::VoiceState::Recording {
+            hold: false,
+            target: crate::app::app_view::VoiceTarget::DashboardDispatch,
+            interim: None,
+        };
+
+        apply_remote_voice_mode_setting(&mut app, Some(true), Some(false));
+
+        assert!(
+            !app.voice_mode_enabled,
+            "QIDI_VOICE_MODE=0 must beat remote true + API key"
+        );
+        assert!(!app.voice_ui_active);
+        assert!(matches!(
+            app.voice_state,
+            crate::app::app_view::VoiceState::Idle
+        ));
+    }
+
+    #[test]
+    fn env_false_suppresses_api_key_force_on_for_absent_voice_field() {
+        let mut app = make_app_with_agent("sess-env-off-absent");
+        app.is_api_key_auth = true;
+        app.apply_voice_mode_enabled(false);
+
+        apply_remote_voice_mode_setting(&mut app, None, Some(false));
+
+        assert!(
+            !app.voice_mode_enabled,
+            "the API-key force-on must not override env=false"
+        );
+    }
+
+    #[test]
+    fn local_push_with_absent_voice_field_leaves_gate_on() {
+        let mut app = make_app_with_agent("sess-local-absent");
+        app.voice_config.backend = VoiceBackend::Local;
+        app.apply_voice_mode_enabled(true);
+
+        apply_remote_voice_mode_setting(&mut app, None, None);
+
+        assert!(app.voice_mode_enabled);
+    }

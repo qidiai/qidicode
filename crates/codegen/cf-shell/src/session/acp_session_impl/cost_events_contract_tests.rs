@@ -24,7 +24,8 @@ use super::cost_events_tool::{
 use super::*;
 use cf_log::{
     COST_DETAIL_EVENT, COST_SUMMARY_EVENT, IssueSeverity, KNOWN_EVENT_NAMES, LogEvent, LogLevel,
-    LogOutcome, LogPhase, LogSource, PROGRESS_EVENT as CF_LOG_PROGRESS_EVENT, SAMPLER_METRICS_EVENT,
+    LogOutcome, LogPhase, LogSource, PROGRESS_EVENT as CF_LOG_PROGRESS_EVENT,
+    SAMPLER_METRICS_EVENT,
 };
 use sha2::{Digest, Sha256};
 
@@ -266,6 +267,23 @@ fn tool_stage_events_project_into_the_cf_log_contract() {
         CostOutcome::Ok,
         12,
         b"receipt",
+        Some(&ToolResultMeasurement {
+            raw_bytes: Some(4096),
+            raw_measurement_source: RawMeasurementSource::ToolOutputTotalBytes,
+            model_visible_bytes: 128,
+            model_visible_tokens: 32,
+            terminal_capture: Some(TerminalCaptureMeasurement {
+                capture_hash: Some(
+                    "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447".to_string(),
+                ),
+                capture_bytes: 12,
+                capture_complete: true,
+                retained_bytes: Some(12),
+                omitted_ranges_count: 0,
+                evidence_incomplete: false,
+            }),
+            stage_evidence: ToolStageEvidence::passthrough(),
+        }),
         4,
         round,
         Some("req-1"),
@@ -282,6 +300,15 @@ fn tool_stage_events_project_into_the_cf_log_contract() {
         assert_eq!(event.event, "harness.task.cost.detail");
         assert_eq!(event.outcome, Some(outcome), "stage {stage}");
         assert_eq!(event.ctx["tool_stage"], stage, "stage {stage}");
+        if stage == "completed" {
+            assert_eq!(event.ctx["terminal_capture"]["capture_bytes"], 12);
+            assert_eq!(event.ctx["terminal_capture"]["capture_complete"], true);
+        } else {
+            assert!(
+                event.ctx["terminal_capture"].is_null(),
+                "stage {stage} has no capture evidence"
+            );
+        }
         assert_eq!(event.tool_call_id.as_deref(), Some("call-1"));
         assert_eq!(
             event.interaction_round_id.as_deref(),
@@ -503,7 +530,7 @@ fn synthetic_session() -> SessionCostAggregator {
 
     let agg = SessionCostAggregator::new();
     agg.record_sampler_detail(Some("round:req-1"), CostOutcome::Ok, Some(&usage), 0);
-    agg.record_sampler_metrics(2, Some(17), 0);
+    agg.record_sampler_metrics(2, Some(17), None, 0);
     agg.record_tool_stage(ToolStage::Completed, CostOutcome::Ok, None, None, 0);
     // Denial codes are part of the public payload: they are how operators tell a
     // policy block apart from a crash without reading prompts or argv.
@@ -530,10 +557,16 @@ fn summary_projects_into_the_cf_log_contract() {
     // A summary describes the whole session; it is not scoped to a round, so it
     // rides the system phase and must never claim an interaction round.
     assert_eq!(event.phase, LogPhase::System);
-    assert_eq!(event.event, COST_SUMMARY_EVENT, "the shell must emit the cf-log name, not a local alias");
+    assert_eq!(
+        event.event, COST_SUMMARY_EVENT,
+        "the shell must emit the cf-log name, not a local alias"
+    );
     assert_eq!(event.outcome, Some(LogOutcome::Ok));
     assert_eq!(event.sequence, 9);
-    assert!(event.interaction_round_id.is_none(), "a system-phase summary must not name the round it was taken in");
+    assert!(
+        event.interaction_round_id.is_none(),
+        "a system-phase summary must not name the round it was taken in"
+    );
     assert_eq!(event.task_id, "task-contract");
 }
 
@@ -562,16 +595,30 @@ fn summary_ctx_and_query_response_are_the_same_value() {
     // event carries the same struct. If they ever diverge, an operator's query and
     // their dashboard will disagree about the same session.
     let serialized = serde_json::to_value(&summary).expect("SessionCostSummary must serialise");
-    let serialized = serialized.as_object().expect("SessionCostSummary serialises as an object");
+    let serialized = serialized
+        .as_object()
+        .expect("SessionCostSummary serialises as an object");
     for (key, value) in serialized {
-        assert_eq!(ctx.get(key), Some(value), "ctx must carry the summary's `{key}` verbatim");
+        assert_eq!(
+            ctx.get(key),
+            Some(value),
+            "ctx must carry the summary's `{key}` verbatim"
+        );
     }
 
-    let mut expected: BTreeSet<String> = ["event","schema_version","event_id","session_id","task_id","sequence",
-        "phase","outcome"]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
+    let mut expected: BTreeSet<String> = [
+        "event",
+        "schema_version",
+        "event_id",
+        "session_id",
+        "task_id",
+        "sequence",
+        "phase",
+        "outcome",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
     expected.extend(serialized.keys().cloned());
     let actual: BTreeSet<String> = ctx
         .as_object()
@@ -579,12 +626,21 @@ fn summary_ctx_and_query_response_are_the_same_value() {
         .keys()
         .cloned()
         .collect();
-    assert_eq!(actual, expected, "the summary ctx is a closed set: envelope plus summary fields, nothing else");
+    assert_eq!(
+        actual, expected,
+        "the summary ctx is a closed set: envelope plus summary fields, nothing else"
+    );
 
-    let generated_at = serde_json::to_value(&summary.generated_at).expect("generated_at must serialise");
-    assert_eq!(ctx["generated_at"], generated_at, "the ctx must reuse the summary's timestamp, not read the clock twice");
+    let generated_at =
+        serde_json::to_value(&summary.generated_at).expect("generated_at must serialise");
+    assert_eq!(
+        ctx["generated_at"], generated_at,
+        "the ctx must reuse the summary's timestamp, not read the clock twice"
+    );
     assert!(
-        !ctx.as_object().expect("summary ctx must serialise as a JSON object").contains_key("interaction_round_id"),
+        !ctx.as_object()
+            .expect("summary ctx must serialise as a JSON object")
+            .contains_key("interaction_round_id"),
         "a system-phase summary must not advertise an interaction round"
     );
 }
@@ -600,11 +656,7 @@ fn summary_event_is_privacy_safe() {
             serde_json::Value::String(text) => out.push(text.clone()),
             serde_json::Value::Array(items) => items.iter().for_each(|item| leaves(item, out)),
             serde_json::Value::Object(map) => {
-                out.extend(
-                    map.keys()
-                        .filter(|key| *key != "novel_receipt")
-                        .cloned(),
-                );
+                out.extend(map.keys().filter(|key| *key != "novel_receipt").cloned());
                 map.values().for_each(|item| leaves(item, out));
             }
             _ => {}
@@ -648,11 +700,19 @@ fn summary_event_is_privacy_safe() {
     );
 
     let serialized = serde_json::to_value(&summary).expect("SessionCostSummary must serialise");
-    let mut closed: BTreeSet<String> = ["event","schema_version","event_id","session_id","task_id","sequence",
-        "phase","outcome"]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
+    let mut closed: BTreeSet<String> = [
+        "event",
+        "schema_version",
+        "event_id",
+        "session_id",
+        "task_id",
+        "sequence",
+        "phase",
+        "outcome",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
     closed.extend(
         serialized
             .as_object()
@@ -660,7 +720,11 @@ fn summary_event_is_privacy_safe() {
             .keys()
             .cloned(),
     );
-    for key in ctx.as_object().expect("summary ctx must serialise as a JSON object").keys() {
+    for key in ctx
+        .as_object()
+        .expect("summary ctx must serialise as a JSON object")
+        .keys()
+    {
         assert!(
             closed.contains(key),
             "summary ctx grew the unvetted key `{key}`; new fields must be reviewed for privacy before they ship"
@@ -672,7 +736,10 @@ fn summary_event_is_privacy_safe() {
 fn shell_summary_event_name_is_bound_to_the_cf_log_vocabulary() {
     // Costs are only queryable if both halves of the boundary agree on the name and
     // cf-log accepts it as known; otherwise the row lands in the store unnamed.
-    assert_eq!(SUMMARY_EVENT, COST_SUMMARY_EVENT, "the shell and cf-log summary names must not drift");
+    assert_eq!(
+        SUMMARY_EVENT, COST_SUMMARY_EVENT,
+        "the shell and cf-log summary names must not drift"
+    );
     assert!(
         KNOWN_EVENT_NAMES.contains(&SUMMARY_EVENT),
         "cf-log does not know `{SUMMARY_EVENT}`; summary rows would be unqueryable"

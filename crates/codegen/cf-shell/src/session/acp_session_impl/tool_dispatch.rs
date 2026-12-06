@@ -60,6 +60,7 @@ pub(super) async fn dispatch_tool(
             err.detail.as_bytes(),
         ),
     };
+    let measurement = measurement_from_result(&result);
     cost_events::emit_tool_detail(
         session_id,
         task_id,
@@ -68,6 +69,7 @@ pub(super) async fn dispatch_tool(
         outcome,
         duration_ms,
         receipt,
+        measurement,
         interaction_round_id,
         parent_request_id,
         cost_aggregator,
@@ -94,6 +96,70 @@ pub(super) async fn dispatch_tool(
         );
     }
     result
+}
+
+/// Map one dispatch outcome onto its cost ledger entry.
+///
+/// Pure so the mapping is unit-testable without a workspace. Bash carries
+/// `BashOutput.total_bytes` (raw terminal output before truncation) as its raw
+/// caliber plus any B1 capture summary; every other class reports `None` +
+/// `Unavailable` rather than a guess. A failed dispatch has no tool result: raw
+/// stays unknown and the model-visible figure is a **pre-bridge estimate over
+/// the error detail** (L3 audit) — never a hard-coded zero that would look like
+/// a measured number.
+fn measurement_from_result(
+    result: &Result<ToolRunResult, cf_tool_runtime::ToolError>,
+) -> cost_events::ToolResultMeasurement {
+    match result {
+        Ok(tool_result) => {
+            let (raw_bytes, raw_measurement_source) = match &tool_result.output {
+                cf_tools::types::output::ToolOutput::Bash(b) => (
+                    Some(b.total_bytes as u64),
+                    cost_events::RawMeasurementSource::ToolOutputTotalBytes,
+                ),
+                _ => (None, cost_events::RawMeasurementSource::Unavailable),
+            };
+            // B1 capture evidence: only a bash result that actually carries a
+            // capture summary contributes; every other class is `None`.
+            let terminal_capture = match &tool_result.output {
+                cf_tools::types::output::ToolOutput::Bash(b) => {
+                    b.capture
+                        .as_ref()
+                        .map(|capture| cost_events::TerminalCaptureMeasurement {
+                            capture_hash: capture.capture_hash.clone(),
+                            capture_bytes: capture.capture_bytes,
+                            capture_complete: capture.capture_complete,
+                            retained_bytes: capture.retained_bytes,
+                            omitted_ranges_count: capture.omitted_ranges.len() as u64,
+                            evidence_incomplete: capture.evidence_incomplete,
+                        })
+                }
+                _ => None,
+            };
+            let (model_visible_bytes, model_visible_tokens) =
+                cost_events::model_visible_measurement(&tool_result.prompt_text);
+            cost_events::ToolResultMeasurement {
+                raw_bytes,
+                raw_measurement_source,
+                model_visible_bytes,
+                model_visible_tokens,
+                terminal_capture,
+                stage_evidence: cost_events::ToolStageEvidence::passthrough(),
+            }
+        }
+        Err(err) => {
+            let (model_visible_bytes, model_visible_tokens) =
+                cost_events::model_visible_measurement(&err.detail);
+            cost_events::ToolResultMeasurement {
+                raw_bytes: None,
+                raw_measurement_source: cost_events::RawMeasurementSource::Unavailable,
+                model_visible_bytes,
+                model_visible_tokens,
+                terminal_capture: None,
+                stage_evidence: cost_events::ToolStageEvidence::default(),
+            }
+        }
+    }
 }
 
 /// First string-valued argument among `keys`, in priority order.
@@ -185,9 +251,7 @@ pub(super) fn resolve_session_shell() -> String {
 
     #[cfg(not(unix))]
     {
-        cf_config::shell::detect_windows_shell()
-            .name()
-            .to_string()
+        cf_config::shell::detect_windows_shell().name().to_string()
     }
 }
 
@@ -257,10 +321,8 @@ impl SessionActor {
         use cf_tools::types::ToolInput;
         // Use the stripped command as description so pager chrome shows the
         // real command (not a generic label) while still satisfying the required field.
-        let title_command = cf_tools::util::strip_redundant_session_cd(
-            &command,
-            self.tool_context.cwd.as_path(),
-        );
+        let title_command =
+            cf_tools::util::strip_redundant_session_cd(&command, self.tool_context.cwd.as_path());
         let tool_input = ToolInput::Bash(BashToolInput {
             command: command.clone(),
             timeout: None,
@@ -368,6 +430,7 @@ impl SessionActor {
                 total_bytes: displayed_output.len(),
                 output_delta: None,
                 was_bare_echo: false,
+                capture: None,
             };
             self.send_update(
                 acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
@@ -515,14 +578,14 @@ mod cost_hook_tests {
             .run_until(async {
                 let temp = tempfile::TempDir::new().expect("create temp dir");
                 let file_path = temp.path().join("receipt.txt");
-                std::fs::write(&file_path, "cost hook receipt\n")
-                    .expect("write fixture file");
+                std::fs::write(&file_path, "cost hook receipt\n").expect("write fixture file");
 
                 let workspace_ops = cf_workspace::WorkspaceOps::for_test_in(temp.path());
-                let agent = super::super::support::test_agent_with_tools(vec![
-                    ToolConfig::for_tool::<ReadFileTool>(),
-                ])
-                .await;
+                let agent =
+                    super::super::support::test_agent_with_tools(vec![ToolConfig::for_tool::<
+                        ReadFileTool,
+                    >()])
+                    .await;
                 workspace_ops
                     .bind_local_session(
                         SESSION_ID,
@@ -574,13 +637,11 @@ mod cost_hook_tests {
                 let temp = tempfile::TempDir::new().expect("create temp dir");
                 // No session is bound on this workspace, so `call_tool` fails
                 // before any tool runs.
-                let workspace_ops =
-                    cf_workspace::WorkspaceOps::for_test_in(temp.path());
+                let workspace_ops = cf_workspace::WorkspaceOps::for_test_in(temp.path());
 
                 let aggregator = cost_events::SessionCostAggregator::new();
                 let tracker = cost_events::ProgressTracker::new();
-                let prepared =
-                    prepared_read_file("call-err", &temp.path().join("never-read.txt"));
+                let prepared = prepared_read_file("call-err", &temp.path().join("never-read.txt"));
 
                 let result = dispatch_tool(
                     &workspace_ops,
@@ -593,10 +654,7 @@ mod cost_hook_tests {
                     &aggregator,
                 )
                 .await;
-                assert!(
-                    result.is_err(),
-                    "unbound session must fail the dispatch"
-                );
+                assert!(result.is_err(), "unbound session must fail the dispatch");
 
                 let summary = aggregator.summary(0);
                 assert_eq!(summary.tool_calls_completed, 1);
@@ -606,5 +664,90 @@ mod cost_hook_tests {
                 assert_eq!(summary.verified_progress.novel_receipt, 0);
             })
             .await;
+    }
+
+    /// L1 (audit): the pure mapping keeps the bash raw caliber, the B1 capture
+    /// summary (as scalar counts) and the model-visible calibration in one
+    /// place — driven by a synthetic `BashOutput` with capture evidence.
+    #[test]
+    fn measurement_from_result_maps_bash_capture_and_raw_caliber() {
+        use cf_tools::computer::types::{CaptureRange, TerminalCaptureSummary};
+        use cf_tools::types::output::{BashOutput, ToolOutput};
+
+        let bash = BashOutput {
+            output: b"hi".to_vec(),
+            output_for_prompt: "hi".to_string(),
+            exit_code: 0,
+            command: "echo hi".to_string(),
+            truncated: false,
+            signal: None,
+            timed_out: false,
+            description: None,
+            current_dir: "/tmp".to_string(),
+            output_file: String::new(),
+            total_bytes: 2,
+            output_delta: None,
+            was_bare_echo: false,
+            capture: Some(TerminalCaptureSummary {
+                capture_hash: Some("hash-only".to_string()),
+                capture_bytes: 2,
+                capture_complete: true,
+                capture_incomplete_reason: None,
+                retained_file_hash: Some("retained-only".to_string()),
+                retained_bytes: Some(2),
+                evidence_incomplete: false,
+                evidence_incomplete_reasons: vec![],
+                omitted_ranges: vec![CaptureRange { start: 0, end: 2 }],
+                error_windows: vec![],
+                error_windows_truncated: false,
+                stream_order: "actor_observed".to_string(),
+            }),
+        };
+        let result = Ok(ToolRunResult {
+            output: ToolOutput::Bash(bash),
+            prompt_text: "hi".to_string(),
+            effective_tool_name: None,
+        });
+
+        let measurement = measurement_from_result(&result);
+        assert_eq!(measurement.raw_bytes, Some(2));
+        assert_eq!(
+            measurement.raw_measurement_source,
+            cost_events::RawMeasurementSource::ToolOutputTotalBytes
+        );
+        assert_eq!(measurement.model_visible_bytes, 2);
+        let capture = measurement
+            .terminal_capture
+            .as_ref()
+            .expect("capture summary must be mapped");
+        assert_eq!(capture.capture_bytes, 2);
+        assert_eq!(capture.retained_bytes, Some(2));
+        assert_eq!(capture.omitted_ranges_count, 1);
+        assert_eq!(
+            measurement.stage_evidence.reducer_decision,
+            Some(cost_events::ReducerDecision::Passthrough)
+        );
+    }
+
+    /// L3 (audit): a failed dispatch has no tool result, so raw stays unknown
+    /// and the model-visible figure is the pre-bridge estimate over the error
+    /// detail — not a hard-coded zero.
+    #[test]
+    fn measurement_from_err_estimates_the_error_detail() {
+        let detail = "tool failed after producing a 24-byte diagnostic";
+        let err = cf_tool_runtime::ToolError::execution(
+            cf_tool_protocol::ToolId::new("run_terminal_command").expect("valid id"),
+            detail.to_string(),
+        );
+
+        let measurement = measurement_from_result(&Err(err));
+        assert_eq!(measurement.raw_bytes, None);
+        assert_eq!(
+            measurement.raw_measurement_source,
+            cost_events::RawMeasurementSource::Unavailable
+        );
+        assert_eq!(measurement.model_visible_bytes, detail.len() as u64);
+        assert!(measurement.model_visible_tokens > 0);
+        assert!(measurement.terminal_capture.is_none());
     }
 }

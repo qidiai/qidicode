@@ -14,14 +14,18 @@
 //! [`WriterHealthSnapshot::dropped_messages`] — producers are never blocked,
 //! because this is a best-effort diagnostic log.
 //!
-//! A dedicated OS thread (`unified-log-writer`) owns the [`File`]. It drains
-//! up to [`MAX_BATCH`] queued messages, coalesces them into a single
-//! `write_all` + `flush`, and performs size trimming itself (never under a
-//! producer-visible lock). [`flush()`] enqueues a `Flush` command with a
-//! oneshot ack and waits until the writer thread confirms the bytes hit disk
-//! (or a ~2s deadline expires); [`snapshot_log()`]/[`snapshot_session_log()`]
-//! go through it so readers observe everything queued so far.
-//! [`writer_health()`] exposes the counters for diagnostics.
+//! A dedicated OS thread (`unified-log-writer`) performs all filesystem work.
+//! It drains up to [`MAX_BATCH`] queued messages and coalesces them into a
+//! single `write_all` + `flush`. No log handle outlives a batch: each batch
+//! opens a fresh append handle under a cross-process sidecar lock
+//! (`unified.jsonl.lock`), so a trim performed by another qidi process can
+//! never leave this process writing through a stale handle — the failure the
+//! old persistent-handle writer had. [`flush()`] enqueues a `Flush` command
+//! with a oneshot ack and waits until the writer thread confirms the bytes
+//! hit disk (or a ~2s deadline expires);
+//! [`snapshot_log()`]/[`snapshot_session_log()`] go through it so readers
+//! observe everything queued so far. [`writer_health()`] exposes the
+//! counters for diagnostics.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -213,6 +217,20 @@ const MAX_BATCH: usize = 64;
 /// How long [`flush()`] waits for the writer thread before giving up.
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long one batch waits for the cross-process sidecar lock before it
+/// fails with a `write_error`. The wait must cover a competitor that grabbed
+/// the lock and is in the middle of a 5 MB read + half write, hence seconds
+/// rather than milliseconds.
+const LOCK_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Poll interval while waiting for the sidecar lock (matches
+/// [`request_flush`]'s retry cadence).
+const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(2);
+
+/// Suffix appended to the log file name for the cross-process lock sidecar:
+/// `unified.jsonl` -> `unified.jsonl.lock`.
+const LOCK_FILE_SUFFIX: &str = ".lock";
+
 /// Observability counters shared between producers and the writer thread.
 /// All fields are independent monotonic gauges read with `Relaxed` ordering:
 /// they exist for diagnostics, not synchronization.
@@ -222,9 +240,12 @@ struct HealthCounters {
     written_bytes: AtomicU64,
     /// Messages dropped because the bounded channel was full.
     dropped_messages: AtomicU64,
-    /// Failed `write_all`/`flush` calls, or a writer that is unavailable.
+    /// Failed sidecar-lock acquisition, sidecar/log open, write, flush, or
+    /// success-path unlock, plus a writer that is unavailable. Exactly one
+    /// increment per failed batch.
     write_errors: AtomicU64,
-    /// Failed trim attempts (temp write / rename / reopen).
+    /// Failed trim attempts (initial open, temp write, or replace) and a
+    /// failed initial-trim unlock. A failed trim alone does not fail a batch.
     trim_errors: AtomicU64,
     /// Flush commands completed by the writer thread.
     flushes: AtomicU64,
@@ -275,16 +296,204 @@ enum WriterMsg {
     Flush(SyncSender<bool>),
 }
 
-/// The writer thread's private state: the open file plus trim bookkeeping.
-struct LogWriterCore {
-    /// `None` while the writer is degraded — i.e. a trim replaced the file on
-    /// disk but reopening it failed. The pre-trim handle is dropped in that
-    /// case: it points at the replaced (renamed/deleted) file, so writing
-    /// through it would silently lose entries.
+// ---------------------------------------------------------------------------
+// Cross-process sidecar lock
+// ---------------------------------------------------------------------------
+
+/// Sidecar lock path for `path`: `unified.jsonl` -> `unified.jsonl.lock`.
+///
+/// The sidecar file is persistent (it is never deleted): deleting it could
+/// let two processes lock two different files that were momentarily the same
+/// path. The OS drops the lock itself when the local lock handle closes or
+/// the process exits.
+fn lock_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(LOCK_FILE_SUFFIX);
+    path.with_file_name(name)
+}
+
+/// Open (creating if needed) the sidecar lock file for read + write.
+///
+/// Read + write rather than create-only: `File::try_lock` only needs an open
+/// handle, but pinning read + write matches the sidecar's role as a stable
+/// rendezvous point and fails loudly (instead of silently succeeding on an
+/// unwritable log directory) the moment the rendezvous becomes unusable.
+fn open_lock_file(path: &Path) -> std::io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .open(path)
+}
+
+/// Acquire the exclusive sidecar lock, polling every [`LOCK_RETRY_INTERVAL`]
+/// until `timeout` elapses.
+///
+/// `Err(())` covers both the deadline expiring and any non-`WouldBlock`
+/// error; both count one `write_error` / `trim_error` at the call site.
+fn try_lock_with_timeout(lock: &File, timeout: Duration) -> Result<(), ()> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return Err(());
+                }
+                std::thread::sleep(LOCK_RETRY_INTERVAL);
+            }
+            Err(std::fs::TryLockError::Error(_)) => return Err(()),
+        }
+    }
+}
+
+/// RAII holder for the sidecar lock.
+///
+/// The explicit success-path unlock is [`LockGuard::unlock`]. Every early
+/// failure returns with the guard still armed, and `Drop` then attempts one
+/// best-effort unlock whose error is swallowed: the batch is already counted
+/// as failed, and dropping the handle releases the OS lock anyway, so the
+/// next batch simply opens a fresh sidecar handle.
+struct LockGuard {
+    /// `Some` until the lock is released; dropping it releases the OS lock
+    /// even when a reported unlock fails.
     file: Option<File>,
+}
+
+impl LockGuard {
+    fn new(file: File) -> Self {
+        Self { file: Some(file) }
+    }
+
+    fn file(&self) -> &File {
+        self.file
+            .as_ref()
+            .expect("lock guard always holds a handle until unlocked")
+    }
+
+    /// Explicit unlock for the success path. Taking the handle first means
+    /// the later `Drop` is a no-op, and even a failed unlock still releases
+    /// the OS lock when this local handle goes out of scope.
+    fn unlock(&mut self) -> std::io::Result<()> {
+        let Some(file) = self.file.take() else {
+            return Ok(());
+        };
+        #[cfg(test)]
+        {
+            if take_injected_failure(InjectedFailure::Unlock) {
+                return Err(std::io::Error::other("injected unlock failure"));
+            }
+        }
+        file.unlock()
+    }
+}
+
+impl Drop for LockGuard {
+    fn drop(&mut self) {
+        if let Some(file) = self.file.take() {
+            #[cfg(test)]
+            {
+                if take_injected_failure(InjectedFailure::Unlock) {
+                    // Simulated failure: dropping `file` still releases the
+                    // OS lock, and the already-failing batch must not count
+                    // a second error here.
+                    return;
+                }
+            }
+            let _ = file.unlock();
+        }
+    }
+}
+
+// Test-only fault injection for the deterministic failure-path tests. Each
+// kind is consumed by the next matching operation on the same test thread,
+// so counter assertions stay exact even though surfaces like a full disk or
+// a wedged flush are not reproducible on demand.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InjectedFailure {
+    Write,
+    Flush,
+    Trim,
+    Unlock,
+}
+
+#[cfg(test)]
+thread_local! {
+    static INJECTED_FAILURES: std::cell::RefCell<Vec<InjectedFailure>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn inject_failure(kind: InjectedFailure) {
+    INJECTED_FAILURES.with(|pending| pending.borrow_mut().push(kind));
+}
+
+#[cfg(test)]
+fn take_injected_failure(kind: InjectedFailure) -> bool {
+    INJECTED_FAILURES.with(|pending| {
+        let mut pending = pending.borrow_mut();
+        match pending.iter().position(|probe| *probe == kind) {
+            Some(index) => {
+                pending.remove(index);
+                true
+            }
+            None => false,
+        }
+    })
+}
+
+#[cfg(test)]
+fn injected_failure_pending(kind: InjectedFailure) -> bool {
+    INJECTED_FAILURES.with(|pending| pending.borrow().contains(&kind))
+}
+
+/// Append `buf` to the batch's fresh handle. Split out only so the
+/// deterministic write-failure test can substitute an error result on the
+/// same thread; production behavior is plain [`File::write_all`].
+fn write_attempt(file: &mut File, buf: &[u8]) -> std::io::Result<()> {
+    #[cfg(test)]
+    {
+        if take_injected_failure(InjectedFailure::Write) {
+            return Err(std::io::Error::other("injected write failure"));
+        }
+    }
+    file.write_all(buf)
+}
+
+/// Flush the batch's fresh handle; same test seam as [`write_attempt`].
+fn flush_attempt(file: &mut File) -> std::io::Result<()> {
+    #[cfg(test)]
+    {
+        if take_injected_failure(InjectedFailure::Flush) {
+            return Err(std::io::Error::other("injected flush failure"));
+        }
+    }
+    file.flush()
+}
+
+/// [`trim_file`] with the same test seam as [`write_attempt`].
+fn trim_attempt(path: &Path) -> bool {
+    #[cfg(test)]
+    {
+        if take_injected_failure(InjectedFailure::Trim) {
+            return false;
+        }
+    }
+    trim_file(path)
+}
+
+/// The writer thread's private bookkeeping. **No log-file handle survives a
+/// batch**: every [`LogWriterCore::write_batch`] opens a fresh
+/// `unified.jsonl` append handle under the cross-process sidecar lock and
+/// drops it before returning. Another qidi process trimming the log replaces
+/// the file on disk, which would strand any handle held across batches — the
+/// per-batch handle makes that failure mode structurally impossible.
+struct LogWriterCore {
     path: PathBuf,
-    /// Bytes appended through the current handle since the last trim (drives
-    /// the trim threshold). Always `0` while `file` is `None`.
+    /// Bytes appended to the file since the last trim (drives the trim
+    /// threshold). Updated per batch and re-read from `file_size` after every
+    /// successful trim.
     written: u64,
     /// Trim once `written` reaches this. Advanced after every trim attempt
     /// (success or failure) so a persistently failing trim backs off instead
@@ -292,15 +501,9 @@ struct LogWriterCore {
     next_trim_at: u64,
     max_size: u64,
     health: Arc<HealthCounters>,
-    /// True between the first failed reopen and the next successful one. Used
-    /// to emit exactly one "writer degraded" warning per episode (and one
-    /// "writer recovered" warning on the way back) instead of one per batch.
-    degraded: bool,
-    /// Test-only fault injection: when set, the next reopen attempt fails
-    /// without touching the real filesystem error surface, so "trim replaced
-    /// the file but reopen failed" is reproducible deterministically.
-    #[cfg(test)]
-    fail_next_reopen: bool,
+    /// Bounded wait for the sidecar lock inside one batch (see
+    /// [`try_lock_with_timeout`]).
+    lock_timeout: Duration,
 }
 
 /// Open the unified log for appending, with the sharing modes the trim path
@@ -309,12 +512,13 @@ struct LogWriterCore {
 /// On Windows replacing an *existing* destination needs delete access to that
 /// destination, and the call is refused while any handle holds the file without
 /// `FILE_SHARE_DELETE` — measured as `ERROR_SHARING_VIOLATION` (os error 32) for
-/// `ReplaceFileW`, `ERROR_ACCESS_DENIED` (5) for `MoveFileExW`. The writer thread
-/// is exactly such a holder when it trims, so both append opens go through here
-/// and pin read+write+delete sharing explicitly rather than relying on whatever
-/// the standard library happens to default to. The trim still reopens afterwards
-/// (see [`LogWriterCore::try_reopen`]) because the handle kept across a
-/// replacement points at the replaced file, not at the new one.
+/// `ReplaceFileW`, `ERROR_ACCESS_DENIED` (5) for `MoveFileExW`. The trimmer is
+/// exactly such a holder, so every append open goes through here and pins
+/// read+write+delete sharing explicitly rather than relying on whatever the
+/// standard library happens to default to. Each handle lives for exactly one
+/// batch (see [`LogWriterCore::write_batch`]); no handle is ever held across a
+/// trim, so no batch can write through a file object that a competing process
+/// just replaced.
 fn open_append(path: &Path) -> std::io::Result<File> {
     let mut opts = OpenOptions::new();
     opts.create(true).append(true);
@@ -328,6 +532,18 @@ fn open_append(path: &Path) -> std::io::Result<File> {
 
 impl LogWriterCore {
     fn open(path: &Path, max_size: u64, health: Arc<HealthCounters>) -> Option<Self> {
+        Self::open_with_lock_timeout(path, max_size, health, LOCK_WAIT_TIMEOUT)
+    }
+
+    /// [`LogWriterCore::open`] with an overridable lock wait. The timeout is
+    /// a plain field so the deterministic lock-contention tests can drive the
+    /// deadline down without waiting out the production two seconds.
+    fn open_with_lock_timeout(
+        path: &Path,
+        max_size: u64,
+        health: Arc<HealthCounters>,
+        lock_timeout: Duration,
+    ) -> Option<Self> {
         if let Some(parent) = path.parent()
             && let Err(e) = fs::create_dir_all(parent)
         {
@@ -337,166 +553,150 @@ impl LogWriterCore {
 
         let mut size = file_size(path);
         if size >= max_size {
-            if !trim_file(path) {
-                health.trim_errors.fetch_add(1, Ordering::Relaxed);
-            }
-            size = file_size(path);
+            // Best-effort locked trim at startup. No batch has been written
+            // yet here, so a failure keeps the on-disk size, counts a
+            // trim_error, and leaves the backoff to the caller — never a
+            // write_error, because initial open is not a write.
+            size = Self::trim_at_open(path, &health, lock_timeout);
         }
 
-        match open_append(path) {
-            Ok(file) => Some(LogWriterCore {
-                file: Some(file),
-                path: path.to_path_buf(),
-                written: size,
-                next_trim_at: size + max_size,
-                max_size,
-                health,
-                degraded: false,
-                #[cfg(test)]
-                fail_next_reopen: false,
-            }),
+        Some(LogWriterCore {
+            path: path.to_path_buf(),
+            written: size,
+            next_trim_at: size + max_size,
+            max_size,
+            health,
+            lock_timeout,
+        })
+    }
+
+    /// Locked best-effort trim for the initial open; returns the resulting
+    /// on-disk size, which the caller adopts as `written`.
+    fn trim_at_open(path: &Path, health: &HealthCounters, lock_timeout: Duration) -> u64 {
+        let lock_file = match open_lock_file(&lock_path(path)) {
+            Ok(file) => file,
             Err(e) => {
-                tracing::warn!("[unified_log] failed to open log file: {e}");
-                None
+                tracing::warn!("[unified_log] initial trim: cannot open lock file: {e}");
+                health.trim_errors.fetch_add(1, Ordering::Relaxed);
+                return file_size(path);
             }
+        };
+        let mut guard = LockGuard::new(lock_file);
+        if try_lock_with_timeout(guard.file(), lock_timeout).is_err() {
+            tracing::warn!("[unified_log] initial trim: could not acquire the log lock");
+            health.trim_errors.fetch_add(1, Ordering::Relaxed);
+            return file_size(path);
         }
+        let trim_ok = trim_attempt(path);
+        if !trim_ok {
+            health.trim_errors.fetch_add(1, Ordering::Relaxed);
+        }
+        let size = file_size(path);
+        if guard.unlock().is_err() && trim_ok {
+            // The trim itself succeeded; only the unlock surface failed.
+            // Count it as a trim error (initial open never counts write
+            // errors) and keep the successful trim bookkeeping.
+            health.trim_errors.fetch_add(1, Ordering::Relaxed);
+        }
+        size
     }
 
     /// Write one coalesced batch to the file, flushing to disk when the batch
-    /// carried a `Flush` command. Trims afterwards if the size budget was
-    /// crossed. Returns whether the explicit flush (if any) succeeded.
+    /// carried a `Flush` command, then trimming if the size budget was crossed.
+    ///
+    /// The batch is the unit of cross-process exclusion: it opens the sidecar
+    /// lock itself, opens a fresh append handle **under the lock**, writes,
+    /// flushes, trims, then unlocks and drops the handle. A trim by another
+    /// qidi process therefore cannot interleave with this write, and a handle
+    /// replaced by such a trim is never used for a later batch.
+    ///
+    /// Returns whether every requested step succeeded. A failed trim alone
+    /// does not fail the batch: it counts `trim_errors` and backs off, because
+    /// the bytes are on the same on-disk file either way.
     fn write_batch(&mut self, buf: &[u8], need_flush: bool) -> bool {
-        // Degraded (a trim replaced the file and the reopen failed): try
-        // exactly one reopen per batch. Retrying per append would spin on a
-        // persistently broken path; discarding the batch is the fail-closed
-        // choice -- the old handle is gone and must not be written through.
-        if self.file.is_none() && !self.try_reopen() {
-            if !buf.is_empty() {
+        // 1. Fresh sidecar handle for this batch only.
+        let lock_file = match open_lock_file(&lock_path(&self.path)) {
+            Ok(file) => file,
+            Err(e) => {
+                tracing::warn!("[unified_log] failed to open log lock file: {e}");
                 self.health.write_errors.fetch_add(1, Ordering::Relaxed);
+                return false;
             }
+        };
+        let mut guard = LockGuard::new(lock_file);
+
+        // 2. Exclusive cross-process lock with a bounded wait.
+        if try_lock_with_timeout(guard.file(), self.lock_timeout).is_err() {
+            tracing::warn!(
+                "[unified_log] timed out after {:?} waiting for the log lock",
+                self.lock_timeout
+            );
+            self.health.write_errors.fetch_add(1, Ordering::Relaxed);
             return false;
         }
 
-        let mut ok = true;
-        if !buf.is_empty() {
-            match self.file.as_mut() {
-                Some(file) => match file.write_all(buf) {
-                    Ok(()) => {
-                        self.written += buf.len() as u64;
-                        self.health
-                            .written_bytes
-                            .fetch_add(buf.len() as u64, Ordering::Relaxed);
-                    }
-                    Err(e) => {
-                        self.health.write_errors.fetch_add(1, Ordering::Relaxed);
-                        tracing::warn!("[unified_log] write failed: {e}");
-                        return false;
-                    }
-                },
-                // Unreachable after the reopen above; treated as a write
-                // failure rather than a panic on the writer thread.
-                None => {
-                    self.health.write_errors.fetch_add(1, Ordering::Relaxed);
-                    return false;
-                }
-            }
-        }
-
-        if need_flush {
-            match self.file.as_mut().map(|file| file.flush()) {
-                Some(Ok(())) => {}
-                Some(Err(_)) | None => {
-                    self.health.write_errors.fetch_add(1, Ordering::Relaxed);
-                    ok = false;
-                }
-            }
-        }
-
-        if self.written >= self.next_trim_at {
-            self.trim_now();
-        }
-        ok
-    }
-
-    /// Trim on the writer thread -- never while any producer-visible lock is
-    /// held, and never on a caller's stack.
-    fn trim_now(&mut self) {
-        if let Some(file) = self.file.as_mut() {
-            let _ = file.flush();
-        }
-        if !trim_file(&self.path) {
-            self.health.trim_errors.fetch_add(1, Ordering::Relaxed);
-            // The trim failed before replacing anything (on Windows
-            // `replace_path` restores the original), so the current handle
-            // still points at the live file and stays usable.
-            self.written = file_size(&self.path);
-            self.next_trim_at = self.written + self.max_size;
-            return;
-        }
-        // `trim_file` returned `true`: the file on disk may have been
-        // replaced by a rename, so the handle held before the trim can point
-        // at a renamed/unlinked file. Always reopen; on failure the writer
-        // goes degraded with no handle at all.
-        let _ = self.try_reopen();
-    }
-
-    /// Drop the current handle and reopen `path`.
-    ///
-    /// The handle is dropped *before* the open so a failed reopen can never
-    /// leave a stale handle in place. On failure the core enters the degraded
-    /// state (no handle, `written == 0`), counts a `trim_error`, and warns
-    /// once per episode; on success it counts nothing, restores `written` /
-    /// `next_trim_at` from the on-disk size, and warns once if it was
-    /// degraded.
-    fn try_reopen(&mut self) -> bool {
-        self.file = None;
-        #[cfg(test)]
-        let injected_failure = std::mem::replace(&mut self.fail_next_reopen, false);
-        let opened = {
-            #[cfg(test)]
-            if injected_failure {
-                Err(std::io::Error::other("injected reopen failure"))
-            } else {
-                open_append(&self.path)
-            }
-            #[cfg(not(test))]
-            open_append(&self.path)
-        };
-        match opened {
-            Ok(file) => {
-                self.file = Some(file);
-                self.written = file_size(&self.path);
-                self.next_trim_at = self.written + self.max_size;
-                if self.degraded {
-                    self.degraded = false;
-                    tracing::warn!(
-                        "[unified_log] writer recovered after reopen failure: \
-                         reopened {} (written={} write_errors={} trim_errors={})",
-                        self.path.display(),
-                        self.written,
-                        self.health.write_errors.load(Ordering::Relaxed),
-                        self.health.trim_errors.load(Ordering::Relaxed),
-                    );
-                }
-                true
-            }
+        // 3. Fresh append handle, under the lock, for this batch only.
+        let mut file = match open_append(&self.path) {
+            Ok(file) => file,
             Err(e) => {
-                self.health.trim_errors.fetch_add(1, Ordering::Relaxed);
-                // No handle: nothing is buffered, so the size gauges restart
-                // from zero once a reopen succeeds.
-                self.written = 0;
-                self.next_trim_at = self.max_size;
-                if !self.degraded {
-                    self.degraded = true;
-                    tracing::warn!(
-                        "[unified_log] reopen after trim failed; unified log writer is \
-                         degraded and will drop batches until it can reopen {}: {e}",
-                        self.path.display()
-                    );
-                }
-                false
+                tracing::warn!("[unified_log] failed to open log file: {e}");
+                self.health.write_errors.fetch_add(1, Ordering::Relaxed);
+                return false;
             }
+        };
+
+        // 4. Bytes first; a failed write fails the batch before any flush.
+        if !buf.is_empty() {
+            if let Err(e) = write_attempt(&mut file, buf) {
+                tracing::warn!("[unified_log] write failed: {e}");
+                self.health.write_errors.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
+            // Counted before any flush: these bytes are on their way to disk
+            // even if the flush below fails.
+            let len = buf.len() as u64;
+            self.written += len;
+            self.health.written_bytes.fetch_add(len, Ordering::Relaxed);
         }
+
+        // 5. Caller-requested flush.
+        let mut flushed = false;
+        if need_flush {
+            if let Err(e) = flush_attempt(&mut file) {
+                tracing::warn!("[unified_log] flush failed: {e}");
+                self.health.write_errors.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
+            flushed = true;
+        }
+
+        // 6. Flush before trimming, even when the caller asked for no flush.
+        if self.written >= self.next_trim_at {
+            if !flushed && let Err(e) = flush_attempt(&mut file) {
+                tracing::warn!("[unified_log] pre-trim flush failed, skipping trim: {e}");
+                self.health.write_errors.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
+
+            // 7. Trim under the lock. A failed trim backs off instead of
+            // failing the batch; `unlock` below still decides the result.
+            if trim_attempt(&self.path) {
+                self.written = file_size(&self.path);
+            } else {
+                self.health.trim_errors.fetch_add(1, Ordering::Relaxed);
+            }
+            self.next_trim_at = self.written + self.max_size;
+        }
+
+        // 8. Explicit unlock decides the success path. A failed unlock counts
+        // a write_error and fails the batch; the OS lock is still released
+        // when the local handle drops and the next batch opens a fresh one.
+        if let Err(e) = guard.unlock() {
+            tracing::warn!("[unified_log] failed to unlock log lock file: {e}");
+            self.health.write_errors.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
+        true
     }
 }
 

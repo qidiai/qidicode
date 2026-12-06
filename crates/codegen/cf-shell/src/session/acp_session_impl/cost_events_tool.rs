@@ -62,6 +62,14 @@ pub(in super::super) fn denial_code_for_tool_loop(
 /// key set; `tool_stage` selects the phase. `receipt` is the completed
 /// stage's tool output (hashed) or the denied stage's denial reason (hashed);
 /// `duration_ms` is completed-only and `denial_code` denied-only.
+///
+/// Phase 0 raw-vs-model-visible measurement rides the same closed key set:
+/// `raw_bytes` / `raw_tokens_estimated` / `raw_measurement_source` /
+/// `model_visible_bytes` / `model_visible_tokens_estimated` / `saved_bytes` /
+/// `terminal_capture` / `reducer_decision` / `fallback_reason` / `evidence_id`.
+/// Everything typed rides the single `measurement` argument; non-completed
+/// stages pass `None` so the key set never drifts and the typed annotations can
+/// never be an arbitrary string.
 #[allow(clippy::too_many_arguments)]
 fn tool_stage_event(
     session_id: &str,
@@ -73,6 +81,7 @@ fn tool_stage_event(
     duration_ms: Option<u64>,
     receipt: Option<&[u8]>,
     denial_code: Option<&str>,
+    measurement: Option<&ToolResultMeasurement>,
     sequence: u64,
     interaction_round_id: Option<&str>,
     parent_request_id: Option<&str>,
@@ -83,6 +92,22 @@ fn tool_stage_event(
     // linking this stage to a round, so no event is emitted at all.
     let interaction_round_id = interaction_round_id?;
     let parent_request_id = parent_request_id?;
+    let raw_bytes = measurement.and_then(|m| m.raw_bytes);
+    let stage_evidence = measurement.map(|m| &m.stage_evidence);
+    let terminal_capture = measurement
+        .and_then(|m| m.terminal_capture.as_ref())
+        .map(|capture| {
+            // Hashes/counts/booleans only — never captured text or error
+            // window previews.
+            serde_json::json!({
+                "capture_hash": capture.capture_hash,
+                "capture_bytes": capture.capture_bytes,
+                "capture_complete": capture.capture_complete,
+                "retained_bytes": capture.retained_bytes,
+                "omitted_ranges_count": capture.omitted_ranges_count,
+                "evidence_incomplete": capture.evidence_incomplete,
+            })
+        });
     Some(serde_json::json!({
         "event": DETAIL_EVENT,
         "schema_version": 1,
@@ -107,11 +132,26 @@ fn tool_stage_event(
         "tool_name": tool_name,
         "receipt_hash": receipt.map(|receipt| format!("{:x}", Sha256::digest(receipt))),
         "denial_code": denial_code,
+        "raw_bytes": raw_bytes,
+        "raw_tokens_estimated": raw_bytes.map(|raw| super::raw_tokens_estimate(raw)),
+        "raw_measurement_source": measurement.map(|m| m.raw_measurement_source.as_str()),
+        "model_visible_bytes": measurement.map(|m| m.model_visible_bytes),
+        "model_visible_tokens_estimated": measurement.map(|m| m.model_visible_tokens),
+        "saved_bytes": measurement.and_then(|m| m.saved_bytes()),
+        "terminal_capture": terminal_capture,
+        "reducer_decision": stage_evidence
+            .and_then(|e| e.reducer_decision)
+            .map(ReducerDecision::as_str),
+        "fallback_reason": stage_evidence
+            .and_then(|e| e.fallback_reason)
+            .map(ToolFallbackReason::as_str),
+        "evidence_id": stage_evidence.and_then(|e| e.evidence_id.as_deref()),
     }))
 }
 
 /// `completed` stage: one real tool dispatch finished. Only the receipt hash
-/// is retained.
+/// is retained; the raw-vs-model-visible measurement fields carry the Phase 0
+/// ledger for this dispatch.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn tool_detail_event(
     session_id: &str,
@@ -121,6 +161,7 @@ pub(super) fn tool_detail_event(
     outcome: CostOutcome,
     duration_ms: u64,
     receipt: &[u8],
+    measurement: Option<&ToolResultMeasurement>,
     sequence: u64,
     interaction_round_id: Option<&str>,
     parent_request_id: Option<&str>,
@@ -135,6 +176,7 @@ pub(super) fn tool_detail_event(
         Some(duration_ms),
         Some(receipt),
         None,
+        measurement,
         sequence,
         interaction_round_id,
         parent_request_id,
@@ -161,6 +203,7 @@ pub(super) fn tool_proposed_event(
         tool_name,
         ToolStage::Proposed,
         CostOutcome::Ok,
+        None,
         None,
         None,
         None,
@@ -195,6 +238,7 @@ pub(super) fn tool_denied_event(
         None,
         Some(reason.as_bytes()),
         Some(denial_code),
+        None,
         sequence,
         interaction_round_id,
         parent_request_id,
@@ -234,6 +278,10 @@ fn tool_event_attribution_present(
 /// The remaining arguments are the aggregator feed: they ride the same
 /// attribution and task-id guards as the event itself, so a skipped event is
 /// never counted by the aggregate (the two stay reconcilable).
+///
+/// Returns `true` exactly when the event was recorded (stage counted + log
+/// line emitted), so callers that add further aggregate families (duration,
+/// result measurement) gate them on the same decision.
 #[allow(clippy::too_many_arguments)]
 fn log_tool_event(
     session_id: &str,
@@ -246,7 +294,7 @@ fn log_tool_event(
     denial_code: Option<&str>,
     interaction_round_id: Option<&str>,
     sequence: u64,
-) {
+) -> bool {
     let Some(event) = event else {
         tracing::warn!(
             session_id,
@@ -254,16 +302,11 @@ fn log_tool_event(
             tool_name,
             "skipping tool cost detail: current task id unavailable"
         );
-        return;
+        return false;
     };
-    aggregator.record_tool_stage(
-        stage,
-        outcome,
-        denial_code,
-        interaction_round_id,
-        sequence,
-    );
+    aggregator.record_tool_stage(stage, outcome, denial_code, interaction_round_id, sequence);
     cf_telemetry::unified_log::info(DETAIL_EVENT, Some(session_id), Some(event));
+    true
 }
 
 /// Emit the `proposed` stage: the model just produced this tool call, before
@@ -383,7 +426,8 @@ pub(in super::super) fn emit_tool_denied(
 /// with null association fields.
 ///
 /// `aggregator` is this actor's in-memory [`SessionCostAggregator`]; the
-/// completed-stage count and the success-rate numerator come from here.
+/// completed-stage count, the success-rate numerator, the raw-vs-model-visible
+/// ledger and the duration shape all come from here.
 #[allow(clippy::too_many_arguments)]
 pub(in super::super) fn emit_tool_detail(
     session_id: &str,
@@ -393,6 +437,7 @@ pub(in super::super) fn emit_tool_detail(
     outcome: CostOutcome,
     duration_ms: u64,
     receipt: &[u8],
+    measurement: ToolResultMeasurement,
     interaction_round_id: Option<&str>,
     parent_request_id: Option<&str>,
     aggregator: &super::SessionCostAggregator,
@@ -407,7 +452,7 @@ pub(in super::super) fn emit_tool_detail(
         return;
     }
     let sequence = next_sequence();
-    log_tool_event(
+    let recorded = log_tool_event(
         session_id,
         tool_call_id,
         tool_name,
@@ -419,6 +464,7 @@ pub(in super::super) fn emit_tool_detail(
             outcome,
             duration_ms,
             receipt,
+            Some(&measurement),
             sequence,
             interaction_round_id,
             parent_request_id,
@@ -430,6 +476,15 @@ pub(in super::super) fn emit_tool_detail(
         interaction_round_id,
         sequence,
     );
+    // Duration shape and the raw-vs-model-visible ledger ride the same dispatch
+    // as the completed-stage counter, so the aggregate and the point events
+    // stay one accounting path — including the skip: when the event could not
+    // be built (e.g. no task id) the dispatch is not counted here either, so
+    // the aggregate never diverges from the unified log.
+    if recorded {
+        aggregator.record_tool_duration(duration_ms, sequence);
+        aggregator.record_tool_result_measurement(&measurement, sequence);
+    }
 }
 
 #[cfg(test)]

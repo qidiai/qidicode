@@ -32,25 +32,32 @@ fn sorted_keys(event: &serde_json::Value) -> Vec<&str> {
 
 #[test]
 fn event_ids_use_request_phase_and_sequence() {
-    let detail =
-        sampler_detail_event("s", Some("t"), "r", CostOutcome::Ok, Some(&usage()), None, None, 7)
-            .unwrap();
+    let detail = sampler_detail_event(
+        "s",
+        Some("t"),
+        "r",
+        CostOutcome::Ok,
+        Some(&usage()),
+        None,
+        None,
+        7,
+    )
+    .unwrap();
     assert_eq!(detail["event_id"], "req:r:sampler:7");
     assert_eq!(detail["event"], DETAIL_EVENT);
     assert_eq!(detail["msg"], serde_json::Value::Null);
     assert_eq!(DETAIL_EVENT, "harness.task.cost.detail");
 
-    let metrics =
-        sampler_metrics_event(
-            "s",
-            Some("t"),
-            "r",
-            &InferenceLatencyStats::default(),
-            None,
-            None,
-            9,
-        )
-        .unwrap();
+    let metrics = sampler_metrics_event(
+        "s",
+        Some("t"),
+        "r",
+        &InferenceLatencyStats::default(),
+        None,
+        None,
+        9,
+    )
+    .unwrap();
     assert_eq!(metrics["event_id"], "metrics:r:9");
     assert_eq!(metrics["event"], METRICS_EVENT);
     assert_eq!(METRICS_EVENT, "harness.task.cost.sampler_metrics");
@@ -70,9 +77,17 @@ fn sequence_is_monotonic_and_unique() {
 
 #[test]
 fn provider_usage_is_mapped_without_reasoning_tokens() {
-    let event =
-        sampler_detail_event("s", Some("t"), "r", CostOutcome::Ok, Some(&usage()), None, None, 1)
-            .unwrap();
+    let event = sampler_detail_event(
+        "s",
+        Some("t"),
+        "r",
+        CostOutcome::Ok,
+        Some(&usage()),
+        None,
+        None,
+        1,
+    )
+    .unwrap();
     assert_eq!(event["usage_source"], "provider");
     assert_eq!(
         event["request_usage"],
@@ -87,17 +102,8 @@ fn provider_usage_is_mapped_without_reasoning_tokens() {
 
 #[test]
 fn missing_usage_and_ttft_remain_null() {
-    let detail = sampler_detail_event(
-        "s",
-        Some("t"),
-        "r",
-        CostOutcome::Error,
-        None,
-        None,
-        None,
-        1,
-    )
-    .unwrap();
+    let detail =
+        sampler_detail_event("s", Some("t"), "r", CostOutcome::Error, None, None, None, 1).unwrap();
     assert_eq!(detail["usage_source"], serde_json::Value::Null);
     assert_eq!(
         detail["request_usage"],
@@ -130,17 +136,19 @@ fn missing_usage_and_ttft_remain_null() {
 
 #[test]
 fn missing_task_id_is_never_synthesized() {
-    assert!(sampler_detail_event(
-        "session-only",
-        None,
-        "r",
-        CostOutcome::Ok,
-        None,
-        None,
-        None,
-        1
-    )
-    .is_none());
+    assert!(
+        sampler_detail_event(
+            "session-only",
+            None,
+            "r",
+            CostOutcome::Ok,
+            None,
+            None,
+            None,
+            1
+        )
+        .is_none()
+    );
     assert!(
         sampler_metrics_event(
             "session-only",
@@ -162,6 +170,7 @@ fn missing_task_id_is_never_synthesized() {
             CostOutcome::Ok,
             3,
             b"receipt",
+            None,
             4,
             Some("round:req-1"),
             Some("req-1"),
@@ -188,9 +197,17 @@ fn current_task_id_handles_absent_and_poisoned_state() {
 
 #[test]
 fn events_contain_only_cost_metadata() {
-    let detail =
-        sampler_detail_event("s", Some("t"), "r", CostOutcome::Ok, Some(&usage()), None, None, 1)
-            .unwrap();
+    let detail = sampler_detail_event(
+        "s",
+        Some("t"),
+        "r",
+        CostOutcome::Ok,
+        Some(&usage()),
+        None,
+        None,
+        1,
+    )
+    .unwrap();
     assert_eq!(
         sorted_keys(&detail),
         vec![

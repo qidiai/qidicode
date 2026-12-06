@@ -30,9 +30,9 @@ use cf_sampling_types::conversation::TokenUsage;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::CostOutcome;
 use super::cost_events_progress::ProgressKind;
 use super::cost_events_tool::ToolStage;
-use super::CostOutcome;
 
 /// Closed denial-code vocabulary. The tool layer already maps every denial
 /// onto one of these constants; the aggregator re-checks the set so a
@@ -101,7 +101,7 @@ pub(crate) struct TokenUsageSummary {
     pub usage_source: String,
 }
 
-/// Inference attempt counters and TTFB latency shape.
+/// Inference attempt counters and TTFB/TTLB latency shape.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct InferenceSummary {
     /// Sum of sampler-metrics `attempts_total` (retries included).
@@ -110,6 +110,49 @@ pub(crate) struct InferenceSummary {
     pub ttfb_ms_p50: u64,
     /// Peak TTFB sample; 0 when none were seen.
     pub ttfb_ms_max: u64,
+    /// Nearest-rank p50 of retained TTLB (time-to-last-byte) samples; 0 when
+    /// none were seen.
+    pub ttlb_ms_p50: u64,
+    /// Peak TTLB sample; 0 when none were seen.
+    pub ttlb_ms_max: u64,
+}
+
+/// Tool dispatch duration shape (completed-stage `duration_ms`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct ToolDurationSummary {
+    /// Sum of completed-stage durations.
+    pub total_ms: u64,
+    /// Nearest-rank p50 of retained durations; 0 when none were seen.
+    pub p50_ms: u64,
+    /// Peak duration; 0 when none were seen.
+    pub max_ms: u64,
+}
+
+/// Raw-vs-model-visible ledger for tool results (Phase 0).
+///
+/// `raw_bytes` sums only over dispatches that actually carried a raw
+/// measurement; `raw_measured_count` is how many those were, so a reader can
+/// tell an honest "no raw data" from a genuine zero. `model_visible_*` is the
+/// dispatch-time caliber (the tool's own `prompt_text`); `final_model_visible_*`
+/// is the authoritative caliber recorded after the bridge transformations in
+/// `handle_bridge_tool_success`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct ToolResultSummary {
+    /// Sum of measured raw bytes; 0 when nothing was measured.
+    pub raw_bytes: u64,
+    /// Number of completed dispatches that carried a raw measurement.
+    pub raw_measured_count: u64,
+    /// Sum of dispatch-time model-visible bytes.
+    pub model_visible_bytes: u64,
+    /// Sum of dispatch-time model-visible token estimates.
+    pub model_visible_tokens: u64,
+    /// Sum of `raw.saturating_sub(model_visible)` where raw was known.
+    pub saved_bytes: u64,
+    /// Sum of final (post-bridge) model-visible bytes; 0 until a final record
+    /// lands, which is distinct from "the bridge added nothing".
+    pub final_model_visible_bytes: u64,
+    /// Sum of final (post-bridge) model-visible token estimates.
+    pub final_model_visible_tokens: u64,
 }
 
 /// Histogram of progress signals that are evidence of forward motion.
@@ -157,6 +200,10 @@ pub(crate) struct SessionCostSummary {
     pub compaction_count: u64,
     /// Evidence-of-progress histogram.
     pub verified_progress: VerifiedProgressSummary,
+    /// Raw-vs-model-visible tool-result ledger (Phase 0).
+    pub tool_result: ToolResultSummary,
+    /// Tool dispatch duration shape.
+    pub tool_duration: ToolDurationSummary,
     /// Lowest sequence observed across all recorded events; 0 when none.
     pub sequence_min: u64,
     /// Highest sequence observed across all recorded events; 0 when none.
@@ -198,6 +245,22 @@ struct AggregateState {
     ttfb_samples: VecDeque<u64>,
     /// Monotone peak, tracked outside the window so eviction cannot lower it.
     ttfb_ms_max: u64,
+    /// Bounded rolling window for TTLB (time-to-last-byte) samples.
+    ttlb_samples: VecDeque<u64>,
+    /// Monotone TTLB peak.
+    ttlb_ms_max: u64,
+    /// Raw-vs-model-visible ledger counters.
+    tool_result_raw_bytes: u64,
+    tool_result_raw_measured_count: u64,
+    tool_result_model_visible_bytes: u64,
+    tool_result_model_visible_tokens: u64,
+    tool_result_saved_bytes: u64,
+    tool_result_final_model_visible_bytes: u64,
+    tool_result_final_model_visible_tokens: u64,
+    /// Tool duration shape.
+    tool_duration_total_ms: u64,
+    tool_duration_samples: VecDeque<u64>,
+    tool_duration_max_ms: u64,
     rework_count: u64,
     compaction_count: u64,
     verification_passed: u64,
@@ -207,6 +270,18 @@ struct AggregateState {
     /// distinguished from a genuine sequence value of 0.
     sequence_min: Option<u64>,
     sequence_max: Option<u64>,
+}
+
+/// Nearest-rank p50 over a bounded sample window (shared by TTFB / TTLB /
+/// tool-duration shape). Empty window reads as 0.
+fn nearest_rank_p50(samples: &VecDeque<u64>) -> u64 {
+    if samples.is_empty() {
+        return 0;
+    }
+    let mut sorted: Vec<u64> = samples.iter().copied().collect();
+    sorted.sort_unstable();
+    let rank = (sorted.len() + 1) / 2;
+    sorted[rank - 1]
 }
 
 impl AggregateState {
@@ -228,13 +303,15 @@ impl AggregateState {
     /// no float rounding can index outside the slice. For even `n` this picks
     /// the lower median, which is the documented nearest-rank behaviour.
     fn ttfb_p50(&self) -> u64 {
-        if self.ttfb_samples.is_empty() {
-            return 0;
-        }
-        let mut samples: Vec<u64> = self.ttfb_samples.iter().copied().collect();
-        samples.sort_unstable();
-        let rank = (samples.len() + 1) / 2;
-        samples[rank - 1]
+        nearest_rank_p50(&self.ttfb_samples)
+    }
+
+    fn ttlb_p50(&self) -> u64 {
+        nearest_rank_p50(&self.ttlb_samples)
+    }
+
+    fn tool_duration_p50(&self) -> u64 {
+        nearest_rank_p50(&self.tool_duration_samples)
     }
 
     /// Freeze the counters into the wire struct. `&self`: reports never mutate.
@@ -275,6 +352,8 @@ impl AggregateState {
                 attempts_total: self.attempts_total,
                 ttfb_ms_p50: self.ttfb_p50(),
                 ttfb_ms_max: self.ttfb_ms_max,
+                ttlb_ms_p50: self.ttlb_p50(),
+                ttlb_ms_max: self.ttlb_ms_max,
             },
             rework_count: self.rework_count,
             compaction_count: self.compaction_count,
@@ -282,6 +361,20 @@ impl AggregateState {
                 verification_passed: self.verification_passed,
                 artifact_write: self.artifact_write,
                 novel_receipt: self.novel_receipt,
+            },
+            tool_result: ToolResultSummary {
+                raw_bytes: self.tool_result_raw_bytes,
+                raw_measured_count: self.tool_result_raw_measured_count,
+                model_visible_bytes: self.tool_result_model_visible_bytes,
+                model_visible_tokens: self.tool_result_model_visible_tokens,
+                saved_bytes: self.tool_result_saved_bytes,
+                final_model_visible_bytes: self.tool_result_final_model_visible_bytes,
+                final_model_visible_tokens: self.tool_result_final_model_visible_tokens,
+            },
+            tool_duration: ToolDurationSummary {
+                total_ms: self.tool_duration_total_ms,
+                p50_ms: self.tool_duration_p50(),
+                max_ms: self.tool_duration_max_ms,
             },
             sequence_min: self.sequence_min.unwrap_or(0),
             sequence_max: self.sequence_max.unwrap_or(0),
@@ -349,11 +442,14 @@ impl SessionCostAggregator {
         state.observe_sequence(sequence);
     }
 
-    /// Record one sampler `metrics` event (attempt count + optional TTFB).
+    /// Record one sampler `metrics` event (attempt count + optional TTFB and
+    /// TTLB). TTLB (time-to-last-byte) rides the same bounded window as TTFB so
+    /// the `/usage session` p50/max pair stays a rolling recent shape.
     pub(crate) fn record_sampler_metrics(
         &self,
         attempts_total: u32,
         time_to_first_token_ms: Option<u64>,
+        time_to_last_byte_ms: Option<u64>,
         sequence: u64,
     ) {
         let Some(mut state) = self.state() else {
@@ -368,6 +464,13 @@ impl SessionCostAggregator {
             }
             state.ttfb_samples.push_back(ttfb_ms);
             state.ttfb_ms_max = state.ttfb_ms_max.max(ttfb_ms);
+        }
+        if let Some(ttlb_ms) = time_to_last_byte_ms {
+            if state.ttlb_samples.len() >= TTFB_SAMPLE_CAP {
+                state.ttlb_samples.pop_front();
+            }
+            state.ttlb_samples.push_back(ttlb_ms);
+            state.ttlb_ms_max = state.ttlb_ms_max.max(ttlb_ms);
         }
         state.observe_sequence(sequence);
     }
@@ -418,6 +521,63 @@ impl SessionCostAggregator {
                 }
             }
         }
+        state.observe_sequence(sequence);
+    }
+
+    /// Record one completed dispatch's duration into the duration shape.
+    ///
+    /// Only completed-stage durations are counted; proposed/denied stages have
+    /// no duration by construction.
+    pub(crate) fn record_tool_duration(&self, duration_ms: u64, sequence: u64) {
+        let Some(mut state) = self.state() else {
+            return;
+        };
+        state.tool_duration_total_ms += duration_ms;
+        if state.tool_duration_samples.len() >= TTFB_SAMPLE_CAP {
+            state.tool_duration_samples.pop_front();
+        }
+        state.tool_duration_samples.push_back(duration_ms);
+        state.tool_duration_max_ms = state.tool_duration_max_ms.max(duration_ms);
+        state.observe_sequence(sequence);
+    }
+
+    /// Record one completed dispatch's raw-vs-model-visible ledger entry
+    /// (dispatch-time caliber). `raw_bytes == None` means the tool class cannot
+    /// produce a raw measurement; it is counted in `raw_measured_count = 0`
+    /// contribution and never fabricates a raw total.
+    pub(crate) fn record_tool_result_measurement(
+        &self,
+        measurement: &super::ToolResultMeasurement,
+        sequence: u64,
+    ) {
+        let Some(mut state) = self.state() else {
+            return;
+        };
+        if let Some(raw) = measurement.raw_bytes {
+            state.tool_result_raw_bytes += raw;
+            state.tool_result_raw_measured_count += 1;
+            state.tool_result_saved_bytes += raw.saturating_sub(measurement.model_visible_bytes);
+        }
+        state.tool_result_model_visible_bytes += measurement.model_visible_bytes;
+        state.tool_result_model_visible_tokens += measurement.model_visible_tokens;
+        state.observe_sequence(sequence);
+    }
+
+    /// Record the **final** model-visible measurement after the bridge
+    /// transformations in `handle_bridge_tool_success`. This is the
+    /// authoritative model-visible caliber; it is recorded separately from the
+    /// dispatch-time caliber so the two never double-count.
+    pub(crate) fn record_tool_result_final(
+        &self,
+        model_visible_bytes: u64,
+        model_visible_tokens: u64,
+        sequence: u64,
+    ) {
+        let Some(mut state) = self.state() else {
+            return;
+        };
+        state.tool_result_final_model_visible_bytes += model_visible_bytes;
+        state.tool_result_final_model_visible_tokens += model_visible_tokens;
         state.observe_sequence(sequence);
     }
 
@@ -530,7 +690,10 @@ pub(super) fn summary_event(
             "event_id".to_owned(),
             Value::String(format!("summary:{session_id}:{sequence}")),
         );
-        obj.insert("session_id".to_owned(), Value::String(session_id.to_owned()));
+        obj.insert(
+            "session_id".to_owned(),
+            Value::String(session_id.to_owned()),
+        );
         obj.insert("task_id".to_owned(), Value::String(task_id));
         obj.insert("sequence".to_owned(), Value::from(sequence));
         obj.insert("phase".to_owned(), Value::String("system".to_owned()));

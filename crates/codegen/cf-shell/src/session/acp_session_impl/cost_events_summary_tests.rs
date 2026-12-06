@@ -1,6 +1,9 @@
 use super::*;
 
-use super::super::{denial_code_for_tool_loop, emit_sampler_detail};
+use super::super::{
+    RawMeasurementSource, ToolResultMeasurement, ToolStageEvidence, denial_code_for_tool_loop,
+    emit_sampler_detail,
+};
 use crate::session::ToolLoop;
 use cf_chat_state::usage::{UsageLedger, UsageTotals};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,7 +37,7 @@ fn counts_rates_and_histograms_track_every_recorded_family() {
 
     // Attempts and TTFB are independent of tool outcomes, so keep them in the
     // same synthetic session to prove the aggregator families do not collide.
-    agg.record_sampler_metrics(2, Some(100), 3);
+    agg.record_sampler_metrics(2, Some(100), Some(200), 3);
 
     // A third explicit round arrives from a proposed tool stage, which is what
     // makes interaction_rounds == 2 for this fixture.
@@ -60,6 +63,34 @@ fn counts_rates_and_histograms_track_every_recorded_family() {
     // the denominator.
     agg.record_tool_stage(ToolStage::Completed, CostOutcome::Ok, None, None, 8);
     agg.record_tool_stage(ToolStage::Completed, CostOutcome::Error, None, None, 9);
+    // Phase 0 ledger: one bash dispatch with a raw measurement (9000 raw,
+    // 4000 model-visible → 5000 saved), one unmeasured read_file, plus a
+    // final (post-bridge) record and two duration samples.
+    agg.record_tool_result_measurement(
+        &ToolResultMeasurement {
+            raw_bytes: Some(9000),
+            raw_measurement_source: RawMeasurementSource::ToolOutputTotalBytes,
+            model_visible_bytes: 4000,
+            model_visible_tokens: 1200,
+            terminal_capture: None,
+            stage_evidence: ToolStageEvidence::default(),
+        },
+        16,
+    );
+    agg.record_tool_result_measurement(
+        &ToolResultMeasurement {
+            raw_bytes: None,
+            raw_measurement_source: RawMeasurementSource::Unavailable,
+            model_visible_bytes: 100,
+            model_visible_tokens: 30,
+            terminal_capture: None,
+            stage_evidence: ToolStageEvidence::default(),
+        },
+        17,
+    );
+    agg.record_tool_result_final(4200, 1300, 18);
+    agg.record_tool_duration(300, 19);
+    agg.record_tool_duration(600, 20);
     agg.record_progress(ProgressKind::VerificationPassed, 10);
     agg.record_progress(ProgressKind::ArtifactWrite, 11);
 
@@ -91,6 +122,18 @@ fn counts_rates_and_histograms_track_every_recorded_family() {
 
     assert_eq!(summary.inference.attempts_total, 2);
     assert_eq!(summary.inference.ttfb_ms_max, 100);
+    assert_eq!(summary.inference.ttlb_ms_max, 200);
+
+    assert_eq!(summary.tool_result.raw_bytes, 9000);
+    assert_eq!(summary.tool_result.raw_measured_count, 1);
+    assert_eq!(summary.tool_result.model_visible_bytes, 4100);
+    assert_eq!(summary.tool_result.model_visible_tokens, 1230);
+    assert_eq!(summary.tool_result.saved_bytes, 5000);
+    assert_eq!(summary.tool_result.final_model_visible_bytes, 4200);
+    assert_eq!(summary.tool_result.final_model_visible_tokens, 1300);
+    assert_eq!(summary.tool_duration.total_ms, 900);
+    assert_eq!(summary.tool_duration.max_ms, 600);
+    assert_eq!(summary.tool_duration.p50_ms, 300);
 
     assert_eq!(summary.rework_count, 2);
     assert_eq!(summary.compaction_count, 2);
@@ -102,7 +145,7 @@ fn counts_rates_and_histograms_track_every_recorded_family() {
     // Every record call consumed an explicit sequence, so min/max are the
     // literal first and last values rather than a wall-clock accident.
     assert_eq!(summary.sequence_min, 1);
-    assert_eq!(summary.sequence_max, 15);
+    assert_eq!(summary.sequence_max, 20);
 }
 
 #[test]
@@ -209,14 +252,16 @@ fn tool_success_rate_denominator_is_completed_stage_events() {
 #[test]
 fn ttfb_p50_is_nearest_rank_and_attempts_sum() {
     let agg = SessionCostAggregator::new();
-    agg.record_sampler_metrics(1, Some(300), 1);
-    agg.record_sampler_metrics(1, Some(100), 2);
-    agg.record_sampler_metrics(1, Some(200), 3);
+    agg.record_sampler_metrics(1, Some(300), Some(500), 1);
+    agg.record_sampler_metrics(1, Some(100), Some(200), 2);
+    agg.record_sampler_metrics(1, Some(200), Some(300), 3);
 
     let summary = agg.summary(0);
     assert_eq!(summary.inference.attempts_total, 3);
     assert_eq!(summary.inference.ttfb_ms_max, 300);
     assert_eq!(summary.inference.ttfb_ms_p50, 200);
+    assert_eq!(summary.inference.ttlb_ms_max, 500);
+    assert_eq!(summary.inference.ttlb_ms_p50, 300);
 
     let no_samples = SessionCostAggregator::new().summary(0);
     assert_eq!(no_samples.inference.ttfb_ms_p50, 0);
@@ -243,7 +288,7 @@ fn poisoned_lock_fails_open_without_panicking() {
     // Every writer must treat a poisoned lock as a dropped telemetry sample;
     // observability must never take down the session loop.
     agg.record_sampler_detail(None, CostOutcome::Ok, None, 1);
-    agg.record_sampler_metrics(1, Some(1), 2);
+    agg.record_sampler_metrics(1, Some(1), Some(1), 2);
     agg.record_tool_stage(ToolStage::Proposed, CostOutcome::Ok, None, None, 3);
     agg.record_progress(ProgressKind::ArtifactWrite, 4);
     agg.record_compaction(Some(1), 5);
@@ -287,8 +332,7 @@ fn ledger_reconciliation_matches_provider_totals_without_subagents() {
     // The ledger and provider summary must agree on the input+output caliber;
     // the wire total is intentionally a different, provider-reported number.
     assert_eq!(
-        summary.token_usage.provider_input_tokens
-            + summary.token_usage.provider_output_tokens,
+        summary.token_usage.provider_input_tokens + summary.token_usage.provider_output_tokens,
         ledger_total
     );
     assert_eq!(summary.token_usage.provider_wire_total_tokens, 2997);
@@ -323,8 +367,7 @@ fn ledger_reconciliation_reports_divergence_when_sampler_detail_is_skipped() {
 
     let summary = agg.summary(ledger_total);
     assert_eq!(
-        summary.token_usage.provider_input_tokens
-            + summary.token_usage.provider_output_tokens,
+        summary.token_usage.provider_input_tokens + summary.token_usage.provider_output_tokens,
         0
     );
     assert!(!summary.token_usage.provider_usage_present);
@@ -453,6 +496,8 @@ fn summary_event_key_set_is_closed() {
         "tool_calls_denied",
         "tool_calls_completed",
         "tool_success_rate",
+        "tool_result",
+        "tool_duration",
         "denial_codes",
         "token_usage",
         "inference",
@@ -528,7 +573,8 @@ fn summary_event_key_set_is_closed() {
             }),
             serde_json::Value::Array(items) => items.iter().any(leaks_provider_key),
             serde_json::Value::Object(map) => {
-                map.keys().any(|key| leaks_provider_key(&Value::String(key.to_string())))
+                map.keys()
+                    .any(|key| leaks_provider_key(&Value::String(key.to_string())))
                     || map.values().any(|item| leaks_provider_key(item))
             }
             _ => false,

@@ -1,4 +1,7 @@
 //! [`WorkspaceHandle`] -- public handle to a workspace instance.
+use cf_hunk_tracker::{HunkTrackerActor, HunkTrackerHandle, TrackingMode};
+use cf_tool_protocol::ToolServerStatusPayload;
+use cf_tool_protocol::turn_hook::TurnHookOutcome;
 use fastrace::future::FutureExt as _;
 use fastrace::local::LocalSpan;
 use prometheus::{
@@ -7,9 +10,6 @@ use prometheus::{
 };
 use std::path::PathBuf;
 use std::sync::Arc;
-use cf_hunk_tracker::{HunkTrackerActor, HunkTrackerHandle, TrackingMode};
-use cf_tool_protocol::ToolServerStatusPayload;
-use cf_tool_protocol::turn_hook::TurnHookOutcome;
 /// Default SIGTERM drain budget (ms); override via
 /// `QIDI_WORKSPACE_TERMINATION_GRACE_MS`. 45s fits under the K8s grace period.
 const DEFAULT_TERMINATION_GRACE_MS: u64 = 45_000;
@@ -527,25 +527,21 @@ impl WorkspaceHandle {
             (registry, errors)
         };
         let lsp: Option<Arc<dyn cf_tools::implementations::lsp::LspBackend>> = {
-            let sourced =
-                cf_tools::implementations::lsp::config::load_servers_with_plugins_sourced(
-                    &config.root_cwd,
-                    &[],
-                    &[],
-                    &[],
-                    &[],
-                );
-            let servers =
-                cf_tools::implementations::lsp::config::filter_project_lsp_when_untrusted(
-                    sourced,
-                    config.project_lsp_trusted,
-                );
+            let sourced = cf_tools::implementations::lsp::config::load_servers_with_plugins_sourced(
+                &config.root_cwd,
+                &[],
+                &[],
+                &[],
+                &[],
+            );
+            let servers = cf_tools::implementations::lsp::config::filter_project_lsp_when_untrusted(
+                sourced,
+                config.project_lsp_trusted,
+            );
             if servers.is_empty() {
                 None
             } else {
-                use cf_tools::implementations::lsp::{
-                    LspBackend, LspBackendAdapter, LspManager,
-                };
+                use cf_tools::implementations::lsp::{LspBackend, LspBackendAdapter, LspManager};
                 let mgr = Arc::new(tokio::sync::Mutex::new(LspManager::new(
                     servers,
                     config.root_cwd.clone(),
@@ -2512,27 +2508,26 @@ impl WorkspaceHandle {
         let session_id_owned = session_id.to_owned();
         let event_writer = self.shared.session_event_writer(session_id);
         let rt_handle = tokio::runtime::Handle::current();
-        let mcp_results: Vec<
-            Result<cf_mcp::servers::McpClient, cf_mcp::servers::McpError>,
-        > = tokio::task::spawn_blocking(move || {
-            use std::collections::HashMap;
-            use cf_mcp::oauth_config::McpOAuthConfigMap;
-            use cf_mcp::servers::{McpClientTimeoutOverrides, McpMetaConfigMap};
-            let overrides_map: HashMap<String, McpClientTimeoutOverrides> = HashMap::new();
-            let meta_config_map = McpMetaConfigMap::new();
-            let oauth_config_map = McpOAuthConfigMap::new();
-            rt_handle.block_on(cf_mcp::servers::start_mcp_servers(
-                configs,
-                Some(&session_id_owned),
-                &overrides_map,
-                &meta_config_map,
-                &oauth_config_map,
-                &event_writer,
-                cf_mcp::servers::OauthInteractivity::Interactive,
-            ))
-        })
-        .await
-        .map_err(|e| WorkspaceError::JoinError(e.to_string()))?;
+        let mcp_results: Vec<Result<cf_mcp::servers::McpClient, cf_mcp::servers::McpError>> =
+            tokio::task::spawn_blocking(move || {
+                use cf_mcp::oauth_config::McpOAuthConfigMap;
+                use cf_mcp::servers::{McpClientTimeoutOverrides, McpMetaConfigMap};
+                use std::collections::HashMap;
+                let overrides_map: HashMap<String, McpClientTimeoutOverrides> = HashMap::new();
+                let meta_config_map = McpMetaConfigMap::new();
+                let oauth_config_map = McpOAuthConfigMap::new();
+                rt_handle.block_on(cf_mcp::servers::start_mcp_servers(
+                    configs,
+                    Some(&session_id_owned),
+                    &overrides_map,
+                    &meta_config_map,
+                    &oauth_config_map,
+                    &event_writer,
+                    cf_mcp::servers::OauthInteractivity::Interactive,
+                ))
+            })
+            .await
+            .map_err(|e| WorkspaceError::JoinError(e.to_string()))?;
         let mcp_state = session.mcp_state.clone();
         let mut started = Vec::new();
         let mut failed = Vec::new();
@@ -2626,12 +2621,12 @@ impl WorkspaceHandle {
             "session MCP servers initialized"
         );
         if !started.is_empty() {
-            let _ =
-                self.shared
-                    .events
-                    .send(cf_workspace_types::WorkspaceEvent::ToolsChanged {
-                        session_id: session_id.to_owned(),
-                    });
+            let _ = self
+                .shared
+                .events
+                .send(cf_workspace_types::WorkspaceEvent::ToolsChanged {
+                    session_id: session_id.to_owned(),
+                });
         }
         Ok(McpStartResult { started, failed })
     }
@@ -3233,10 +3228,8 @@ impl WorkspaceHandle {
                         let payload =
                             serde_json::to_value(&event).unwrap_or(serde_json::Value::Null);
                         let frame = cf_tool_protocol::ToolNotificationFrame::custom(
-                            cf_tool_protocol::ToolId::new(
-                                crate::hub_ids::WORKSPACE_EVENTS_TOOL_ID,
-                            )
-                            .expect("constant tool id"),
+                            cf_tool_protocol::ToolId::new(crate::hub_ids::WORKSPACE_EVENTS_TOOL_ID)
+                                .expect("constant tool id"),
                             "workspace_event",
                             payload,
                         );
@@ -3506,9 +3499,7 @@ pub(crate) fn apply_background_task_notification(
 /// notifications aren't misattributed across sessions.
 pub(crate) async fn run_activity_feed(
     tracker: Arc<crate::activity::ActivityTracker>,
-    mut rx: tokio::sync::mpsc::UnboundedReceiver<
-        cf_tools::notification::types::ToolNotification,
-    >,
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<cf_tools::notification::types::ToolNotification>,
 ) {
     while let Some(notification) = rx.recv().await {
         apply_background_task_notification(&tracker, &notification);
@@ -4357,10 +4348,10 @@ pub(crate) mod tests {
     use crate::session::tool_config::test_support::{
         TestSessionContextFactory, baseline_config, tc,
     };
-    use std::sync::Arc;
     use cf_tools::registry::types::ToolServerConfig;
     use cf_tools::types::tool::ToolKind;
     use cf_workspace_types::WorkspaceEvent;
+    use std::sync::Arc;
 
     #[tokio::test]
     async fn workspace_lsp_backend_starts_only_on_first_dispatch() {
@@ -4370,10 +4361,17 @@ pub(crate) mod tests {
         let home = tempfile::tempdir().unwrap();
         let _env = crate::LockedTestEnv::lock().set("QIDI_HOME", home.path());
         let marker = root.path().join("lsp-started");
-        let script = root.path().join(if cfg!(windows) { "fake_lsp.cmd" } else { "fake_lsp.sh" });
+        let script = root.path().join(if cfg!(windows) {
+            "fake_lsp.cmd"
+        } else {
+            "fake_lsp.sh"
+        });
         let (command, args) = if cfg!(windows) {
-            std::fs::write(&script, "@echo off\r\necho started> \"%~1\"\r\nping -n 30 127.0.0.1 >nul\r\n")
-                .unwrap();
+            std::fs::write(
+                &script,
+                "@echo off\r\necho started> \"%~1\"\r\nping -n 30 127.0.0.1 >nul\r\n",
+            )
+            .unwrap();
             (
                 "cmd",
                 vec![
@@ -4413,10 +4411,17 @@ pub(crate) mod tests {
             factory,
         ))
         .expect("workspace with LSP config should construct");
-        let lsp = handle.shared.lsp.clone().expect("LSP backend should be present");
+        let lsp = handle
+            .shared
+            .lsp
+            .clone()
+            .expect("LSP backend should be present");
 
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        assert!(!marker.exists(), "constructing a workspace must not spawn its LSP server");
+        assert!(
+            !marker.exists(),
+            "constructing a workspace must not spawn its LSP server"
+        );
 
         let _ = lsp
             .dispatch(&LspToolInput {
@@ -4427,7 +4432,10 @@ pub(crate) mod tests {
                 query: Some("probe".into()),
             })
             .await;
-        assert!(marker.exists(), "first real LSP query should start the server");
+        assert!(
+            marker.exists(),
+            "first real LSP query should start the server"
+        );
     }
 
     /// Create a test workspace handle with a "main" session pre-created.
@@ -4534,16 +4542,14 @@ pub(crate) mod tests {
             &self,
             _ctx: cf_tool_runtime::ToolCallContext,
             _input: serde_json::Value,
-        ) -> Result<cf_tools::types::output::ToolOutput, cf_tool_runtime::ToolError>
-        {
+        ) -> Result<cf_tools::types::output::ToolOutput, cf_tool_runtime::ToolError> {
             let output = BASH_CCO_STUB_STDOUT.as_bytes();
             Ok(cf_tools::types::output::ToolOutput::Bash(
                 cf_tools::types::output::BashOutput {
                     output: output.to_vec(),
-                    output_for_prompt:
-                        cf_tools::types::output::BashOutput::make_output_for_prompt(
-                            BASH_CCO_STUB_STDOUT,
-                        ),
+                    output_for_prompt: cf_tools::types::output::BashOutput::make_output_for_prompt(
+                        BASH_CCO_STUB_STDOUT,
+                    ),
                     exit_code: 0,
                     command: format!("echo {BASH_CCO_STUB_STDOUT}"),
                     truncated: false,
@@ -4555,6 +4561,7 @@ pub(crate) mod tests {
                     total_bytes: output.len(),
                     output_delta: None,
                     was_bare_echo: false,
+                    capture: None,
                 },
             ))
         }
@@ -4589,8 +4596,8 @@ pub(crate) mod tests {
             Item = cf_tool_runtime::ToolStreamItem<cf_tool_runtime::TypedToolOutput>,
         > + Unpin,
     ) -> cf_tool_runtime::TypedToolOutput {
-        use futures::StreamExt;
         use cf_tool_runtime::ToolStreamItem;
+        use futures::StreamExt;
         while let Some(item) = stream.next().await {
             match item {
                 ToolStreamItem::Terminal(Ok(t)) => return t,

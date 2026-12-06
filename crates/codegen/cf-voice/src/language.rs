@@ -12,6 +12,11 @@
 //! accept `auto` (unlike TTS) — clients must send a concrete code. Use
 //! [`language_for_api`] to resolve a stored preference (including the client-only
 //! `auto` sentinel) before connecting.
+//!
+//! Local offline engines have a much narrower catalog: [`canonicalize_local_stt_language`]
+//! accepts only `zh` / `en` and rejects everything else (including `auto`).
+
+use crate::error::VoiceError;
 
 /// One supported STT language from the public API catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +178,28 @@ pub fn canonicalize_stt_language(value: Option<&str>) -> &'static str {
     STT_LANGUAGE_DEFAULT
 }
 
+/// Concrete language code to send on the local STT engine's `-l` argument.
+///
+/// Local engines only support Chinese and English. Unlike the remote
+/// [`canonicalize_stt_language`] fallback, an unsupported value is a hard
+/// configuration error rather than a silent `en` fallback: `auto` cannot be
+/// resolved offline, and silently transcribing in the wrong language is worse
+/// than asking the user to pick. `zh` / `en` are accepted case-insensitively
+/// and trimmed; `auto`, `yue`, blank, and unknown values are rejected.
+pub fn canonicalize_local_stt_language(value: Option<&str>) -> Result<&'static str, VoiceError> {
+    let raw = value.unwrap_or_default().trim();
+    if raw.eq_ignore_ascii_case("zh") {
+        return Ok("zh");
+    }
+    if raw.eq_ignore_ascii_case("en") {
+        return Ok("en");
+    }
+    Err(VoiceError::Config(format!(
+        "local voice STT supports only `zh` or `en` (configured {raw:?}); \
+         set [voice].language or use the remote backend"
+    )))
+}
+
 /// Concrete language code to send on the STT wire.
 ///
 /// Resolves [`STT_LANGUAGE_AUTO`] from the process locale; never returns `auto`.
@@ -307,5 +334,41 @@ mod tests {
         assert!(stt_language_by_code("EN").is_none());
         assert!(stt_language_by_code("auto").is_none());
         assert!(stt_language_by_code("zh").is_none());
+    }
+
+    #[test]
+    fn local_language_accepts_zh_and_en_only() {
+        assert_eq!(canonicalize_local_stt_language(Some("zh")).unwrap(), "zh");
+        assert_eq!(canonicalize_local_stt_language(Some("ZH")).unwrap(), "zh");
+        assert_eq!(
+            canonicalize_local_stt_language(Some("  zh ")).unwrap(),
+            "zh"
+        );
+        assert_eq!(canonicalize_local_stt_language(Some("en")).unwrap(), "en");
+        assert_eq!(canonicalize_local_stt_language(Some("EN")).unwrap(), "en");
+        assert_eq!(
+            canonicalize_local_stt_language(Some(" en\t")).unwrap(),
+            "en"
+        );
+    }
+
+    #[test]
+    fn local_language_rejects_auto_yue_unknown_blank() {
+        for bad in [
+            None,
+            Some(""),
+            Some("   "),
+            Some("auto"),
+            Some("AUTO"),
+            Some("yue"),
+            Some("zh-Hans"),
+            Some("ja"),
+        ] {
+            let err = canonicalize_local_stt_language(bad).unwrap_err();
+            assert!(
+                matches!(err, VoiceError::Config(_)),
+                "expected Config error for {bad:?}, got {err:?}"
+            );
+        }
     }
 }

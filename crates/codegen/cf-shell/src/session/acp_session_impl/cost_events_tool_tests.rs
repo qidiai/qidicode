@@ -49,6 +49,7 @@ fn tool_detail_without_interaction_round_is_dropped() {
             CostOutcome::Ok,
             1,
             b"receipt",
+            None,
             1,
             None,
             Some("req-1"),
@@ -65,6 +66,7 @@ fn tool_detail_without_interaction_round_is_dropped() {
         CostOutcome::Ok,
         1,
         b"receipt",
+        None,
         1,
         Some("round:req-1"),
         Some("req-1"),
@@ -88,6 +90,7 @@ fn tool_detail_without_parent_request_is_dropped() {
             CostOutcome::Ok,
             1,
             b"receipt",
+            None,
             1,
             Some("round:req-1"),
             None,
@@ -107,6 +110,7 @@ fn tool_detail_has_stable_schema_null_usage_duration_and_receipt_hash() {
         CostOutcome::Timeout,
         42,
         b"abc",
+        None,
         7,
         Some("round:req-1"),
         Some("req-1"),
@@ -127,6 +131,7 @@ fn tool_detail_has_stable_schema_null_usage_duration_and_receipt_hash() {
     assert_eq!(event["interaction_round_id"], "round:req-1");
     assert_eq!(event["parent_request_id"], "req-1");
     assert_eq!(event["denial_code"], serde_json::Value::Null);
+    assert_eq!(event["terminal_capture"], serde_json::Value::Null);
     assert_eq!(
         event["receipt_hash"],
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -166,6 +171,7 @@ fn same_request_tool_events_share_round_and_parent_request() {
         CostOutcome::Ok,
         1,
         b"receipt-1",
+        None,
         1,
         Some(&round),
         Some("req-abc"),
@@ -179,6 +185,7 @@ fn same_request_tool_events_share_round_and_parent_request() {
         CostOutcome::Timeout,
         2,
         b"receipt-2",
+        None,
         2,
         Some(&round),
         Some("req-abc"),
@@ -215,6 +222,7 @@ fn different_requests_get_different_rounds() {
         CostOutcome::Ok,
         1,
         b"a",
+        None,
         1,
         Some(&round_a),
         Some("req-a"),
@@ -228,6 +236,7 @@ fn different_requests_get_different_rounds() {
         CostOutcome::Ok,
         1,
         b"b",
+        None,
         2,
         Some(&round_b),
         Some("req-b"),
@@ -241,12 +250,28 @@ fn different_requests_get_different_rounds() {
     );
     assert_ne!(event_a["parent_request_id"], event_b["parent_request_id"]);
 
-    let sampler_a =
-        sampler_detail_event("s", Some("t"), "req-a", CostOutcome::Ok, None, None, None, 3)
-            .unwrap();
-    let sampler_b =
-        sampler_detail_event("s", Some("t"), "req-b", CostOutcome::Ok, None, None, None, 4)
-            .unwrap();
+    let sampler_a = sampler_detail_event(
+        "s",
+        Some("t"),
+        "req-a",
+        CostOutcome::Ok,
+        None,
+        None,
+        None,
+        3,
+    )
+    .unwrap();
+    let sampler_b = sampler_detail_event(
+        "s",
+        Some("t"),
+        "req-b",
+        CostOutcome::Ok,
+        None,
+        None,
+        None,
+        4,
+    )
+    .unwrap();
     assert_eq!(
         sampler_a["interaction_round_id"],
         event_a["interaction_round_id"]
@@ -268,6 +293,7 @@ fn tool_detail_hash_does_not_include_raw_receipt_text() {
         CostOutcome::Ok,
         1,
         receipt,
+        None,
         2,
         Some("round:req-1"),
         Some("req-1"),
@@ -416,6 +442,7 @@ fn tool_stage_events_share_one_key_set() {
         CostOutcome::Ok,
         3,
         b"receipt",
+        None,
         3,
         Some("round:r"),
         Some("r"),
@@ -427,20 +454,30 @@ fn tool_stage_events_share_one_key_set() {
         "duration_ms",
         "event",
         "event_id",
+        "evidence_id",
+        "fallback_reason",
         "interaction_round_id",
+        "model_visible_bytes",
+        "model_visible_tokens_estimated",
         "observation_id",
         "outcome",
         "parent_request_id",
         "phase",
+        "raw_bytes",
+        "raw_measurement_source",
+        "raw_tokens_estimated",
         "receipt_hash",
+        "reducer_decision",
         "request_id",
         "request_usage",
         "retry_index",
         "retry_of",
+        "saved_bytes",
         "schema_version",
         "sequence",
         "session_id",
         "task_id",
+        "terminal_capture",
         "tool_call_id",
         "tool_name",
         "tool_stage",
@@ -449,6 +486,79 @@ fn tool_stage_events_share_one_key_set() {
     for event in [&proposed, &denied, &completed] {
         assert_eq!(sorted_keys(event), expected);
     }
+    // Only the completed stage can carry capture evidence; proposed/denied
+    // have nothing to measure and stay null.
+    assert_eq!(proposed["terminal_capture"], serde_json::Value::Null);
+    assert_eq!(denied["terminal_capture"], serde_json::Value::Null);
+}
+
+/// The completed event's `terminal_capture` object is scalar-only evidence:
+/// hash, counts and booleans. There is no field that can carry captured text,
+/// omitted-range payloads or error-window previews.
+#[test]
+fn completed_terminal_capture_is_scalar_evidence_only() {
+    let measurement = ToolResultMeasurement {
+        raw_bytes: Some(12),
+        raw_measurement_source: RawMeasurementSource::ToolOutputTotalBytes,
+        model_visible_bytes: 12,
+        model_visible_tokens: 3,
+        terminal_capture: Some(TerminalCaptureMeasurement {
+            capture_hash: Some(
+                "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447".to_string(),
+            ),
+            capture_bytes: 12,
+            capture_complete: true,
+            retained_bytes: Some(12),
+            omitted_ranges_count: 1,
+            evidence_incomplete: false,
+        }),
+        stage_evidence: ToolStageEvidence::passthrough(),
+    };
+    let event = tool_detail_event(
+        "s",
+        Some("t"),
+        "call-1",
+        "bash",
+        CostOutcome::Ok,
+        1,
+        b"receipt",
+        Some(&measurement),
+        2,
+        Some("round:req-1"),
+        Some("req-1"),
+    )
+    .unwrap();
+    let capture = event["terminal_capture"]
+        .as_object()
+        .expect("completed capture must be an object");
+    let mut keys = capture.keys().map(String::as_str).collect::<Vec<_>>();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        vec![
+            "capture_bytes",
+            "capture_complete",
+            "capture_hash",
+            "evidence_incomplete",
+            "omitted_ranges_count",
+            "retained_bytes",
+        ]
+    );
+    for (key, value) in capture {
+        assert!(
+            value.is_string() || value.is_number() || value.is_boolean(),
+            "terminal_capture.{key} must stay scalar, got {value:?}"
+        );
+    }
+    assert_eq!(
+        capture["capture_hash"],
+        "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447"
+    );
+    assert_eq!(capture["capture_bytes"], 12);
+    assert_eq!(capture["capture_complete"], true);
+    assert_eq!(capture["retained_bytes"], 12);
+    assert_eq!(capture["omitted_ranges_count"], 1);
+    assert_eq!(capture["evidence_incomplete"], false);
 }
 
 /// proposed/denied fail closed on the same missing-context rule as
@@ -550,4 +660,85 @@ fn tool_loop_denial_codes_cover_every_variant() {
             "wrong mapping for {tool_loop:?}"
         );
     }
+}
+
+/// Regression guard: a completed dispatch whose task id is missing cannot be
+/// logged (`tool_detail_event` returns `None`), so the aggregate must not
+/// count it either. Pre-fix `emit_tool_detail` still called
+/// `record_tool_duration` / `record_tool_result_measurement` after the skip,
+/// so a dispatch absent from the unified log still moved the duration shape
+/// and the raw-vs-model-visible ledger.
+#[test]
+fn completed_dispatch_without_task_id_records_no_metrics() {
+    let measurement = ToolResultMeasurement {
+        raw_bytes: Some(900),
+        raw_measurement_source: RawMeasurementSource::ToolOutputTotalBytes,
+        model_visible_bytes: 400,
+        model_visible_tokens: 100,
+        terminal_capture: None,
+        stage_evidence: ToolStageEvidence::default(),
+    };
+
+    // task_id = None → the event build yields None → the dispatch is skipped.
+    let agg = SessionCostAggregator::new();
+    emit_tool_detail(
+        "s",
+        None,
+        "call-1",
+        "read_file",
+        CostOutcome::Ok,
+        42,
+        b"receipt",
+        measurement.clone(),
+        Some("round:req-1"),
+        Some("req-1"),
+        &agg,
+    );
+
+    let skipped = agg.summary(0);
+    assert_eq!(
+        skipped.tool_calls_completed, 0,
+        "a skipped completed stage must not be counted"
+    );
+    assert_eq!(
+        skipped.tool_duration.total_ms, 0,
+        "a skipped dispatch must not enter the duration shape"
+    );
+    assert_eq!(skipped.tool_duration.max_ms, 0);
+    assert_eq!(skipped.tool_duration.p50_ms, 0);
+    assert_eq!(
+        skipped.tool_result.model_visible_bytes, 0,
+        "a skipped dispatch must not enter the result ledger"
+    );
+    assert_eq!(skipped.tool_result.raw_measured_count, 0);
+    assert_eq!(skipped.tool_result.raw_bytes, 0);
+    assert_eq!(
+        skipped.sequence_max, 0,
+        "nothing reached the aggregator, so no sequence was observed"
+    );
+
+    // Control: the identical dispatch with a task id is recorded exactly once,
+    // so the zeroes above mean "skipped", not "the recorder is broken".
+    emit_tool_detail(
+        "s",
+        Some("t"),
+        "call-2",
+        "read_file",
+        CostOutcome::Ok,
+        42,
+        b"receipt",
+        measurement,
+        Some("round:req-1"),
+        Some("req-1"),
+        &agg,
+    );
+
+    let recorded = agg.summary(0);
+    assert_eq!(recorded.tool_calls_completed, 1);
+    assert_eq!(recorded.tool_duration.total_ms, 42);
+    assert_eq!(recorded.tool_duration.max_ms, 42);
+    assert_eq!(recorded.tool_result.raw_bytes, 900);
+    assert_eq!(recorded.tool_result.raw_measured_count, 1);
+    assert_eq!(recorded.tool_result.model_visible_bytes, 400);
+    assert_eq!(recorded.tool_result.model_visible_tokens, 100);
 }

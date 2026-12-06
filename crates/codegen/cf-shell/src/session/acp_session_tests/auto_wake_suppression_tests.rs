@@ -1,12 +1,12 @@
 #![allow(dead_code)]
 use super::support::*;
 use super::*;
-use cf_tools::reminders::task_completion::consumed_completion_ids;
-use cf_tools::types::output::{BashOutput, TextOutput, ToolOutput};
 use cf_tool_types::{
     KillTaskOutput, KillTaskResult, MultiTaskOutputResult, SubagentCompletedOutput,
     TaskOutputOutput, TaskOutputResult,
 };
+use cf_tools::reminders::task_completion::consumed_completion_ids;
+use cf_tools::types::output::{BashOutput, TextOutput, ToolOutput};
 fn input_with_origin(prompt_id: &str, origin: crate::session::PromptOrigin) -> InputItem {
     input_with_origin_rx(prompt_id, origin).0
 }
@@ -558,9 +558,26 @@ async fn unrelated_tool_output_does_not_consume() {
         total_bytes: 2,
         output_delta: None,
         was_bare_echo: false,
+        capture: None,
     };
     let out = ToolOutput::Bash(bash);
     assert!(consumed_completion_ids(&out).is_empty());
+}
+
+/// L2/L6 (audit): `emit_tool_result_final` records the post-bridge
+/// model-visible calibration and allocates its own sequence. The 2-byte bash
+/// output used throughout these fixtures must land as exactly 2 final bytes —
+/// no zero, no phantom extra record.
+#[tokio::test(flavor = "current_thread")]
+async fn final_measurement_records_two_byte_tool_output() {
+    let aggregator = super::cost_events::SessionCostAggregator::new();
+    super::cost_events::emit_tool_result_final("hi", &aggregator);
+
+    let summary = aggregator.summary(0);
+    assert_eq!(
+        summary.tool_result.final_model_visible_bytes, 2,
+        "the 2-byte fixture prompt text must be the final model-visible figure"
+    );
 }
 /// Fix 1, pending notifications — same task_id in `pending_notifications`
 /// must also be cleared by the sweep (both BashTaskCompleted and
@@ -1023,10 +1040,8 @@ impl cf_tools::computer::types::TerminalBackend for OneTaskTerminal {
     async fn run_background(
         &self,
         _: cf_tools::computer::types::TerminalRunRequest,
-    ) -> Result<
-        cf_tools::computer::types::BackgroundHandle,
-        cf_tools::computer::types::ComputerError,
-    > {
+    ) -> Result<cf_tools::computer::types::BackgroundHandle, cf_tools::computer::types::ComputerError>
+    {
         unimplemented!()
     }
     async fn get_task(&self, _: &str) -> Option<cf_tools::computer::types::TaskSnapshot> {

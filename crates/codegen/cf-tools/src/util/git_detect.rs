@@ -175,6 +175,7 @@ mod tests {
             total_bytes: raw.len(),
             output_delta: None,
             was_bare_echo: false,
+            capture: None,
         };
         // The same leaf `BashTool::run` assigns to `output_for_prompt`.
         bash.output_for_prompt =

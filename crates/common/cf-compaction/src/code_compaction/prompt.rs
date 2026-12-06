@@ -89,18 +89,42 @@ mod tests {
     fn summary_prompt_splices_context_section_inline() {
         let p = build_summary_prompt(Some("focus on auth"));
         assert!(p.contains("**User-provided context for this compaction:**\nfocus on auth"));
-        assert!(p.contains("1. Primary Request and Intent"));
-        assert!(p.contains("9. Optional Next Step"));
+        assert!(p.contains("1. Fixed Goal and Constraints"));
+        assert!(p.contains("6. Single Next Step"));
     }
 
     #[test]
     fn summary_prompt_without_context_has_no_context_header() {
         let p = build_summary_prompt(None);
         assert!(!p.contains("**User-provided context for this compaction:**"));
-        assert!(p.contains("6. All User Messages"));
+        assert!(p.contains("2. Confirmed Facts and Decisions"));
         // Current prompt: no separate analysis block, concise framing.
         assert!(p.contains("do NOT emit a separate analysis block"));
-        assert!(p.contains("faithful, concise summary"));
+        assert!(p.contains("faithful, concise six-section summary"));
+    }
+
+    #[test]
+    fn structured_prompt_has_six_fixed_sections() {
+        for p in [
+            build_summary_prompt(None),
+            build_summary_prompt(Some("focus")),
+        ] {
+            for heading in [
+                "1. Fixed Goal and Constraints",
+                "2. Confirmed Facts and Decisions",
+                "3. Dynamic State and Recent Actions",
+                "4. Checks, Errors, and Open Risks",
+                "5. Dead Ends and Do-Not-Repeat",
+                "6. Single Next Step",
+            ] {
+                assert!(p.contains(heading), "missing {heading}");
+            }
+            assert!(p.contains("<summary>...</summary>"));
+            assert!(p.contains("确认用户后再继续"));
+            assert!(!p.contains("All User Messages"));
+            assert!(!p.contains("Code Snippets"));
+            assert!(!p.contains("Files and Code Sections"));
+        }
     }
 
     #[test]
@@ -123,7 +147,7 @@ mod tests {
         assert_eq!(p, SELF_SUMMARIZATION_PROMPT);
         assert!(p.contains("<summary_request>"));
         // Must NOT carry the structured prompt's numbered sections.
-        assert!(!p.contains("1. Primary Request and Intent"));
+        assert!(!p.contains("1. Fixed Goal and Constraints"));
     }
 
     #[test]

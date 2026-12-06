@@ -641,9 +641,7 @@ impl SessionActor {
                     Err(err) => cf_mcp::servers::is_auth_rejection_message(&err.to_string()),
                     Ok(tool_result) => {
                         tool_result.output.is_error()
-                            && cf_mcp::servers::is_auth_rejection_message(
-                                &tool_result.prompt_text,
-                            )
+                            && cf_mcp::servers::is_auth_rejection_message(&tool_result.prompt_text)
                     }
                 };
                 if auth_rejected && self.reactive_managed_reauth(&server).await.is_ok() {
@@ -714,9 +712,7 @@ impl SessionActor {
                         )
                         .await;
                     deferred_followups.extend(err_followups);
-                    if self
-                        .hook_event_active(cf_hooks::event::HookEventName::PostToolUseFailure)
-                    {
+                    if self.hook_event_active(cf_hooks::event::HookEventName::PostToolUseFailure) {
                         let raw_input: serde_json::Value =
                             serde_json::from_str(&prepared.raw_arguments)
                                 .unwrap_or(serde_json::Value::Null);
@@ -823,15 +819,13 @@ impl SessionActor {
             } else {
                 (None, None)
             };
-            cf_telemetry::session_ctx::log_event(
-                cf_telemetry::events::ToolCallCompleted {
-                    tool_name: prepared.tool_name.clone(),
-                    outcome: tool_outcome,
-                    duration_ms,
-                    file_path: ext_file_path,
-                    parameters: ext_parameters,
-                },
-            );
+            cf_telemetry::session_ctx::log_event(cf_telemetry::events::ToolCallCompleted {
+                tool_name: prepared.tool_name.clone(),
+                outcome: tool_outcome,
+                duration_ms,
+                file_path: ext_file_path,
+                parameters: ext_parameters,
+            });
             tracing::info_span!(
                 "tool.execution", tool_name = % prepared.tool_name, tool_use_id = %
                 prepared.call_id, tool_input_size_bytes = prepared.raw_arguments.len() as
@@ -1112,8 +1106,7 @@ impl SessionActor {
             if let Some(registry) = hook_registry_snapshot {
                 let ctx = self.hook_run_ctx();
                 let pre_result =
-                    cf_hooks::dispatcher::dispatch_pre_tool_use(&registry, &envelope, &ctx)
-                        .await;
+                    cf_hooks::dispatcher::dispatch_pre_tool_use(&registry, &envelope, &ctx).await;
                 self.send_hook_execution(
                     "pre_tool_use",
                     Some(&resolved_tool_name),
@@ -1215,15 +1208,13 @@ impl SessionActor {
             } else {
                 cf_telemetry::enums::PermissionMode::Ask
             };
-            cf_telemetry::session_ctx::log_event(
-                cf_telemetry::events::PermissionPrompted {
-                    tool_name: call.function.name.clone(),
-                    access_kind: telemetry_access_kind,
-                    permission_mode: perm_mode,
-                    subagent_session_id: subagent_session_id.clone(),
-                    subagent_type: None,
-                },
-            );
+            cf_telemetry::session_ctx::log_event(cf_telemetry::events::PermissionPrompted {
+                tool_name: call.function.name.clone(),
+                access_kind: telemetry_access_kind,
+                permission_mode: perm_mode,
+                subagent_session_id: subagent_session_id.clone(),
+                subagent_type: None,
+            });
             let perm_start = self.events.permission_requested(&call.function.name);
             debug_assert!(
                 !self.session_info.id.0.is_empty(),
@@ -1291,14 +1282,10 @@ impl SessionActor {
                     cf_telemetry::events::PermissionOutcome::Deny,
                     Some(reason.to_string()),
                 ),
-                Decision::Cancelled => (
-                    cf_telemetry::events::PermissionOutcome::Cancelled,
-                    None,
-                ),
-                Decision::FollowupMessage(_) => (
-                    cf_telemetry::events::PermissionOutcome::Followup,
-                    None,
-                ),
+                Decision::Cancelled => (cf_telemetry::events::PermissionOutcome::Cancelled, None),
+                Decision::FollowupMessage(_) => {
+                    (cf_telemetry::events::PermissionOutcome::Followup, None)
+                }
             };
             tracing::info_span!(
                 "tool.decision", tool_name = % call.function.name, tool_use_id = % call
@@ -1307,24 +1294,22 @@ impl SessionActor {
                 .permissions.is_yolo_mode(),), wait_ms = wait_ms as i64,
             )
             .in_scope(|| {});
-            cf_telemetry::session_ctx::log_event(
-                cf_telemetry::events::PermissionDecisionPayload {
-                    tool_name: call.function.name.clone(),
-                    access_kind: telemetry_access_kind,
-                    decision: decision_outcome,
-                    wait_ms,
-                    permission_mode: perm_mode,
-                    source: Some(
-                        crate::session::telemetry::permission_decision_source(
-                            &decision,
-                            self.permissions.is_yolo_mode(),
-                        )
-                        .to_owned(),
-                    ),
-                    subagent_session_id: subagent_session_id.clone(),
-                    subagent_type: None,
-                },
-            );
+            cf_telemetry::session_ctx::log_event(cf_telemetry::events::PermissionDecisionPayload {
+                tool_name: call.function.name.clone(),
+                access_kind: telemetry_access_kind,
+                decision: decision_outcome,
+                wait_ms,
+                permission_mode: perm_mode,
+                source: Some(
+                    crate::session::telemetry::permission_decision_source(
+                        &decision,
+                        self.permissions.is_yolo_mode(),
+                    )
+                    .to_owned(),
+                ),
+                subagent_session_id: subagent_session_id.clone(),
+                subagent_type: None,
+            });
             match decision {
                 Decision::PolicyDeny(ref reason) | Decision::Reject(ref reason) => {
                     let is_policy_deny = matches!(&decision, Decision::PolicyDeny(_));
@@ -1807,12 +1792,9 @@ impl SessionActor {
             ToolInput::ReadFile(read_file) => (
                 format!("Read `{}`", read_file.path.clone()),
                 acp::ToolKind::Read,
-                vec![
-                    acp::ToolCallLocation::new(read_file.path).line(
-                        cf_tools::normalization::norm_offset_i64(read_file.offset)
-                            .map(|l| l as u32),
-                    ),
-                ],
+                vec![acp::ToolCallLocation::new(read_file.path).line(
+                    cf_tools::normalization::norm_offset_i64(read_file.offset).map(|l| l as u32),
+                )],
                 Vec::new(),
             ),
             ToolInput::TodoWrite(_) => (
@@ -1890,12 +1872,10 @@ impl SessionActor {
                 vec![],
             ),
             ToolInput::Skill(skill) => {
-                cf_telemetry::session_ctx::log_event(
-                    cf_telemetry::events::SkillDispatched {
-                        skill_name: skill.skill.clone(),
-                        plugin_source: None,
-                    },
-                );
+                cf_telemetry::session_ctx::log_event(cf_telemetry::events::SkillDispatched {
+                    skill_name: skill.skill.clone(),
+                    plugin_source: None,
+                });
                 tracing::info_span!(
                     "skill.activated", skill_name = % skill.skill, invocation_trigger =
                     "skill_tool",
@@ -2074,8 +2054,7 @@ impl SessionActor {
         // failure is diagnosable on this path too (it is `error!`-level and
         // carries JSON that is syntactically valid but schema-invalid).
         let args_len = raw_arguments.len();
-        let (raw_args, raw_args_truncated) =
-            cap_raw_args_for_log(raw_arguments, RAW_ARGS_LOG_CAP);
+        let (raw_args, raw_args_truncated) = cap_raw_args_for_log(raw_arguments, RAW_ARGS_LOG_CAP);
         tracing::error!(
             session_id = % self.session_info.id.0, tool_name = function_name,
             call_id = call_id, model_id = model_id, args_len, raw_args_truncated,
@@ -2180,8 +2159,7 @@ impl SessionActor {
                 // (`exit:` header + normalized output, built by
                 // `format_default_prompt`): it always carries the command's
                 // output text, including the commit/PR signals.
-                let Some(ops) = git_detect::detect_git_ops(&b.command, &b.output_for_prompt)
-                else {
+                let Some(ops) = git_detect::detect_git_ops(&b.command, &b.output_for_prompt) else {
                     return;
                 };
                 if ops.committed {
@@ -2192,9 +2170,7 @@ impl SessionActor {
                 }
                 if ops.pr_merged {
                     self.signals_handle().record_pr_merged();
-                    cf_telemetry::session_ctx::log_event(
-                        cf_telemetry::events::PrMerged {},
-                    );
+                    cf_telemetry::session_ctx::log_event(cf_telemetry::events::PrMerged {});
                 }
             }
             cf_tools::types::output::ToolOutput::MCP(m)
@@ -2406,6 +2382,12 @@ impl SessionActor {
                 pdf.total_pages,
             );
         }
+        // Phase 0 final ledger: the model-visible measurement is authoritative
+        // only after every bridge transformation (concatenated-JSON reminder,
+        // image normalization, path rewriting) has run. Recorded separately from
+        // the dispatch-time caliber so the two never double-count; the helper
+        // owns sequence allocation so no phantom sequence is minted here.
+        cost_events::emit_tool_result_final(&prompt_text, &self.cost_aggregator);
         let tool_chat = if inline_images.is_empty() {
             ConversationItem::tool_result(call_id.to_string(), prompt_text)
         } else {
@@ -2531,10 +2513,7 @@ impl SessionActor {
     /// the turn loop, not here, because it depends on per-turn state
     /// and may need to call back into `sampler_handle.update_config`
     /// or resubmit.
-    pub(crate) async fn handle_sampling_event(
-        self: &Arc<Self>,
-        event: cf_sampler::SamplingEvent,
-    ) {
+    pub(crate) async fn handle_sampling_event(self: &Arc<Self>, event: cf_sampler::SamplingEvent) {
         use cf_sampler::{SamplingChannel, SamplingEvent};
         match event {
             SamplingEvent::StreamStarted { timestamp_ms, .. } => {
@@ -3131,8 +3110,8 @@ mod wait_interrupt_tests {
         BlockingWaitGuard, interrupted_wait_tool_result, is_interruptible_wait_tool,
         wait_for_pending_interjection,
     };
-    use cf_tools::types::output::ToolOutput;
     use cf_tool_types::TaskOutputOutput;
+    use cf_tools::types::output::ToolOutput;
     /// The interruptible-wait select arms: a pending interjection aborts an
     /// in-flight wait, and `biased` prefers an already-completed wait result
     /// over the abort. (Unit-level: the full dispatch loop has no test seam.)

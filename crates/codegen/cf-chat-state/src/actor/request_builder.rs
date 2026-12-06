@@ -1,4 +1,4 @@
-﻿//! ConversationRequest assembly — image compaction, pruning, repair, memory injection.
+//! ConversationRequest assembly — image compaction, pruning, repair, memory injection.
 
 use cf_sampling_types::{
     ContentPart, ConversationItem, ConversationRequest, ToolSpec, TraceContext,
@@ -6,9 +6,7 @@ use cf_sampling_types::{
 
 use super::ChatStateActor;
 use crate::events::ChatStateEvent;
-use crate::types::{
-    PruningConfig, MEMORY_CONTEXT_OPEN_TAG, PRUNE_WATERMARK_PERCENT,
-};
+use crate::types::{MEMORY_CONTEXT_OPEN_TAG, PRUNE_WATERMARK_PERCENT, PruningConfig};
 
 /// Placeholder inserted when a tool result is hard-cleared.
 ///
@@ -82,8 +80,7 @@ pub(super) fn is_hard_cleared(content: &str) -> bool {
 /// lossy and may not exist yet (no compaction has run), so it is not cited
 /// as a full-output recovery target either. The actor holds no
 /// `CompactionMode`, so the wording stays a static, mode-agnostic truth.
-pub(super) const BATCH_CLEAR_PLACEHOLDER: &str =
-    "[tool result aged; full output preserved in the session archive — read_file the raw updates.jsonl transcript to recover it (segment_*.md files exist only in Segments compaction mode)]";
+pub(super) const BATCH_CLEAR_PLACEHOLDER: &str = "[tool result aged; full output preserved in the session archive — read_file the raw updates.jsonl transcript to recover it (segment_*.md files exist only in Segments compaction mode)]";
 
 /// Debounce variant of [`BATCH_CLEAR_PLACEHOLDER`] (C-4): once the same
 /// tool-call args fingerprint has been batch-cleared
@@ -143,10 +140,13 @@ impl ChatStateActor {
         conv_id: String,
         req_id: String,
     ) -> ConversationRequest {
-        let needs_prune = should_prune(
-            self.state.total_tokens,
-            self.state.sampling_config.context_window,
-        );
+        // Phase 0 prune-gate fix: the gate must see the *effective* request
+        // size — the last model-reported total plus every token pushed since
+        // (tool results included). A large tool result just pushed used to be
+        // invisible here until the next model response, so pruning lagged a
+        // full round behind; now it participates immediately.
+        let effective_tokens = self.state.total_tokens + self.state.estimated_tokens_since_model;
+        let needs_prune = should_prune(effective_tokens, self.state.sampling_config.context_window);
         let mut memory_reminder = memory_reminder;
         if let Some(reminder) = memory_reminder.as_deref()
             && persist_memory_reminder
@@ -369,8 +369,7 @@ pub(crate) fn prune_conversation(conversation: &mut [ConversationItem], config: 
         // reachable (idempotent across repeated passes).
         if turn_from_end >= config.hard_clear_age_turns {
             if !is_hard_cleared(tool_result.content.as_ref()) {
-                tool_result.content =
-                    hard_clear_replacement(tool_result.content.as_ref());
+                tool_result.content = hard_clear_replacement(tool_result.content.as_ref());
             }
             continue;
         }
@@ -886,6 +885,30 @@ mod tests {
         assert!(!should_prune(1000, cw)); // 10%
         assert!(should_prune(6000, cw)); // 60%
         assert!(!should_prune(5000, cw)); // 50% exact (> not >=)
+    }
+
+    /// Phase 0 prune-gate regression: a large tool result pushed *after* the
+    /// last model response is counted through `estimated_tokens_since_model`,
+    /// so the gate trips immediately instead of lagging a full round behind.
+    /// Mirrors the call-site arithmetic in `build_conversation_request`.
+    #[test]
+    fn should_prune_sees_a_just_pushed_large_tool_result() {
+        use std::num::NonZeroU64;
+        let cw = NonZeroU64::new(10000).unwrap();
+        // Model reported 4000 tokens (40%); a big tool result then pushed 2500
+        // estimated tokens. total_tokens alone stays below the 50% gate, but
+        // the effective request size crosses it.
+        let total_tokens: u64 = 4000;
+        let estimated_tokens_since_model: u64 = 2500;
+        assert!(
+            !should_prune(total_tokens, cw),
+            "total alone must stay below the gate"
+        );
+        let effective = total_tokens + estimated_tokens_since_model;
+        assert!(
+            should_prune(effective, cw),
+            "effective tokens must trip the gate"
+        );
     }
 
     /// M2: `should_batch_prune` fires exactly in `[low_watermark, 50%)` — the

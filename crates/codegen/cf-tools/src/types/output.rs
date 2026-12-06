@@ -1,7 +1,8 @@
+use crate::computer::types::TerminalCaptureSummary;
+use cf_tool_types::SubagentCompletedOutput;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use strip_ansi_escapes::strip_str;
-use cf_tool_types::SubagentCompletedOutput;
 
 /// Render a background-task timestamp for display in the model prompt.
 ///
@@ -467,6 +468,12 @@ pub struct BashOutput {
     /// - Model hints (see BareEchoHintState in the bash tool).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub was_bare_echo: bool,
+    /// Capture evidence sidecar from the local terminal backend. Internal
+    /// evidence only: never serialized to model-visible JSON and never
+    /// rendered into the prompt.
+    #[serde(default, skip)]
+    #[schemars(skip)]
+    pub capture: Option<TerminalCaptureSummary>,
 }
 impl BashOutput {
     /// Compute `output_for_prompt` from raw output string.
@@ -1314,9 +1321,9 @@ impl cf_tool_runtime::ToolOutput for MCPOutput {}
 mod tests {
     use super::*;
     use crate::implementations::qidi_build::todo::{TodoPriority, TodoStatus};
-    use serde_json::json;
     use cf_tool_types::KillTaskResult;
     use cf_tool_types::TaskOutputResult;
+    use serde_json::json;
     /// Serialize a ToolOutput to JSON value
     fn to_json(output: ToolOutput) -> serde_json::Value {
         serde_json::to_value(&output).unwrap()
@@ -2398,8 +2405,73 @@ mod tests {
             total_bytes: output.len(),
             output_delta: None,
             was_bare_echo: false,
+            capture: None,
         }
     }
+    /// L6 (audit): B1 capture evidence on `BashOutput` is internal-only. Serde
+    /// skips the field in both directions (hashes/previews/omitted ranges never
+    /// reach a wire payload) and the generated JSON schema does not advertise
+    /// it to the model.
+    #[test]
+    fn bash_output_capture_is_invisible_to_serde_and_schema() {
+        use crate::computer::types::{
+            CaptureRange, CaptureStream, ErrorWindow, TerminalCaptureSummary,
+        };
+
+        let mut bash = sample_bash(0, b"hi", false);
+        bash.capture = Some(TerminalCaptureSummary {
+            capture_hash: Some("capture-hash-canary".to_string()),
+            capture_bytes: 2,
+            capture_complete: true,
+            capture_incomplete_reason: None,
+            retained_file_hash: Some("retained-hash-canary".to_string()),
+            retained_bytes: Some(2),
+            evidence_incomplete: false,
+            evidence_incomplete_reasons: vec![],
+            omitted_ranges: vec![CaptureRange { start: 0, end: 1 }],
+            error_windows: vec![ErrorWindow {
+                stream: CaptureStream::Stderr,
+                start: 0,
+                end: 1,
+                rule: "failed".to_string(),
+                window_sha256: "window-hash-canary".to_string(),
+                preview: "SENSITIVE-PREVIEW-CANARY".to_string(),
+            }],
+            error_windows_truncated: false,
+            stream_order: "actor_observed".to_string(),
+        });
+
+        let json = serde_json::to_value(&bash).expect("BashOutput serializes");
+        assert!(
+            json.get("capture").is_none(),
+            "serde must skip capture: {json}"
+        );
+        let wire = json.to_string();
+        for canary in [
+            "SENSITIVE-PREVIEW-CANARY",
+            "capture-hash-canary",
+            "retained-hash-canary",
+            "window-hash-canary",
+        ] {
+            assert!(!wire.contains(canary), "capture canary {canary} leaked");
+        }
+        let round_tripped: BashOutput =
+            serde_json::from_value(json).expect("BashOutput deserializes");
+        assert!(
+            round_tripped.capture.is_none(),
+            "deserialization must not invent capture evidence"
+        );
+
+        let schema = serde_json::to_value(schemars::schema_for!(BashOutput)).expect("schema");
+        assert!(
+            schema
+                .get("properties")
+                .and_then(|properties| properties.get("capture"))
+                .is_none(),
+            "schema must not advertise capture: {schema}"
+        );
+    }
+
     fn assert_cer(
         resp: &cf_tool_runtime::ToolChatCompletionResponse,
         stdout: &str,
@@ -2430,18 +2502,16 @@ mod tests {
     }
     #[test]
     fn bash_output_chat_completion_carries_exit_and_stdout() {
-        let resp = cf_tool_runtime::ToolOutput::chat_completion_output(&sample_bash(
-            0, b"hello\n", false,
-        ))
-        .unwrap();
+        let resp =
+            cf_tool_runtime::ToolOutput::chat_completion_output(&sample_bash(0, b"hello\n", false))
+                .unwrap();
         assert_cer(&resp, "hello\n", 0, false);
         assert!(resp.result.as_ref().unwrap().extra.is_empty());
     }
     #[test]
     fn bash_output_chat_completion_empty_stdout_still_emits() {
-        let resp =
-            cf_tool_runtime::ToolOutput::chat_completion_output(&sample_bash(0, b"", false))
-                .unwrap();
+        let resp = cf_tool_runtime::ToolOutput::chat_completion_output(&sample_bash(0, b"", false))
+            .unwrap();
         assert_cer(&resp, "", 0, false);
     }
     #[test]

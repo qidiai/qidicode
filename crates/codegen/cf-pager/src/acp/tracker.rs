@@ -19,14 +19,14 @@ use crate::scrollback::entry::EntryId;
 use crate::scrollback::state::ScrollbackState;
 use crate::scrollback::state::verb_group::verb_group_kind_changed;
 use agent_client_protocol as acp;
+use cf_tools::types::output::{BashOutput, ToolOutput};
+use cf_tools::types::output::{ReadFileOutput, SearchToolOutput, WebFetchOutput};
+use cf_tools::util::strip_redundant_session_cd;
 use chrono::{DateTime, Local, TimeZone};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tracing::debug;
-use cf_tools::types::output::{BashOutput, ToolOutput};
-use cf_tools::types::output::{ReadFileOutput, SearchToolOutput, WebFetchOutput};
-use cf_tools::util::strip_redundant_session_cd;
 /// Convert a UTC millisecond timestamp to local time.
 fn utc_ms_to_local(ms: i64) -> DateTime<Local> {
     chrono::Utc
@@ -1285,8 +1285,7 @@ fn user_message_hidden_from_scrollback(
         return true;
     }
     if let Some(pid) = meta.prompt_id.as_deref()
-        && cf_shell::session::PromptOrigin::from_prompt_id(pid)
-            .hide_user_echo_from_scrollback()
+        && cf_shell::session::PromptOrigin::from_prompt_id(pid).hide_user_echo_from_scrollback()
     {
         return true;
     }
@@ -3218,6 +3217,7 @@ mod tests {
             total_bytes: output_bytes.len(),
             output_delta: None,
             was_bare_echo: false,
+            capture: None,
         };
         acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
             acp::ToolCallId::new(Arc::from(id)),
@@ -3252,6 +3252,7 @@ mod tests {
             total_bytes: output_bytes.len(),
             output_delta: None,
             was_bare_echo: false,
+            capture: None,
         };
         acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
             acp::ToolCallId::new(Arc::from(id)),
@@ -3461,6 +3462,7 @@ mod tests {
             total_bytes: 12,
             output_delta: None,
             was_bare_echo: false,
+            capture: None,
         };
         let value = serde_json::to_value(ToolOutput::Bash(bash)).unwrap();
         assert_eq!(
@@ -3486,8 +3488,8 @@ mod tests {
     /// 4. Second Completed ToolCallUpdate (from acp_session completion handler)
     #[test]
     fn production_execute_sequence() {
-        use serde_json::json;
         use cf_tools::types::output::{BashOutput, ToolOutput};
+        use serde_json::json;
         let mut sb = ScrollbackState::new();
         let mut tracker = AcpUpdateTracker::new();
         let tc_id = "call_abc123";
@@ -3524,6 +3526,7 @@ mod tests {
             total_bytes: 19,
             output_delta: None,
             was_bare_echo: false,
+            capture: None,
         });
         let in_progress = acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
             acp::ToolCallId::new(Arc::from(tc_id)),
@@ -3563,6 +3566,7 @@ mod tests {
             total_bytes: 40,
             output_delta: None,
             was_bare_echo: false,
+            capture: None,
         });
         let in_progress2 = acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
             acp::ToolCallId::new(Arc::from(tc_id)),
@@ -3596,6 +3600,7 @@ mod tests {
             total_bytes: 46,
             output_delta: None,
             was_bare_echo: false,
+            capture: None,
         });
         let completed = acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
             acp::ToolCallId::new(Arc::from(tc_id)),
@@ -5259,6 +5264,7 @@ mod tests {
             total_bytes: output_bytes.len(),
             output_delta: None,
             was_bare_echo: false,
+            capture: None,
         };
         acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
             acp::ToolCallId::new(Arc::from(id)),
@@ -5421,6 +5427,7 @@ mod tests {
             total_bytes: 14,
             output_delta: None,
             was_bare_echo: false,
+            capture: None,
         };
         let tc = acp::ToolCall::new(
             acp::ToolCallId::new(Arc::from("tc1")),
@@ -6015,10 +6022,9 @@ mod tests {
     }
     #[test]
     fn media_gen_ref_skips_uploaded_only_video() {
-        let output =
-            ToolOutput::ImageToVideo(cf_tools::types::output::MediaGenOutput::uploaded(
-                "https://bucket.example/videos/x.mp4".into(),
-            ));
+        let output = ToolOutput::ImageToVideo(cf_tools::types::output::MediaGenOutput::uploaded(
+            "https://bucket.example/videos/x.mp4".into(),
+        ));
         let tc = acp::ToolCall::new(
             acp::ToolCallId::new(Arc::from("zdr-upload")),
             "image_to_video",

@@ -3,8 +3,8 @@
 use std::num::NonZeroU64;
 use std::time::Duration;
 
-use tokio::sync::mpsc;
 use cf_sampling_types::{ConversationItem, SamplingConfig};
+use tokio::sync::mpsc;
 
 use crate::actor::ChatStateActor;
 use crate::events::ChatStateEvent;
@@ -1473,30 +1473,29 @@ async fn parallel_tool_calls_accept_first_reject_second_skip_third() {
     // The model's single assistant message contains all 3 tool calls.
     // In the real code, this is built from the streaming response and pushed
     // via `push_assistant_response`.
-    let assistant_with_tools =
-        ConversationItem::Assistant(cf_sampling_types::AssistantItem {
-            content: "I'll read the file, fix it, and run tests.".into(),
-            tool_calls: vec![
-                ToolCall {
-                    id: "call_1".into(),
-                    name: "read_file".to_string(),
-                    arguments: r#"{"target_file":"src/main.rs"}"#.into(),
-                },
-                ToolCall {
-                    id: "call_2".into(),
-                    name: "edit_file".to_string(),
-                    arguments: r#"{"target_file":"src/main.rs","new_string":"fixed"}"#.into(),
-                },
-                ToolCall {
-                    id: "call_3".into(),
-                    name: "run_terminal_cmd".to_string(),
-                    arguments: r#"{"command":"cargo test"}"#.into(),
-                },
-            ],
-            model_id: Some("grok-3".to_string()),
-            model_fingerprint: None,
-            reasoning_effort: None,
-        });
+    let assistant_with_tools = ConversationItem::Assistant(cf_sampling_types::AssistantItem {
+        content: "I'll read the file, fix it, and run tests.".into(),
+        tool_calls: vec![
+            ToolCall {
+                id: "call_1".into(),
+                name: "read_file".to_string(),
+                arguments: r#"{"target_file":"src/main.rs"}"#.into(),
+            },
+            ToolCall {
+                id: "call_2".into(),
+                name: "edit_file".to_string(),
+                arguments: r#"{"target_file":"src/main.rs","new_string":"fixed"}"#.into(),
+            },
+            ToolCall {
+                id: "call_3".into(),
+                name: "run_terminal_cmd".to_string(),
+                arguments: r#"{"command":"cargo test"}"#.into(),
+            },
+        ],
+        model_id: Some("grok-3".to_string()),
+        model_fingerprint: None,
+        reasoning_effort: None,
+    });
     h.handle.push_assistant_response(assistant_with_tools);
 
     // ── Tool execution results (simulating execute_tool_calls) ──────────
@@ -3606,7 +3605,10 @@ async fn test_batched_search_tool_result_is_exempt() {
             arguments: Arc::from("{}"),
         },
     ]));
-    handle.push_tool_result(ConversationItem::tool_result("search_call_1", "search result"));
+    handle.push_tool_result(ConversationItem::tool_result(
+        "search_call_1",
+        "search result",
+    ));
 
     // Turn 2: regular tool (recent, keep_last_n_turns).
     handle.record_token_usage(30_000);
@@ -4531,9 +4533,7 @@ async fn context_window_downgrade_triggers_auto_compact() {
 /// produced by the From impl is directly the wire shape (modulo
 /// `patch_reasoning_text_types` which only stamps a `type` field on nested
 /// reasoning content blocks and does not reorder items).
-fn serialize_via_public_api(
-    req: &cf_sampling_types::ConversationRequest,
-) -> serde_json::Value {
+fn serialize_via_public_api(req: &cf_sampling_types::ConversationRequest) -> serde_json::Value {
     use cf_sampling_types::rs;
     let create_response: rs::CreateResponse = req.into();
     let mut body = serde_json::to_value(&create_response).unwrap();
@@ -5009,6 +5009,92 @@ async fn build_request_preserves_small_old_images() {
     assert!(
         image_retained,
         "a small old image must be preserved, not stripped to a placeholder"
+    );
+}
+
+/// M1 (audit fix): the prune gate must count tokens pushed *since* the last
+/// model response, proven on a real actor fixture rather than by re-deriving
+/// the arithmetic. The recorded model total alone stays at 40% (< the 50%
+/// gate); the large tool result pushed afterwards only contributes through
+/// `estimated_tokens_since_model`, and `build_conversation_request` must then
+/// prune (soft-trim) the old tool result on its request copy while the
+/// retained conversation keeps the raw bytes.
+#[tokio::test]
+async fn prune_gate_sees_just_pushed_tool_result_in_request_copy() {
+    let h = TestHarness::with_context_window(10_000);
+
+    // Turn 0 owns the old, large tool result (6000 chars > default
+    // soft_trim_threshold of 4000).
+    h.handle.push_user_message(ConversationItem::user("q0"));
+    h.handle
+        .push_assistant_response(ConversationItem::assistant("a0"));
+    h.handle
+        .push_tool_result(ConversationItem::tool_result("old", "x".repeat(6000)));
+
+    // Four later user turns push the old result out of the
+    // `keep_last_n_turns = 3` protected window (`turn_from_end = 4`) while
+    // staying below `hard_clear_age_turns = 10` — so the API-copy layer
+    // soft-trims it.
+    for i in 1..=4 {
+        h.handle
+            .push_user_message(ConversationItem::user(format!("q{i}")));
+        h.handle
+            .push_assistant_response(ConversationItem::assistant(format!("a{i}")));
+        h.handle.push_tool_result(ConversationItem::tool_result(
+            format!("recent{i}"),
+            "y".repeat(100),
+        ));
+    }
+
+    // Last model report: 4000/10000 = 40%, below the 50% gate on its own.
+    h.handle.record_token_usage(4000);
+    // A large tool result lands after that report. It is invisible in
+    // `total_tokens` until the next model round; the effective gate must see it
+    // through `estimated_tokens_since_model`.
+    h.handle
+        .push_tool_result(ConversationItem::tool_result("fresh", "z".repeat(6000)));
+
+    let request = h
+        .handle
+        .build_request(vec![], None, false, None, "c".into(), "r1".into())
+        .await
+        .expect("build_request must answer");
+
+    let old_in_request = request
+        .items
+        .iter()
+        .find_map(|item| match item {
+            ConversationItem::ToolResult(tr) if tr.tool_call_id == "old" => {
+                Some(tr.content.clone())
+            }
+            _ => None,
+        })
+        .expect("the old tool result must still be present in the request");
+    assert_ne!(
+        old_in_request.as_ref(),
+        "x".repeat(6000),
+        "the gate must trip on total + since_model and prune the old tool result"
+    );
+    assert!(
+        old_in_request.contains("[…trimmed…]"),
+        "the old tool result must be soft-trimmed in the request copy"
+    );
+
+    // Pruning is request-copy only: the retained conversation keeps the bytes.
+    let retained = h.handle.get_conversation().await;
+    let old_retained = retained
+        .iter()
+        .find_map(|item| match item {
+            ConversationItem::ToolResult(tr) if tr.tool_call_id == "old" => {
+                Some(tr.content.clone())
+            }
+            _ => None,
+        })
+        .expect("retained conversation must still hold the old tool result");
+    assert_eq!(
+        old_retained.chars().count(),
+        6000,
+        "the request-copy prune must not mutate the retained conversation"
     );
 }
 

@@ -18,6 +18,7 @@
 //!
 //! Under `legacy-0.4.10`, the old depth-threshold algorithm is used instead
 //! (see `versions::legacy_0_4_10` module).
+mod repo;
 mod versions;
 use crate::types::output::{ListDirContent, ListDirOutput};
 #[allow(unused_imports)]
@@ -31,10 +32,13 @@ use std::collections::HashMap;
 use std::path::Path;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct ListDirInput {
-    #[schemars(
-        description = "Path to directory to list contents of, relative to the workspace root or absolute."
-    )]
+    #[schemars(description = "Directory path, relative to the workspace root or absolute.")]
     pub target_directory: String,
+    #[schemars(
+        description = "Output view: tree (default) for known subdirectories; repo for first-pass workspace exploration."
+    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
 }
 /// Per-tool configuration for `list_dir`, stored as `Params<ListDirParams>`
 /// in Resources. Set via `SetToolOptions` / gRPC or at registration time.
@@ -70,6 +74,27 @@ impl ListDirVersion {
     }
     pub(crate) fn is_legacy(self) -> bool {
         self == Self::Legacy0_4_10
+    }
+}
+/// Output view selector for `list_dir`, driven by the model-visible `ListDirInput::view`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListView {
+    /// Default tree listing (unchanged behavior).
+    Tree,
+    /// Compact repository map (default-on; disabled only by `QIDI_REPO_MAP=0`).
+    Repo,
+}
+impl ListView {
+    /// Parse the model-supplied `view` value. `None` defaults to [`ListView::Tree`].
+    /// Only `"tree"` / `"repo"` are accepted; any other value is rejected.
+    pub(crate) fn from_params(v: Option<&str>) -> Result<Self, String> {
+        match v {
+            None | Some("tree") => Ok(Self::Tree),
+            Some("repo") => Ok(Self::Repo),
+            Some(other) => Err(format!(
+                "invalid list_dir view '{other}': expected 'tree' or 'repo'"
+            )),
+        }
     }
 }
 /// Compute the path shown in the list_dir tool result header.
@@ -534,6 +559,27 @@ impl cf_tool_runtime::Tool for ListDirTool {
                 )),
             });
         }
+        // View selection is a model-visible input (`ListDirInput::view`):
+        // `tree` (default) keeps existing behavior; `repo` is default-on and is
+        // disabled only when `QIDI_REPO_MAP` is exactly the literal string `0`.
+        let view = match ListView::from_params(input.view.as_deref()) {
+            Ok(v) => v,
+            Err(msg) => return Ok(ListDirOutput::Error(msg)),
+        };
+        if view == ListView::Repo {
+            if std::env::var("QIDI_REPO_MAP").as_deref() == Ok("0") {
+                return Ok(ListDirOutput::Error(
+                    "repo view is disabled by QIDI_REPO_MAP=0".to_string(),
+                ));
+            }
+            let map = repo::build_repo_map(&path);
+            let trimmed = map.trim_end();
+            let output = format!("- {}/\n{}", display_path.display(), trimmed);
+            return Ok(ListDirOutput::Content(ListDirContent {
+                content: output,
+                absolute_root_path: path,
+            }));
+        }
         let body = if is_legacy {
             let max_output_bytes = resources
                 .lock()
@@ -588,7 +634,8 @@ The '${{ params.list.target_directory }}' parameter can be relative to the works
 Other details:
     - The result does not display dot-files and dot-directories.
     - Respects .gitignore patterns (files/directories ignored by git are not shown).
-    - Large directories are summarized with file counts and extension breakdowns instead of listing all files."#
+    - Large directories are summarized with file counts and extension breakdowns instead of listing all files.
+    - New repo: view="repo" once, then grep/read ranges."#
     }
 }
 #[cfg(test)]
@@ -1128,6 +1175,7 @@ mod tests {
             test_ctx(resources.into_shared()),
             ListDirInput {
                 target_directory: ".".to_string(),
+                view: None,
             },
         )
         .await
@@ -1156,6 +1204,7 @@ mod tests {
             ctx,
             ListDirInput {
                 target_directory: "nonexistent".to_string(),
+                view: None,
             },
         )
         .await
@@ -1187,6 +1236,7 @@ mod tests {
             ctx,
             ListDirInput {
                 target_directory: "a_file.txt".to_string(),
+                view: None,
             },
         )
         .await
@@ -1213,6 +1263,7 @@ mod tests {
             test_ctx(resources.into_shared()),
             ListDirInput {
                 target_directory: "nonexistent".to_string(),
+                view: None,
             },
         )
         .await
@@ -1236,6 +1287,7 @@ mod tests {
             test_ctx(resources.into_shared()),
             ListDirInput {
                 target_directory: "a_file.txt".to_string(),
+                view: None,
             },
         )
         .await
@@ -1268,6 +1320,7 @@ mod tests {
             test_ctx(resources.into_shared()),
             ListDirInput {
                 target_directory: ".".to_string(),
+                view: None,
             },
         )
         .await
@@ -1294,6 +1347,7 @@ mod tests {
             test_ctx(resources.into_shared()),
             ListDirInput {
                 target_directory: ".".to_string(),
+                view: None,
             },
         )
         .await
@@ -1319,6 +1373,7 @@ mod tests {
             test_ctx(resources.into_shared()),
             ListDirInput {
                 target_directory: subdir.to_string_lossy().into_owned(),
+                view: None,
             },
         )
         .await
@@ -1332,12 +1387,210 @@ mod tests {
         }
     }
     #[test]
+    fn view_from_params_none_defaults_to_tree() {
+        assert_eq!(ListView::from_params(None).unwrap(), ListView::Tree);
+    }
+
+    #[test]
+    fn view_from_params_accepts_tree_and_repo() {
+        assert_eq!(ListView::from_params(Some("tree")).unwrap(), ListView::Tree);
+        assert_eq!(ListView::from_params(Some("repo")).unwrap(), ListView::Repo);
+    }
+
+    #[test]
+    fn view_from_params_rejects_unknown_value() {
+        let err = ListView::from_params(Some("bogus")).unwrap_err();
+        assert!(err.contains("invalid list_dir view 'bogus'"), "got: {err}");
+        assert!(err.contains("'tree' or 'repo'"), "got: {err}");
+    }
+
+    /// Serializes tests that mutate the process-global `QIDI_REPO_MAP`.
+    ///
+    /// `std::env` is process-wide, so env-mutating tests must run one at a
+    /// time; `parking_lot` avoids poisoning and the async-await std-lock issue.
+    static REPO_MAP_ENV_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+    /// RAII guard: holds the env lock, sets `QIDI_REPO_MAP`, and restores the
+    /// original value on drop. `None` clears the variable.
+    struct RepoMapEnvGuard {
+        _lock: parking_lot::MutexGuard<'static, ()>,
+        prev: Option<std::ffi::OsString>,
+    }
+
+    impl RepoMapEnvGuard {
+        fn set(value: Option<&str>) -> Self {
+            let lock = REPO_MAP_ENV_LOCK.lock();
+            let prev = std::env::var_os("QIDI_REPO_MAP");
+            match value {
+                Some(v) => unsafe { std::env::set_var("QIDI_REPO_MAP", v) },
+                None => unsafe { std::env::remove_var("QIDI_REPO_MAP") },
+            }
+            Self { _lock: lock, prev }
+        }
+    }
+
+    impl Drop for RepoMapEnvGuard {
+        fn drop(&mut self) {
+            match self.prev.take() {
+                Some(v) => unsafe { std::env::set_var("QIDI_REPO_MAP", v) },
+                None => unsafe { std::env::remove_var("QIDI_REPO_MAP") },
+            }
+        }
+    }
+
+    /// Run `list_dir` with `view="repo"` against a fresh temp dir holding one file.
+    async fn run_repo_view_on_tempdir() -> ListDirOutput {
+        let tmp = TempDir::new().unwrap();
+        File::create(tmp.path().join("main.rs")).unwrap();
+        let mut resources = Resources::new();
+        resources.insert(Cwd(tmp.path().to_path_buf()));
+        cf_tool_runtime::Tool::run(
+            &ListDirTool,
+            test_ctx(resources.into_shared()),
+            ListDirInput {
+                target_directory: ".".to_string(),
+                view: Some("repo".to_string()),
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn repo_view_enabled_when_env_switch_absent() {
+        let _env = RepoMapEnvGuard::set(None);
+        match run_repo_view_on_tempdir().await {
+            ListDirOutput::Content(c) => {
+                assert!(c.content.contains("Repo map"), "got: {}", c.content);
+            }
+            other => panic!("expected Content when QIDI_REPO_MAP is unset, got: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn repo_view_enabled_when_env_switch_is_one() {
+        let _env = RepoMapEnvGuard::set(Some("1"));
+        match run_repo_view_on_tempdir().await {
+            ListDirOutput::Content(c) => {
+                assert!(c.content.contains("Repo map"), "got: {}", c.content);
+            }
+            other => panic!("expected Content when QIDI_REPO_MAP=1, got: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn repo_view_disabled_when_env_switch_is_zero() {
+        let _env = RepoMapEnvGuard::set(Some("0"));
+        match run_repo_view_on_tempdir().await {
+            ListDirOutput::Error(msg) => {
+                assert_eq!(msg, "repo view is disabled by QIDI_REPO_MAP=0");
+            }
+            other => panic!("expected Error when QIDI_REPO_MAP=0, got: {other:?}"),
+        }
+    }
+
+    /// Regression: `view` must live on the model-visible input schema, not on
+    /// the harness-side `ListDirParams` resource. Otherwise the model can
+    /// never request the repo view.
+    #[test]
+    fn view_is_a_model_visible_input_property() {
+        let schema = schemars::schema_for!(ListDirInput);
+        let props = schema
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .expect("ListDirInput schema must have properties");
+        assert!(
+            props.contains_key("view"),
+            "schema must expose `view`: {schema:#?}"
+        );
+        assert!(
+            props.contains_key("target_directory"),
+            "existing field must survive: {schema:#?}"
+        );
+        let view_desc = props["view"]["description"].as_str().unwrap_or("");
+        assert_eq!(
+            view_desc,
+            "Output view: tree (default) for known subdirectories; repo for first-pass workspace exploration."
+        );
+        // `view` is optional: it must not appear in `required`.
+        let required = schema
+            .get("required")
+            .and_then(|r| r.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        assert!(
+            !required.contains(&"view"),
+            "`view` must stay optional, required={required:?}"
+        );
+    }
+
+    /// `ListDirParams` is `deny_unknown_fields`; a stray `view` there must be
+    /// rejected so the old (model-invisible) wiring cannot silently come back.
+    #[test]
+    fn list_dir_params_rejects_view_field() {
+        let err = serde_json::from_str::<ListDirParams>(r#"{"view":"repo"}"#)
+            .expect_err("ListDirParams must not accept `view`");
+        assert!(format!("{err}").contains("unknown field"), "got: {err}");
+        // Sanity: the remaining field still round-trips.
+        let ok: ListDirParams = serde_json::from_str(r#"{"max_output_chars":123}"#).unwrap();
+        assert_eq!(ok.max_output_chars, Some(123));
+    }
+
+    /// `view` defaults to `None` when absent and is omitted when `None`, so
+    /// existing callers' wire payloads are byte-identical.
+    #[test]
+    fn list_dir_input_view_serde_default_and_skip() {
+        let without: ListDirInput = serde_json::from_str(r#"{"target_directory":"."}"#).unwrap();
+        assert_eq!(without.view, None);
+        let wire = serde_json::to_value(&ListDirInput {
+            target_directory: ".".to_string(),
+            view: None,
+        })
+        .unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({"target_directory": "."}),
+            "`view: None` must be skipped on serialize: {wire}"
+        );
+        let with: ListDirInput =
+            serde_json::from_str(r#"{"target_directory":".","view":"repo"}"#).unwrap();
+        assert_eq!(with.view.as_deref(), Some("repo"));
+    }
+
+    /// End-to-end: an invalid `view` supplied by the model surfaces as a tool
+    /// `Error` (not a panic / not a silent tree fallback).
+    #[tokio::test]
+    async fn invalid_view_from_input_returns_error() {
+        let tmp = TempDir::new().unwrap();
+        File::create(tmp.path().join("main.rs")).unwrap();
+        let mut resources = Resources::new();
+        resources.insert(Cwd(tmp.path().to_path_buf()));
+        let output = cf_tool_runtime::Tool::run(
+            &ListDirTool,
+            test_ctx(resources.into_shared()),
+            ListDirInput {
+                target_directory: ".".to_string(),
+                view: Some("bogus".to_string()),
+            },
+        )
+        .await
+        .unwrap();
+        match output {
+            ListDirOutput::Error(msg) => {
+                assert!(msg.contains("invalid list_dir view 'bogus'"), "got: {msg}");
+            }
+            other => panic!("expected Error for invalid view, got: {other:?}"),
+        }
+    }
+
+    #[test]
     fn tool_name_and_description() {
         use crate::types::tool_metadata::ToolMetadata;
         let tool = ListDirTool;
         assert_eq!(cf_tool_runtime::Tool::id(&tool).as_str(), "list_dir");
         assert!(ToolMetadata::description_template(&tool).contains("Lists files and directories"));
         assert!(ToolMetadata::description_template(&tool).contains(".gitignore"));
+        assert!(ToolMetadata::description_template(&tool).contains("view=\"repo\""));
         assert!(
             ToolMetadata::description_template(&tool)
                 .contains("${{ params.list.target_directory }}"),

@@ -158,6 +158,13 @@ pub(in crate::app::dispatch) fn set_voice_capture_mode(
 /// voice crate resolves it at connect time). Called by the commit path AND by
 /// [`apply_setting_rollback`].
 pub(super) fn set_voice_stt_language_inner(app: &mut AppView, canonical: &str) {
+    // Local backend: `[voice].language` is authoritative for the offline engine
+    // and the settings UI's `[ui].voice_stt_language` row does not apply. Never
+    // mutate `voice_config` / `current_ui` and never recycle the pipeline (the
+    // rollback path lands here too, so a failed persist can't clobber it).
+    if app.is_local_voice_backend() {
+        return;
+    }
     // Whether the effective language actually changes. Re-pinning an unset or
     // non-canonical `[ui]` mirror to the language already in effect must not
     // recycle the pipeline (that would cut off active dictation for nothing).
@@ -186,6 +193,12 @@ pub(in crate::app::dispatch) fn set_voice_stt_language(
     app: &mut AppView,
     value: String,
 ) -> Vec<Effect> {
+    // Local backend: the row stays visible but is inert — point the user at
+    // `[voice].language` instead of silently rewriting remote-only state.
+    if app.is_local_voice_backend() {
+        app.show_toast("\u{2713} Local voice language: configure [voice].language");
+        return vec![];
+    }
     let canonical = crate::settings::canonical_voice_stt_language(Some(&value));
     // `prev` is the live effective language so a failed persist rolls back to
     // what's actually in effect.

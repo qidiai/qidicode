@@ -138,6 +138,7 @@ mod tests {
     fn try_into_input_succeeds_for_matching_variant() {
         let input = ToolInput::ListDir(ListDirInput {
             target_directory: "/tmp".to_string(),
+            view: None,
         });
         let result: Result<ListDirInput, _> = input.try_into();
         assert!(result.is_ok());
@@ -155,6 +156,7 @@ mod tests {
         );
         let ordinary = ToolInput::ListDir(ListDirInput {
             target_directory: "/tmp".to_string(),
+            view: None,
         });
         assert_eq!(ordinary.dispatch_target_name(), None);
     }
@@ -162,6 +164,7 @@ mod tests {
     fn try_into_input_fails_for_mismatched_variant() {
         let input = ToolInput::ListDir(ListDirInput {
             target_directory: "/tmp".to_string(),
+            view: None,
         });
         let result: Result<ReadFileInput, _> = input.try_into();
         assert!(result.is_err());

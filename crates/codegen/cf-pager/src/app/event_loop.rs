@@ -448,6 +448,104 @@ fn run_pending_suspends(
     }
 }
 
+/// Parse `[voice]` for the startup gate.
+///
+/// `None` (effective config unavailable, or no root table) keeps the defaults.
+/// A *present but invalid* `[voice]` table is an `Err` so the gate can fail
+/// closed instead of selecting the remote default.
+fn parse_voice_config(
+    root: Option<&toml::Table>,
+) -> Result<cf_voice::VoiceConfig, cf_voice::VoiceError> {
+    match root {
+        Some(table) => cf_voice::VoiceConfig::try_from_config_table(table),
+        None => Ok(cf_voice::VoiceConfig::default()),
+    }
+}
+
+/// Backend-aware voice gate with one extra hard rule.
+///
+/// `Err(_)` = the `[voice]` table failed to parse: voice is disabled whatever
+/// the remote flag or the parsed backend says. Falling back to the remote
+/// default (the old `unwrap_or_default` probe) could upload audio the user
+/// meant to keep on the local engine.
+fn resolve_voice_gate<E>(
+    voice: Result<&cf_voice::VoiceConfig, E>,
+    env: Option<bool>,
+    remote: Option<bool>,
+) -> bool {
+    match voice {
+        Ok(config) => {
+            crate::app::resolve_voice_mode_enabled_for_backend(config.backend, env, remote)
+        }
+        Err(_) => false,
+    }
+}
+
+/// Startup voice-gate behaviour for a malformed `[voice]` table.
+#[cfg(test)]
+mod voice_gate_tests {
+    use super::*;
+
+    fn table(raw: &str) -> toml::Table {
+        toml::from_str(raw).unwrap()
+    }
+
+    /// The privacy gate: a typo'd `[voice]` table must disable voice, not fall
+    /// back to the remote backend (which would upload the audio).
+    #[test]
+    fn unparseable_voice_table_disables_the_gate() {
+        let parsed = parse_voice_config(Some(&table("[voice]\nbackend = \"local-offline\"")));
+        assert!(parsed.is_err(), "invalid [voice] must be an error");
+        assert!(
+            !resolve_voice_gate(parsed.as_ref(), None, Some(true)),
+            "an invalid [voice] table must stay off even when remote says on"
+        );
+        assert!(!resolve_voice_gate(parsed.as_ref(), None, None));
+    }
+
+    /// No `[voice]` table at all is not an error: the remote default gate
+    /// keeps its pre-existing behaviour (env > remote > default on).
+    #[test]
+    fn missing_voice_table_keeps_the_default_gate() {
+        let parsed = parse_voice_config(None).unwrap();
+        assert_eq!(parsed, cf_voice::VoiceConfig::default());
+        // The `Ok` arm has no error value to infer `E` from; name it explicitly.
+        assert!(resolve_voice_gate::<cf_voice::VoiceError>(
+            Ok(&parsed),
+            None,
+            Some(true)
+        ));
+        assert!(!resolve_voice_gate::<cf_voice::VoiceError>(
+            Ok(&parsed),
+            None,
+            Some(false)
+        ));
+    }
+
+    /// A parsed local backend still ignores the remote kill switch.
+    #[test]
+    fn local_backend_keeps_voice_on_against_the_remote_flag() {
+        let parsed = parse_voice_config(Some(&table("[voice]\nbackend = \"local\""))).unwrap();
+        assert_eq!(parsed.backend, cf_voice::config::VoiceBackend::Local);
+        assert!(resolve_voice_gate::<cf_voice::VoiceError>(
+            Ok(&parsed),
+            None,
+            Some(false)
+        ));
+    }
+
+    /// `QIDI_VOICE_MODE=0` still outranks everything.
+    #[test]
+    fn env_kill_switch_still_wins() {
+        let parsed = parse_voice_config(Some(&table("[voice]\nbackend = \"local\""))).unwrap();
+        assert!(!resolve_voice_gate::<cf_voice::VoiceError>(
+            Ok(&parsed),
+            Some(false),
+            Some(true)
+        ));
+    }
+}
+
 /// Run the main event loop until quit.
 ///
 /// Returns a [`RunResult`] with optional exit info (for the resume hint)
@@ -613,7 +711,26 @@ pub(crate) async fn run(
     // Voice is GA-on by default. Remote `voice_mode_enabled: false` is a kill
     // switch; `QIDI_VOICE_MODE` overrides for local dev (env > remote > default on).
     // Free/X Basic still hit SuperGrok upsell via tier gates (separate).
-    let voice_mode_enabled = crate::app::resolve_voice_mode_enabled(
+    //
+    // Backend-aware: `[voice].backend = "local"` ignores the remote flag and
+    // tier (offline STT), while `QIDI_VOICE_MODE=0` kills both. The backend is
+    // read here (before the `voice_config` load below at the notification
+    // config block) so the initial gate already reflects local mode.
+    //
+    // Fail closed: a `[voice]` table that fails to parse disables voice here.
+    // Falling back to the remote default would silently upload audio the user
+    // configured for the local engine; the full load below tells the user why.
+    let startup_voice = parse_voice_config(
+        cf_shell::config::load_effective_config()
+            .ok()
+            .as_ref()
+            .and_then(|root| root.as_table()),
+    );
+    if let Err(error) = &startup_voice {
+        tracing::warn!(error = %error, "[voice] config invalid; voice disabled at startup");
+    }
+    let voice_mode_enabled = resolve_voice_gate(
+        startup_voice.as_ref(),
         cf_config::env_bool("QIDI_VOICE_MODE"),
         remote_settings.as_ref().and_then(|s| s.voice_mode_enabled),
     );
@@ -778,12 +895,24 @@ pub(crate) async fn run(
         };
 
     // Load notification config from [ui.notifications] in config.toml.
+    //
+    // `voice_config_error` records a malformed `[voice]` table: voice is
+    // disabled below (never falling back to the remote backend) and the user is
+    // told why once every gate has settled.
+    let mut voice_config_error: Option<String> = None;
     if let Some(ref raw) = effective_config {
         app.notification_service = crate::notifications::NotificationService::new(
             crate::notifications::load_notification_config(raw),
         );
         if let Some(table) = raw.as_table() {
-            app.voice_config = cf_voice::VoiceConfig::from_config_table(table);
+            match cf_voice::VoiceConfig::try_from_config_table(table) {
+                Ok(config) => app.voice_config = config,
+                Err(error) => {
+                    app.voice_config =
+                        cf_voice::VoiceConfig::disabled_by_config_error(error.to_string());
+                    voice_config_error = Some(error.to_string());
+                }
+            }
         }
     }
     // Stamp request-identity headers so the STT handshake attributes voice usage
@@ -793,6 +922,33 @@ pub(crate) async fn run(
     // apply even when there is no `[voice]` table (or no config at all).
     app.voice_config.client_identifier = crate::client_identity::HEADLESS_CLIENT_TYPE.to_string();
     app.voice_config.user_agent = crate::client_identity::client_user_agent();
+    // `voice_config` is loaded after the initial gate above, so recompute the
+    // backend-aware gate from the config actually loaded (the pre-gate read is
+    // the same file, this keeps local mode authoritative before any `/voice`
+    // action). The API-key force-on is re-applied through its env-guarded
+    // helper (never overrides env=false). Recompute the tier deny list from the
+    // loaded `voice_config` too, so local mode lifts only the `/voice` denial
+    // (the later identity/settings update paths recompute it as well).
+    let voice_mode_enabled = resolve_voice_gate(
+        match &voice_config_error {
+            // Fail closed: an unparseable `[voice]` table never enables voice.
+            Some(_) => Err(()),
+            None => Ok(&app.voice_config),
+        },
+        cf_config::env_bool("QIDI_VOICE_MODE"),
+        remote_settings.as_ref().and_then(|s| s.voice_mode_enabled),
+    );
+    app.apply_voice_mode_enabled(voice_mode_enabled);
+    app.ensure_voice_for_api_key();
+    app.apply_tier_restrictions();
+    // Last, so the API-key force-on above cannot revive a config that failed to
+    // parse. Voice stays off for the rest of the session; the user-visible
+    // warning is pushed below, after `assemble_startup_warnings` has replaced
+    // the list.
+    if let Some(error) = &voice_config_error {
+        tracing::error!(error = %error, "[voice] config invalid; voice disabled");
+        app.apply_voice_mode_enabled(false);
+    }
 
     app.zdr_access_enabled = cf_shell::util::config::resolve_zdr_access_enabled(
         requirements.as_ref(),
@@ -974,6 +1130,17 @@ pub(crate) async fn run(
         );
     }
 
+    // A malformed `[voice]` table disabled voice above (never falling back to
+    // the remote backend). Surface it here — after `assemble_startup_warnings`
+    // replaced the list — so the user knows why voice is gone.
+    if voice_config_error.is_some() {
+        app.startup_warnings.push(crate::startup::StartupWarning {
+            severity: crate::startup::WarningSeverity::Warning,
+            message: "Voice disabled: invalid [voice] config".into(),
+            action: Some("fix [voice] in config.toml".into()),
+        });
+    }
+
     // Apply initial config (may come from existing ~/.qidi/pager.toml).
     let mut initial_config = config_watcher.current().clone();
     // The cache holds the USER compact value; the render value is derived
@@ -1021,7 +1188,11 @@ pub(crate) async fn run(
     // crate resolves the wire code at STT connect. When unset, keep whatever
     // `from_config_table` loaded (default `en`, or an explicit `[voice].language`).
     // Must run after `load_initial_ui_config()` hydrates `current_ui` from disk.
-    if let Some(ref pref) = app.current_ui.voice_stt_language {
+    // Local backend ignores the `[ui]` preference entirely: `[voice].language`
+    // is the single source of truth for offline engines.
+    if !app.is_local_voice_backend()
+        && let Some(ref pref) = app.current_ui.voice_stt_language
+    {
         app.voice_config.language =
             crate::settings::canonical_voice_stt_language(Some(pref)).to_string();
     }

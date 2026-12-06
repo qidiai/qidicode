@@ -671,22 +671,19 @@ fn replace_path_windows_keeps_target_and_tmp_when_replace_refused() {
     assert!(!tmp.exists());
 }
 
-/// End-to-end shape: the writer thread trimming a file it currently has open
-/// for appending. `LogWriterCore` holds the append handle across `trim_now`,
-/// so this is the real production sequence — the trim must both replace the
-/// file and reopen it, without a single `trim_error` and without residue.
-#[cfg(windows)]
+/// End-to-end shape: one batch triggers the writer's own trim inside
+/// `write_batch`. The fresh per-batch handle is what the trim replaces, so
+/// the batch must report success, the trim must apply, and no residue may
+/// stay behind.
 #[test]
-fn replace_path_windows_writer_trim_with_live_append_handle() {
+fn writer_trim_inside_write_batch_leaves_no_residue() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("unified.jsonl");
     let health = Arc::new(HealthCounters::new());
     fs::write(&path, "seed-1\nseed-2\n").unwrap();
 
-    let mut core = LogWriterCore::open(&path, 32, Arc::clone(&health)).expect("open log core");
-    assert!(core.file.is_some(), "the writer holds an append handle");
-
     // 14 bytes on disk + a 36-byte batch crosses the 46-byte trim budget.
+    let mut core = LogWriterCore::open(&path, 32, Arc::clone(&health)).expect("open log core");
     assert!(
         core.write_batch(
             b"batch-line-1\nbatch-line-2\nbatch-line-3\nbatch-line-4\n",
@@ -700,153 +697,710 @@ fn replace_path_windows_writer_trim_with_live_append_handle() {
         !after.contains("seed-1"),
         "trim should have dropped the oldest lines, got {after:?}"
     );
-    assert!(
-        core.file.is_some(),
-        "the post-trim reopen must succeed while the pre-trim handle is still alive"
-    );
-    assert!(!core.degraded);
     assert_eq!(
         health.trim_errors.load(Ordering::Relaxed),
         0,
-        "neither the replacement nor the reopen may fail"
+        "the trim inside the batch must succeed"
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap().len() as u64,
+        core.written,
+        "`written` must track the post-trim size"
     );
     assert!(!path.with_extension("jsonl.bak").exists());
     assert!(!path.with_extension("jsonl.tmp").exists());
 }
 
 // -----------------------------------------------------------------------
-// U-1: trim reopen failure must not keep writing through the old handle
+// U-1 (v4): per-batch fresh handle + persistent sidecar lock
 // -----------------------------------------------------------------------
 
+/// Deterministic control for the live bug (one process kept writing through a
+/// handle another process had already trimmed): a raw append handle taken
+/// before a trim must never land a row in the live file, while the same
+/// core's fresh per-batch handle does.
 #[test]
-fn trim_reopen_failure_drops_stale_handle_and_discards_batches() {
+fn stale_handle_control_write_after_trim_never_reaches_live_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("unified.jsonl");
     let health = Arc::new(HealthCounters::new());
-    // 28 bytes: trimming keeps only the last line ("drop-2\n"), so the
-    // file on disk is demonstrably replaced.
-    fs::write(&path, "keep-1\nkeep-2\ndrop-1\ndrop-2\n").unwrap();
+    fs::write(&path, "seed-1\nseed-2\nseed-3\nseed-4\n").unwrap();
 
-    let mut core = LogWriterCore::open(&path, 64, Arc::clone(&health)).expect("open log core");
-    assert_eq!(core.written, 28);
+    // What the old writer did: keep one append handle across batches.
+    let mut stale = open_append(&path).expect("stale append handle");
 
-    // Fail exactly the reopen that follows a successful trim (U-1 scenario).
-    core.fail_next_reopen = true;
-    core.trim_now();
-
+    // A competing writer (same lock protocol) trims the file mid-run.
+    let mut core = LogWriterCore::open(&path, 32, Arc::clone(&health)).expect("open log core");
+    // 28 bytes on disk + 33-byte batch crosses the 60-byte trim threshold.
+    assert!(core.write_batch(b"fresh-0001\nfresh-0002\nfresh-0003\n", true));
     assert!(
-        core.file.is_none(),
-        "the pre-trim handle must not survive a failed reopen"
-    );
-    assert!(core.degraded, "core must be in the degraded state");
-    assert_eq!(
-        health.trim_errors.load(Ordering::Relaxed),
-        1,
-        "the failed reopen counts one trim_error"
-    );
-    assert_eq!(core.written, 0, "no handle => nothing buffered");
-    assert_eq!(
-        core.next_trim_at, 64,
-        "no handle => trim threshold restarts from the budget"
+        !fs::read_to_string(&path).unwrap().contains("seed-1"),
+        "the trim must actually have replaced the file"
     );
 
-    let after_trim = fs::read_to_string(&path).unwrap();
+    // The stale row goes to the replaced file object, not the live path.
+    stale.write_all(b"stale-row\n").unwrap();
+    stale.flush().unwrap();
+    drop(stale);
     assert!(
-        after_trim.contains("drop-2") && !after_trim.contains("keep-1"),
-        "trim must have replaced the on-disk file, got {after_trim:?}"
+        !fs::read_to_string(&path).unwrap().contains("stale-row"),
+        "a handle opened before the trim must not reach the live path"
     );
 
-    // Degraded: each batch attempts at most ONE reopen, then drops.
-    for batch in 0..2 {
-        core.fail_next_reopen = true;
-        assert!(
-            !core.write_batch(b"while-degraded\n", true),
-            "batch {batch} must report failure while degraded"
-        );
+    // The core's fresh per-batch handle does land on the live path.
+    assert!(core.write_batch(b"fresh-1111\n", true));
+    let live = fs::read_to_string(&path).unwrap();
+    assert!(
+        live.contains("fresh-1111"),
+        "fresh per-batch handle row missing: {live:?}"
+    );
+    assert!(!live.contains("stale-row"));
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 0);
+    assert_eq!(health.trim_errors.load(Ordering::Relaxed), 0);
+}
+
+// --- Real two-process regression ---------------------------------------
+//
+// The parent spawns this same test binary twice (exact ignored child entry)
+// and choreographs them with ready/go/done marker files. The child that
+// trims is a separate OS process using the same `LogWriterCore` lock
+// protocol; its trim must not strand the peer's handle.
+
+const CHILD_ENTRY: &str = "unified_log::tests::two_process_stale_handle_child_entry";
+const CHILD_ROLE_ENV: &str = "QIDI_UNILOG_CHILD_ROLE";
+const CHILD_DIR_ENV: &str = "QIDI_UNILOG_CHILD_DIR";
+
+fn wait_for_marker(marker: &Path, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while !marker.exists() {
+        if Instant::now() >= deadline {
+            panic!(
+                "marker {} never appeared within {timeout:?}",
+                marker.display()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(
-        health.write_errors.load(Ordering::Relaxed),
-        2,
-        "each discarded batch counts one write_error"
-    );
-    assert_eq!(
-        health.trim_errors.load(Ordering::Relaxed),
-        3,
-        "exactly one reopen attempt per batch (1 from trim + 2 batches)"
-    );
-    assert_eq!(
-        health.written_bytes.load(Ordering::Relaxed),
-        0,
-        "discarded batches must not be counted as written"
-    );
+}
 
-    let still = fs::read_to_string(&path).unwrap();
-    assert_eq!(
-        still, after_trim,
-        "dropped batches must not reach the live file"
-    );
-    let bak = path.with_extension("jsonl.bak");
-    if let Ok(bak) = fs::read_to_string(&bak) {
-        assert!(
-            !bak.contains("while-degraded"),
-            "wrote through the stale pre-trim handle: {bak:?}"
-        );
+fn wait_for_marker_or_child(
+    marker: &Path,
+    timeout: Duration,
+    child: &mut std::process::Child,
+    label: &str,
+) {
+    let deadline = Instant::now() + timeout;
+    while !marker.exists() {
+        if let Ok(Some(status)) = child.try_wait() {
+            let mut stderr = String::new();
+            if let Some(mut pipe) = child.stderr.take() {
+                use std::io::Read as _;
+                let _ = pipe.read_to_string(&mut stderr);
+            }
+            panic!(
+                "{label} child exited ({status:?}) before marker {}: {stderr}",
+                marker.display()
+            );
+        }
+        if Instant::now() >= deadline {
+            // The owning ChildGuard reaps this child while unwinding.
+            panic!(
+                "marker {} missing after {timeout:?} for {label}",
+                marker.display()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn wait_child_exit(child: &mut std::process::Child, timeout: Duration, label: &str) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    let mut stderr = String::new();
+                    if let Some(mut pipe) = child.stderr.take() {
+                        use std::io::Read as _;
+                        let _ = pipe.read_to_string(&mut stderr);
+                    }
+                    panic!("{label} child failed ({status:?}): {stderr}");
+                }
+                return;
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("{label} child did not exit within {timeout:?}; killed it");
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => panic!("{label} child wait failed: {e}"),
+        }
+    }
+}
+
+fn spawn_child(role: &str, dir: &Path) -> std::process::Child {
+    let exe = std::env::current_exe().expect("current test executable");
+    std::process::Command::new(&exe)
+        .args(["--exact", "--ignored", "--nocapture", CHILD_ENTRY])
+        .env(CHILD_ROLE_ENV, role)
+        .env(CHILD_DIR_ENV, dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("failed to spawn {role} child via {}: {e}", exe.display()))
+}
+
+/// Scoped owner of one child this test spawned. The normal path discharges
+/// it with [`ChildGuard::wait_success`]; any panic/timeout in between drops
+/// the guard, which kills and reaps exactly that child. It never touches a
+/// process this test did not spawn.
+struct ChildGuard {
+    label: &'static str,
+    child: Option<std::process::Child>,
+}
+
+impl ChildGuard {
+    fn spawn(label: &'static str, dir: &Path) -> Self {
+        Self {
+            label,
+            child: Some(spawn_child(label, dir)),
+        }
     }
 
-    // Recovery: the next batch reopens and lands on the live file.
-    assert!(core.write_batch(b"after-recovery\n", true));
-    assert!(core.file.is_some(), "handle restored after recovery");
-    assert!(!core.degraded, "degraded flag must clear on recovery");
-    let recovered = fs::read_to_string(&path).unwrap();
+    fn child(&mut self) -> &mut std::process::Child {
+        self.child.as_mut().expect("child guard already discharged")
+    }
+
+    /// Wait for a clean exit and discharge the guard.
+    fn wait_success(&mut self, timeout: Duration) {
+        let mut child = self.child.take().expect("child guard already discharged");
+        wait_child_exit(&mut child, timeout, self.label);
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            // Failure or timeout path: never leave our own child running.
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Ignored child entry (spawned by `two_process_stale_handle_regression`):
+/// `peer` writes before and after the sibling `trimmer` process trims.
+#[test]
+#[ignore = "child entry point for two_process_stale_handle_regression"]
+fn two_process_stale_handle_child_entry() {
+    let Ok(role) = std::env::var(CHILD_ROLE_ENV) else {
+        return;
+    };
+    let dir = PathBuf::from(std::env::var(CHILD_DIR_ENV).expect("child dir env"));
+    let path = dir.join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    let marker = |name: &str| -> PathBuf { dir.join(name) };
+
+    match role.as_str() {
+        "peer" => {
+            let mut core = LogWriterCore::open_with_lock_timeout(
+                &path,
+                4096,
+                Arc::clone(&health),
+                Duration::from_secs(5),
+            )
+            .expect("peer log core");
+            assert!(
+                core.write_batch(b"peer-before\n", true),
+                "peer before-write failed"
+            );
+            fs::write(marker("peer-ready"), std::process::id().to_string())
+                .expect("peer ready marker");
+            wait_for_marker(&marker("peer-go"), Duration::from_secs(30));
+            assert!(
+                core.write_batch(b"peer-after\n", true),
+                "peer after-write failed"
+            );
+            fs::write(marker("peer-done"), std::process::id().to_string())
+                .expect("peer done marker");
+        }
+        "trimmer" => {
+            wait_for_marker(&marker("peer-ready"), Duration::from_secs(30));
+            let mut core = LogWriterCore::open_with_lock_timeout(
+                &path,
+                64,
+                Arc::clone(&health),
+                Duration::from_secs(5),
+            )
+            .expect("trimmer log core");
+            let batch = "trim-line-000\n".repeat(16);
+            assert!(
+                core.write_batch(batch.as_bytes(), true),
+                "trimmer batch failed"
+            );
+            assert_eq!(
+                health.trim_errors.load(Ordering::Relaxed),
+                0,
+                "trimmer must trim cleanly through the lock protocol"
+            );
+            fs::write(marker("trimmer-done"), std::process::id().to_string())
+                .expect("trimmer done marker");
+        }
+        other => panic!("unknown child role {other}"),
+    }
+}
+
+/// Two independent new-version processes: A writes, B trims, A writes again.
+/// A's post-trim row must be present in the live file.
+#[test]
+fn two_process_stale_handle_regression() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+
+    let mut peer = ChildGuard::spawn("peer", dir.path());
+    wait_for_marker_or_child(
+        &dir.path().join("peer-ready"),
+        Duration::from_secs(30),
+        peer.child(),
+        "peer",
+    );
+
+    let mut trimmer = ChildGuard::spawn("trimmer", dir.path());
+    wait_for_marker_or_child(
+        &dir.path().join("trimmer-done"),
+        Duration::from_secs(60),
+        trimmer.child(),
+        "trimmer",
+    );
+    trimmer.wait_success(Duration::from_secs(30));
+
+    fs::write(dir.path().join("peer-go"), b"").expect("release peer");
+    wait_for_marker_or_child(
+        &dir.path().join("peer-done"),
+        Duration::from_secs(30),
+        peer.child(),
+        "peer",
+    );
+    peer.wait_success(Duration::from_secs(30));
+
+    let live = fs::read_to_string(&path).unwrap();
     assert!(
-        recovered.starts_with(&after_trim) && recovered.ends_with("after-recovery\n"),
-        "recovered write must append to the live file, got {recovered:?}"
+        !live.contains("peer-before\n"),
+        "the sibling trim must actually have dropped the peer's early row: {live:?}"
     );
-    assert!(!recovered.contains("while-degraded"));
-    assert_eq!(
-        health.written_bytes.load(Ordering::Relaxed),
-        b"after-recovery\n".len() as u64
+    assert!(
+        live.contains("peer-after\n"),
+        "peer's post-trim row missing from the live file: {live:?}"
     );
-    assert_eq!(
-        core.written,
-        recovered.len() as u64,
-        "`written` tracks the handle"
+
+    // Both markers carry the writer's own pid: prove this really was two
+    // independent OS processes, not the parent test process.
+    let peer_pid: u32 = fs::read_to_string(dir.path().join("peer-done"))
+        .expect("peer done marker contents")
+        .trim()
+        .parse()
+        .expect("peer pid");
+    let trimmer_pid: u32 = fs::read_to_string(dir.path().join("trimmer-done"))
+        .expect("trimmer done marker contents")
+        .trim()
+        .parse()
+        .expect("trimmer pid");
+    assert_ne!(peer_pid, trimmer_pid, "peer and trimmer must differ");
+    assert_ne!(peer_pid, std::process::id(), "peer must not be the parent");
+    assert_ne!(
+        trimmer_pid,
+        std::process::id(),
+        "trimmer must not be the parent"
     );
-    assert_eq!(
-        core.next_trim_at,
-        after_trim.len() as u64 + 64,
-        "`next_trim_at` restarts from the size observed at reopen"
+    eprintln!(
+        "two-process regression: peer pid {peer_pid}, trimmer pid {trimmer_pid}, parent pid {}",
+        std::process::id()
     );
-    assert_eq!(health.trim_errors.load(Ordering::Relaxed), 3);
-    assert_eq!(health.write_errors.load(Ordering::Relaxed), 2);
+}
+
+// --- Failure paths (per-batch) -----------------------------------------
+
+#[test]
+fn write_batch_lock_timeout_counts_one_error_then_recovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    fs::write(&path, "seed\n").unwrap();
+
+    let holder = open_lock_file(&lock_path(&path)).expect("open sidecar");
+    holder.try_lock().expect("hold the sidecar lock");
+
+    let mut core = LogWriterCore::open_with_lock_timeout(
+        &path,
+        1024,
+        Arc::clone(&health),
+        Duration::from_millis(50),
+    )
+    .expect("open log core");
+    assert!(!core.write_batch(b"blocked\n", true));
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 1);
+    assert_eq!(health.written_bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "seed\n");
+
+    holder.unlock().expect("release the sidecar lock");
+    drop(holder);
+    assert!(
+        core.write_batch(b"recovered\n", true),
+        "next batch opens a fresh sidecar handle and succeeds"
+    );
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 1);
+    assert!(fs::read_to_string(&path).unwrap().ends_with("recovered\n"));
 }
 
 #[test]
-fn degraded_writer_reopens_once_per_batch_and_recovers() {
+fn write_batch_sidecar_open_failure_counts_one_error() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("unified.jsonl");
     let health = Arc::new(HealthCounters::new());
-    fs::write(&path, "aaaa\nbbbb\n").unwrap();
-    let mut core = LogWriterCore::open(&path, 32, Arc::clone(&health)).expect("open log core");
+    fs::write(&path, "seed\n").unwrap();
+    // A directory at the sidecar path makes `open_lock_file` fail for real.
+    fs::create_dir(lock_path(&path)).unwrap();
 
-    core.fail_next_reopen = true;
-    core.trim_now();
-    assert!(core.file.is_none());
+    let mut core = LogWriterCore::open(&path, 1024, Arc::clone(&health)).expect("open log core");
+    assert!(!core.write_batch(b"lost\n", true));
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 1);
+    assert_eq!(health.written_bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "seed\n");
+}
 
-    // One failed batch, then a successful one: the reopen counter advances by
-    // exactly one while degraded, and the successful batch reopens the file.
-    core.fail_next_reopen = true;
-    assert!(!core.write_batch(b"lost\n", false));
-    let trim_errors_after_failure = health.trim_errors.load(Ordering::Relaxed);
-    assert_eq!(trim_errors_after_failure, 2);
+#[test]
+fn write_batch_log_open_failure_counts_one_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    // The log path itself is a directory, so `open_append` fails for real.
+    fs::create_dir(&path).unwrap();
 
-    assert!(core.write_batch(b"kept\n", false));
+    let mut core = LogWriterCore::open(&path, 1 << 40, Arc::clone(&health)).expect("open log core");
+    assert!(!core.write_batch(b"lost\n", true));
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 1);
+    assert_eq!(health.written_bytes.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn write_batch_write_failure_counts_one_error_and_no_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    let mut core = LogWriterCore::open(&path, 1024, Arc::clone(&health)).expect("open log core");
+
+    inject_failure(InjectedFailure::Write);
+    assert!(!core.write_batch(b"dropped\n", true));
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 1);
+    assert_eq!(health.written_bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(core.written, 0);
     assert_eq!(
-        health.trim_errors.load(Ordering::Relaxed),
-        trim_errors_after_failure,
-        "a successful reopen must not count a trim_error"
+        fs::read(&path).map(|b| b.len()).unwrap_or(0),
+        0,
+        "a failed write must not extend the file"
     );
-    assert!(fs::read_to_string(&path).unwrap().ends_with("kept\n"));
+
+    assert!(core.write_batch(b"kept\n", true), "next batch proceeds");
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn write_batch_caller_flush_failure_counts_one_error_but_keeps_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    let mut core = LogWriterCore::open(&path, 1024, Arc::clone(&health)).expect("open log core");
+
+    inject_failure(InjectedFailure::Flush);
+    assert!(!core.write_batch(b"flushed-later\n", true));
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 1);
+    // Bytes are counted before any flush, per spec step 4.
+    assert_eq!(health.written_bytes.load(Ordering::Relaxed), 14);
+    assert_eq!(core.written, 14);
+}
+
+#[test]
+fn write_batch_pre_trim_flush_failure_skips_trim() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    fs::write(&path, "seed-1\nseed-2\nseed-3\n").unwrap(); // 21 bytes
+
+    let mut core = LogWriterCore::open(&path, 32, Arc::clone(&health)).expect("open log core");
+    inject_failure(InjectedFailure::Flush);
+    // No caller flush: only the pre-trim flush runs, and it fails.
+    assert!(!core.write_batch(b"batch-1\nbatch-2\nbatch-3\nbatch-4\nbatch-5\n", false));
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 1);
+    assert_eq!(health.trim_errors.load(Ordering::Relaxed), 0);
+    let content = fs::read_to_string(&path).unwrap();
+    assert!(
+        content.starts_with("seed-1\n"),
+        "a skipped trim must keep the pre-trim content: {content:?}"
+    );
+    assert!(content.contains("batch-5\n"));
+    assert_eq!(core.written, content.len() as u64);
+}
+
+#[test]
+fn write_batch_trim_failure_backs_off_without_failing_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    fs::write(&path, "seed-1\nseed-2\nseed-3\n").unwrap(); // 21 bytes
+
+    let mut core = LogWriterCore::open(&path, 32, Arc::clone(&health)).expect("open log core");
+    inject_failure(InjectedFailure::Trim);
+    assert!(
+        core.write_batch(b"batch-1\nbatch-2\nbatch-3\nbatch-4\nbatch-5\n", false),
+        "a failed trim alone must not fail the batch"
+    );
+    assert_eq!(health.trim_errors.load(Ordering::Relaxed), 1);
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 0);
+    let content = fs::read_to_string(&path).unwrap();
+    assert!(
+        content.starts_with("seed-1\n"),
+        "a failed trim must keep the file: {content:?}"
+    );
+    assert_eq!(core.written, content.len() as u64);
+    assert_eq!(
+        core.next_trim_at,
+        content.len() as u64 + 32,
+        "a failed trim advances the threshold so it backs off"
+    );
+}
+
+#[test]
+fn write_batch_success_path_unlock_failure_counts_one_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    let mut core = LogWriterCore::open(&path, 1024, Arc::clone(&health)).expect("open log core");
+
+    inject_failure(InjectedFailure::Unlock);
+    assert!(!core.write_batch(b"unlocked-late\n", true));
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 1);
+    assert!(fs::read_to_string(&path).unwrap().contains("unlocked-late"));
+
+    // Dropping the local handle released the OS lock.
+    assert!(core.write_batch(b"after\n", true));
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn early_write_failure_with_drop_unlock_failure_counts_single_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    let mut core = LogWriterCore::open(&path, 1024, Arc::clone(&health)).expect("open log core");
+
+    inject_failure(InjectedFailure::Write);
+    inject_failure(InjectedFailure::Unlock);
+    assert!(!core.write_batch(b"lost\n", true));
+    assert_eq!(
+        health.write_errors.load(Ordering::Relaxed),
+        1,
+        "guard-drop unlock failure must not count a second write_error"
+    );
+    assert_eq!(health.trim_errors.load(Ordering::Relaxed), 0);
+    assert!(
+        !injected_failure_pending(InjectedFailure::Unlock),
+        "the guard drop must have consumed the injected unlock failure"
+    );
+    assert!(
+        core.write_batch(b"kept\n", true),
+        "the guard drop released the OS lock; the next batch succeeds"
+    );
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 1);
+}
+
+/// Spec wording: a *log-open* failure plus a guard-drop unlock failure must
+/// still count exactly one `write_error`. The open failure is real (the log
+/// path is a directory, so `open_append` fails after the sidecar lock was
+/// already taken); only the unlock failure is injected.
+#[test]
+fn early_log_open_failure_with_drop_unlock_failure_counts_single_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    // Real log-open failure: the log path itself is a directory.
+    fs::create_dir(&path).unwrap();
+    let mut core = LogWriterCore::open(&path, 1 << 40, Arc::clone(&health)).expect("open log core");
+
+    inject_failure(InjectedFailure::Unlock);
+    assert!(!core.write_batch(b"lost\n", true));
+    assert_eq!(
+        health.write_errors.load(Ordering::Relaxed),
+        1,
+        "log-open failure plus guard-drop unlock failure counts exactly one write_error"
+    );
+    assert_eq!(health.trim_errors.load(Ordering::Relaxed), 0);
+    assert_eq!(health.written_bytes.load(Ordering::Relaxed), 0);
+    assert!(
+        !injected_failure_pending(InjectedFailure::Unlock),
+        "the guard drop must have consumed the injected unlock failure"
+    );
+
+    // The guard drop released the OS lock, so once the blocking directory is
+    // gone the very next batch lands on disk.
+    fs::remove_dir(&path).unwrap();
+    assert!(
+        core.write_batch(b"kept\n", true),
+        "the guard drop released the OS lock; the next batch succeeds"
+    );
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 1);
+    assert!(fs::read_to_string(&path).unwrap().contains("kept\n"));
+}
+
+// --- Initial-open paths -------------------------------------------------
+
+#[test]
+fn open_parent_creation_failure_returns_none_without_counters() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocker = dir.path().join("blocker");
+    fs::write(&blocker, "not a directory\n").unwrap();
+    let path = blocker.join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+
+    assert!(LogWriterCore::open(&path, 1024, Arc::clone(&health)).is_none());
+    let snap = health.snapshot(0);
+    assert_eq!(snap.write_errors, 0);
+    assert_eq!(snap.trim_errors, 0);
+    assert!(!path.exists());
+}
+
+#[test]
+fn open_under_limit_does_not_trim_or_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    fs::write(&path, "under-limit\n").unwrap();
+
+    let core = LogWriterCore::open(&path, 1024, Arc::clone(&health)).expect("open log core");
+    assert_eq!(core.written, 12);
+    assert_eq!(core.next_trim_at, 12 + 1024);
+    assert_eq!(health.trim_errors.load(Ordering::Relaxed), 0);
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 0);
+    assert!(
+        !lock_path(&path).exists(),
+        "no lock acquisition below the limit"
+    );
+}
+
+#[test]
+fn open_lock_open_failure_counts_trim_error_and_keeps_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    fs::write(&path, "x".repeat(100)).unwrap();
+    fs::create_dir(lock_path(&path)).unwrap();
+
+    let core = LogWriterCore::open(&path, 64, Arc::clone(&health)).expect("open log core");
+    assert_eq!(health.trim_errors.load(Ordering::Relaxed), 1);
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 0);
+    assert_eq!(core.written, 100);
+    assert_eq!(core.next_trim_at, 164);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap().len(),
+        100,
+        "a failed initial trim keeps the on-disk size"
+    );
+}
+
+#[test]
+fn open_lock_acquisition_failure_counts_trim_error_and_keeps_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    fs::write(&path, "x".repeat(100)).unwrap();
+
+    let holder = open_lock_file(&lock_path(&path)).expect("open sidecar");
+    holder.try_lock().expect("hold the sidecar lock");
+
+    let core = LogWriterCore::open_with_lock_timeout(
+        &path,
+        64,
+        Arc::clone(&health),
+        Duration::from_millis(30),
+    )
+    .expect("open log core");
+    assert_eq!(health.trim_errors.load(Ordering::Relaxed), 1);
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 0);
+    assert_eq!(core.written, 100);
+    assert_eq!(core.next_trim_at, 164);
+    assert_eq!(fs::read_to_string(&path).unwrap().len(), 100);
+
+    holder.unlock().expect("release the sidecar lock");
+}
+
+#[test]
+fn open_trim_failure_counts_trim_error_and_keeps_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    fs::write(&path, "line-1\nline-2\nline-3\nline-4\n").unwrap(); // 28 bytes
+
+    inject_failure(InjectedFailure::Trim);
+    let core = LogWriterCore::open(&path, 16, Arc::clone(&health)).expect("open log core");
+    assert_eq!(health.trim_errors.load(Ordering::Relaxed), 1);
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 0);
+    assert_eq!(core.written, 28);
+    assert_eq!(core.next_trim_at, 44);
+    assert_eq!(fs::read_to_string(&path).unwrap().len(), 28);
+}
+
+#[test]
+fn open_trim_success_with_unlock_failure_keeps_trim_and_counts_trim_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let health = Arc::new(HealthCounters::new());
+    fs::write(&path, "line-1\nline-2\nline-3\nline-4\n").unwrap(); // 28 bytes
+
+    inject_failure(InjectedFailure::Unlock);
+    let core = LogWriterCore::open(&path, 16, Arc::clone(&health)).expect("open log core");
+    assert_eq!(health.trim_errors.load(Ordering::Relaxed), 1);
+    assert_eq!(health.write_errors.load(Ordering::Relaxed), 0);
+    let disk = fs::read_to_string(&path).unwrap();
+    assert!(
+        disk.len() < 28,
+        "the initial trim itself must have applied: {disk:?}"
+    );
+    assert_eq!(core.written, disk.len() as u64);
+    assert_eq!(core.next_trim_at, disk.len() as u64 + 16);
+}
+
+#[test]
+fn writer_loop_counts_one_error_per_flush_only_batch_when_core_is_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unified.jsonl");
+    let (tx, rx) = mpsc::sync_channel::<WriterMsg>(8);
+    let health = Arc::new(HealthCounters::new());
+    let thread_health = Arc::clone(&health);
+    let writer_path = path.clone();
+    let handle = std::thread::Builder::new()
+        .name("unified-log-writer".to_string())
+        .spawn(move || writer_loop(rx, thread_health, writer_path, MAX_SIZE, failing_open))
+        .expect("spawn writer loop");
+
+    // Each flush-only batch must count exactly one error; the first call is
+    // acked before the second is sent, so the batches cannot coalesce.
+    assert!(!request_flush(&tx, Duration::from_secs(2)));
+    assert!(!request_flush(&tx, Duration::from_secs(2)));
+    assert_eq!(
+        health.write_errors.load(Ordering::Relaxed),
+        2,
+        "one write_error per failed batch, not per queued command"
+    );
+    assert!(
+        !path.exists(),
+        "an unavailable core must not create a log file"
+    );
+
+    drop(tx);
+    handle.join().unwrap();
 }
 
 // -----------------------------------------------------------------------

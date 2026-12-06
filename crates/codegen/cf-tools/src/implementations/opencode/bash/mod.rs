@@ -438,6 +438,9 @@ impl cf_tool_runtime::Tool for BashTool {
             });
         }
 
+        // Clone the capture evidence before the fields below move `result`
+        // away, then attach it to the `BashOutput` sidecar.
+        let capture = result.capture.clone();
         Ok(BashToolOutput::Bash(BashOutput {
             output_for_prompt: BashOutput::make_output_for_prompt(&result.combined_output),
             output: result.combined_output.into_bytes(),
@@ -454,6 +457,7 @@ impl cf_tool_runtime::Tool for BashTool {
             total_bytes: result.total_bytes,
             output_delta: None,
             was_bare_echo: false,
+            capture,
         }))
     }
 }
@@ -900,6 +904,7 @@ mod tests {
             total_bytes: 5,
             output_delta: None,
             was_bare_echo: false,
+            capture: None,
         });
         let tool_output: ToolOutput = bash.into();
         assert!(matches!(tool_output, ToolOutput::Bash(_)));

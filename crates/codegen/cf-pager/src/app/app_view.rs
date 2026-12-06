@@ -1118,6 +1118,17 @@ impl AppView {
     }
     /// Apply typed auth metadata from the shell.
     pub fn apply_auth_meta(&mut self, meta: &cf_shell::auth::AuthMeta) {
+        self.apply_auth_meta_with_env(meta, cf_config::env_bool("QIDI_VOICE_MODE"));
+    }
+
+    /// [`Self::apply_auth_meta`] with the resolved `QIDI_VOICE_MODE` override
+    /// passed in (tests inject it; production reads the environment). The env
+    /// value drives the backend-aware voice gate at the identity-change site.
+    pub(crate) fn apply_auth_meta_with_env(
+        &mut self,
+        meta: &cf_shell::auth::AuthMeta,
+        voice_env: Option<bool>,
+    ) {
         self.pending_gate_verification = None;
         let was_gated = self.gate.is_some();
         self.team_id = meta.team_id.clone();
@@ -1144,21 +1155,49 @@ impl AppView {
                 .is_some_and(is_api_key_label);
         self.usage_visible = meta.team_name.is_none() && !self.is_api_key_auth;
         self.apply_tier_restrictions();
+        // Backend-aware identity-change gate: `QIDI_VOICE_MODE=0` wins, local
+        // ignores the tier drop, remote keeps the legacy API-key force-on /
+        // restricted-tier teardown.
         if self.is_api_key_auth {
-            self.ensure_voice_for_api_key();
-        } else if was_api_key && is_restricted_tier(self.subscription_tier.as_deref()) {
+            self.ensure_voice_for_api_key_with_env(voice_env);
+        } else if was_api_key
+            && is_restricted_tier(self.subscription_tier.as_deref())
+            && (!self.is_local_voice_backend() || voice_env == Some(false))
+        {
             self.voice_reset();
             self.voice_ui_active = false;
             self.apply_voice_mode_enabled(false);
+        }
+        if self.is_local_voice_backend() {
+            // Local mode has no remote/tier gate at all: re-assert the gate
+            // (env=false stays a hard kill).
+            self.apply_voice_mode_enabled(voice_env != Some(false));
         }
         if let Some(show) = meta.show_resolved_model {
             self.show_resolved_model = show;
         }
     }
     pub(crate) fn ensure_voice_for_api_key(&mut self) {
+        self.ensure_voice_for_api_key_with_env(cf_config::env_bool("QIDI_VOICE_MODE"));
+    }
+
+    /// [`Self::ensure_voice_for_api_key`] with the resolved env override passed
+    /// in (tests inject it; production reads `QIDI_VOICE_MODE`). API-key sessions
+    /// keep voice on (billable STT), but `QIDI_VOICE_MODE=0` outranks them.
+    pub(crate) fn ensure_voice_for_api_key_with_env(&mut self, env: Option<bool>) {
+        if env == Some(false) {
+            return;
+        }
         if self.is_api_key_auth && !self.voice_mode_enabled {
             self.apply_voice_mode_enabled(true);
         }
+    }
+
+    /// Whether `[voice].backend = "local"` (offline STT). Local voice ignores
+    /// the remote `voice_mode_enabled` flag and tier restrictions; only
+    /// `QIDI_VOICE_MODE=0` and a no-audio build disable it.
+    pub fn is_local_voice_backend(&self) -> bool {
+        self.voice_config.backend == cf_voice::config::VoiceBackend::Local
     }
     /// Create a new AppView with the given ACP connection details.
     pub fn new(
@@ -1420,12 +1459,16 @@ impl AppView {
     /// `x.ai/settings/update` handler when the subscription tier changes, so
     /// a mid-session upgrade lifts the restrictions without a restart.
     pub fn apply_tier_restrictions(&mut self) {
+        // Tier restriction is a pure function of auth state; local (offline)
+        // voice only lifts the `/voice` denial — the media / usage gates stay.
         let restricted = self.team_name.is_none()
             && !self.is_api_key_auth
             && is_restricted_tier(self.subscription_tier.as_deref());
+        let local_voice = self.is_local_voice_backend();
         let names: Vec<String> = if restricted {
             TIER_RESTRICTED_COMMANDS
                 .iter()
+                .filter(|n| !(local_voice && **n == "voice"))
                 .map(|n| (*n).to_string())
                 .collect()
         } else {
@@ -1447,7 +1490,7 @@ impl AppView {
     /// keybinding, which bypasses the slash registry entirely (see
     /// [`crate::app::dispatch::voice`]).
     pub fn is_voice_tier_restricted(&self) -> bool {
-        self.tier_restricted_commands.iter().any(|c| c == "voice")
+        !self.is_local_voice_backend() && self.tier_restricted_commands.iter().any(|c| c == "voice")
     }
     /// Draw-time expiry can flip the live-announcement predicate between
     /// pushes; resync the slash gate only when it diverges from the stored
@@ -10364,5 +10407,106 @@ pub(crate) mod tests {
             outcome,
             InputOutcome::Action(Action::CycleSessionSourceFilter)
         ));
+    }
+
+    // --- local backend gate at the identity-change site --------------------
+
+    use cf_voice::config::VoiceBackend;
+
+    #[test]
+    fn local_identity_change_ignores_restricted_tier() {
+        let mut app = test_app();
+        app.voice_config.backend = VoiceBackend::Local;
+        // Default meta = no team, no API key, tier None (restricted for remote).
+        app.apply_auth_meta_with_env(&cf_shell::auth::AuthMeta::default(), None);
+        assert!(
+            app.voice_mode_enabled,
+            "local mode re-asserts the gate on identity change"
+        );
+        assert!(!app.is_voice_tier_restricted());
+        assert!(
+            !app.tier_restricted_commands.iter().any(|c| c == "voice"),
+            "local mode lifts only the /voice denial"
+        );
+        for name in TIER_RESTRICTED_COMMANDS.iter().filter(|n| **n != "voice") {
+            assert!(
+                app.tier_restricted_commands.iter().any(|c| c == name),
+                "/{name} must stay restricted in local mode"
+            );
+        }
+    }
+
+    #[test]
+    fn env_force_off_wins_at_identity_change_for_local() {
+        let mut app = test_app();
+        app.voice_config.backend = VoiceBackend::Local;
+        app.apply_auth_meta_with_env(&cf_shell::auth::AuthMeta::default(), Some(false));
+        assert!(
+            !app.voice_mode_enabled,
+            "QIDI_VOICE_MODE=0 must win over local mode"
+        );
+    }
+
+    #[test]
+    fn api_key_force_on_does_not_override_env_false() {
+        let mut app = test_app();
+        app.is_api_key_auth = true;
+        app.voice_mode_enabled = false;
+        app.ensure_voice_for_api_key_with_env(Some(false));
+        assert!(
+            !app.voice_mode_enabled,
+            "env=false outranks the API-key force-on"
+        );
+        app.ensure_voice_for_api_key_with_env(None);
+        assert!(
+            app.voice_mode_enabled,
+            "without env the force-on still works"
+        );
+    }
+
+    #[test]
+    fn local_api_key_tier_drop_does_not_reset_recording() {
+        let mut app = test_app();
+        app.voice_config.backend = VoiceBackend::Local;
+        app.is_api_key_auth = true;
+        app.apply_voice_mode_enabled(true);
+        app.voice_ui_active = true;
+        app.voice_state = VoiceState::Recording {
+            hold: false,
+            target: VoiceTarget::Agent(AgentId(0)),
+            interim: None,
+        };
+        let meta = cf_shell::auth::AuthMeta {
+            subscription_tier: Some("Free".into()),
+            ..Default::default()
+        };
+        app.apply_auth_meta_with_env(&meta, None);
+        assert!(
+            matches!(app.voice_state, VoiceState::Recording { .. }),
+            "local recording must survive an API-key → Free tier drop"
+        );
+        assert!(app.voice_mode_enabled);
+        assert!(!app.is_voice_tier_restricted());
+    }
+
+    #[test]
+    fn remote_api_key_tier_drop_still_resets() {
+        let mut app = test_app();
+        assert_eq!(app.voice_config.backend, VoiceBackend::Remote);
+        app.is_api_key_auth = true;
+        app.apply_voice_mode_enabled(true);
+        app.voice_ui_active = true;
+        app.voice_state = VoiceState::Recording {
+            hold: false,
+            target: VoiceTarget::Agent(AgentId(0)),
+            interim: None,
+        };
+        let meta = cf_shell::auth::AuthMeta {
+            subscription_tier: Some("Free".into()),
+            ..Default::default()
+        };
+        app.apply_auth_meta_with_env(&meta, None);
+        assert!(matches!(app.voice_state, VoiceState::Idle));
+        assert!(!app.voice_mode_enabled);
     }
 }

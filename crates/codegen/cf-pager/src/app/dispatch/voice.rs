@@ -4,6 +4,19 @@ use super::session::lifecycle::dispatch_new_session;
 use crate::app::actions::Effect;
 use crate::app::app_view::{ActiveView, AppView, VoiceState, VoiceTarget};
 
+/// Shown when the user stops an offline capture, explaining the gap before the
+/// transcript lands. Remote STT streams partials, so only local uses it.
+const LOCAL_TRANSCRIBING_TOAST: &str = "Transcribing locally\u{2026}";
+
+/// Show [`LOCAL_TRANSCRIBING_TOAST`] after an explicit stop on the local
+/// backend. Submit / discard teardowns ([`voice_stop_on_submit`],
+/// `AppView::voice_reset`) never call this — only toggle and hold-release stops.
+fn show_local_transcribing_toast(app: &mut AppView) {
+    if app.is_local_voice_backend() {
+        app.show_toast(LOCAL_TRANSCRIBING_TOAST);
+    }
+}
+
 /// Tear down voice when a prompt box is **submitted** (Enter / send): release
 /// the mic and forget the session entirely (no trailing final) so a late
 /// in-flight final can't refill the box the user just sent, and a queued
@@ -150,6 +163,7 @@ pub(super) fn dispatch_voice_toggle(app: &mut AppView) -> Vec<Effect> {
     if app.voice_listening() {
         // Stop always succeeds — even if remote flag or `/voice` mode flipped mid-recording.
         app.voice_stop_keeping_final();
+        show_local_transcribing_toast(app);
         return vec![];
     }
     // Not recording: start. Mirrors `/voice` so the banner surfaces with one
@@ -164,6 +178,13 @@ pub(super) fn dispatch_voice_toggle(app: &mut AppView) -> Vec<Effect> {
 /// a Ctrl+Space release can neither cancel its queued start nor stop its
 /// recording.
 pub(super) fn dispatch_voice_stop(app: &mut AppView) -> Vec<Effect> {
+    // A release over a plain tap-toggle session is not ours and stops nothing;
+    // only a hold recording that actually ends shows the local transcribing
+    // toast (a cancelled hold cold-start captured nothing).
+    let stopped_hold = matches!(app.voice_state, VoiceState::Recording { hold: true, .. });
     app.voice_hold_release();
+    if stopped_hold {
+        show_local_transcribing_toast(app);
+    }
     vec![]
 }

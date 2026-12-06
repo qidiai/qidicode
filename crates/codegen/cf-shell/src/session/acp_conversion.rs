@@ -12,11 +12,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_client_protocol as acp;
+use cf_tool_types::{KillTaskOutput, TaskOutputOutput};
 use cf_tools::types::output::{
     ApplyPatchOutput, CodexGrepFilesOutput, ListDirOutput, MCPOutputDetails, ReadFileOutput,
     SearchReplaceEditContextInformation, SearchReplaceEditDetail, SearchReplaceOutput, ToolOutput,
 };
-use cf_tool_types::{KillTaskOutput, TaskOutputOutput};
 
 /// Rewrites real worktree paths to display paths in serialized output.
 ///
@@ -567,8 +567,7 @@ pub fn acp_tool_update(
                     message.clone()
                 }
                 cf_tools::types::output::AskUserQuestionOutput::QuestionsSent {
-                    message,
-                    ..
+                    message, ..
                 } => message.clone(),
             };
             Some(acp::ToolCallUpdate::new(
@@ -600,12 +599,12 @@ pub fn acp_tool_update(
         }
         ToolOutput::ExitPlanMode(exit) => {
             let message = match exit {
-                cf_tools::types::output::ExitPlanModeOutput::PlanReady {
-                    message, ..
-                } => message.clone(),
-                cf_tools::types::output::ExitPlanModeOutput::EmptyPlan {
-                    message, ..
-                } => message.clone(),
+                cf_tools::types::output::ExitPlanModeOutput::PlanReady { message, .. } => {
+                    message.clone()
+                }
+                cf_tools::types::output::ExitPlanModeOutput::EmptyPlan { message, .. } => {
+                    message.clone()
+                }
             };
             Some(acp::ToolCallUpdate::new(
                 acp::ToolCallId::new(Arc::from(tool_call_id)),
@@ -748,8 +747,8 @@ fn build_apply_patch_edit_details(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
     use cf_tools::types::output::*;
+    use std::path::PathBuf;
 
     #[test]
     fn test_acp_tool_update_read_file_success() {
@@ -782,9 +781,7 @@ mod tests {
     #[test]
     fn test_turn_end_plan_cleanup_preserves_semantics_and_priority() {
         use crate::tools::todo::plan_entry_from_todo_item;
-        use cf_tools::implementations::qidi_build::todo::{
-            TodoItem, TodoPriority, TodoStatus,
-        };
+        use cf_tools::implementations::qidi_build::todo::{TodoItem, TodoPriority, TodoStatus};
 
         // Simulate a mixed todo list at turn end.
         let items = [
@@ -852,16 +849,12 @@ mod tests {
     fn test_acp_plan_update_todo() {
         let output = ToolOutput::Todo(TodoWriteOutput::TodosUpdated(TodoWriteSuccess {
             summary_for_prompt: "tasks".to_string(),
-            todos: vec![
-                cf_tools::implementations::qidi_build::todo::TodoItem {
-                    content: "Task 1".to_string(),
-                    priority:
-                        cf_tools::implementations::qidi_build::todo::TodoPriority::Medium,
-                    status:
-                        cf_tools::implementations::qidi_build::todo::TodoStatus::Completed,
-                    meta: None,
-                },
-            ],
+            todos: vec![cf_tools::implementations::qidi_build::todo::TodoItem {
+                content: "Task 1".to_string(),
+                priority: cf_tools::implementations::qidi_build::todo::TodoPriority::Medium,
+                status: cf_tools::implementations::qidi_build::todo::TodoStatus::Completed,
+                meta: None,
+            }],
             state: cf_tools::implementations::qidi_build::todo::TodoState::default(),
         }));
         let plan = acp_plan_update(&output).unwrap();
@@ -1115,6 +1108,7 @@ mod tests {
             output_delta: None,
             total_bytes: 0,
             was_bare_echo: false,
+            capture: None,
         });
         let json = raw_output_json(&output, Some(&rw)).unwrap();
         let round_tripped: ToolOutput = serde_json::from_value(json).unwrap();

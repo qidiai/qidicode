@@ -159,6 +159,29 @@ fn terminal_notification_base(notif: &ToolNotification) -> Option<&BashNotificat
     }
 }
 
+/// Coalesce the notifications already queued behind `first` into one delta.
+///
+/// Returns the newest [`BashOutputChunk`] (largest `total_bytes`) plus the
+/// first non-chunk notification, which the caller must still process. A
+/// terminal bash notification (`Complete` / `Timeout` / `Backgrounded`) can
+/// be queued in the same batch as the chunks — the actor sends it right
+/// before `run` returns — and its final [`BashNotificationBase`] carries the
+/// tail bytes appended after the last periodic chunk. Stopping at it instead
+/// of swallowing it is what keeps that tail in the emitted stream.
+fn drain_coalesced_chunks(
+    first: BashOutputChunk,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<ToolNotification>,
+) -> (BashOutputChunk, Option<ToolNotification>) {
+    let mut latest = first;
+    while let Ok(next) = rx.try_recv() {
+        match next {
+            ToolNotification::BashOutputChunk(chunk) => latest = chunk,
+            other => return (latest, Some(other)),
+        }
+    }
+    (latest, None)
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // Params
 // ───────────────────────────────────────────────────────────────────────────
@@ -1781,15 +1804,28 @@ impl cf_tool_runtime::Tool for BashTool {
                             Some(ToolNotification::BashOutputChunk(chunk)) => {
                                 // Coalesce: drain queued chunks, keep the newest
                                 // (largest total_bytes), emit one delta per drain.
-                                let mut latest = chunk;
-                                while let Ok(ToolNotification::BashOutputChunk(next)) = rx.try_recv() {
-                                    latest = next;
-                                }
+                                // A terminal notification queued in the same
+                                // batch is retained (never consumed-and-dropped)
+                                // and folded after the merged delta, in arrival
+                                // order, so its tail bytes are not lost.
+                                let (latest, pending_terminal) =
+                                    drain_coalesced_chunks(chunk, &mut rx);
                                 if stream_progress
                                     && let Some(p) =
                                         bash_output_chunk_progress(spec, &latest, &mut last_total)
                                 {
                                     yield cf_tool_runtime::ToolStreamItem::Progress(p);
+                                }
+                                if let Some(notif) = pending_terminal
+                                    && stream_progress
+                                    && let Some(base) = terminal_notification_base(&notif)
+                                {
+                                    let synthetic = BashOutputChunk { base: base.clone() };
+                                    if let Some(p) =
+                                        bash_output_chunk_progress(spec, &synthetic, &mut last_total)
+                                    {
+                                        yield cf_tool_runtime::ToolStreamItem::Progress(p);
+                                    }
                                 }
                             }
                             Some(notif) => {
@@ -2261,6 +2297,11 @@ impl cf_tool_runtime::Tool for BashTool {
                 });
             }
 
+            // B1 capture handoff (Phase 0): clone the capture evidence BEFORE
+            // the fields below move `result` away, then attach it to the
+            // `BashOutput` sidecar. It is skipped by serde/schemars, so it
+            // never enters model-visible JSON or the prompt track.
+            let capture_evidence = result.capture.clone();
             let normalized_output = BashOutput::make_output_for_prompt(&result.combined_output);
             let mut bash = BashOutput {
                 output_for_prompt: normalized_output,
@@ -2276,11 +2317,11 @@ impl cf_tool_runtime::Tool for BashTool {
                 total_bytes: result.total_bytes,
                 output_delta: None,
                 was_bare_echo: false,
+                capture: capture_evidence,
             };
             // Model-visible prompt track: the legacy `format_default_prompt`
-            // leaf (pre-B2 behaviour), derived from the literal above. B1
-            // capture evidence stays on `result.capture` and is never rendered
-            // into the model-visible output.
+            // leaf (pre-B2 behaviour), derived from the literal above. The
+            // capture sidecar is never rendered into the model-visible output.
             bash.output_for_prompt = format_default_prompt(&bash);
 
             // Bare `echo "<msg>"` usage (common model anti-pattern for "just output something").
@@ -2299,10 +2340,8 @@ impl cf_tool_runtime::Tool for BashTool {
             // Detection reads the model-visible prompt track: the normalized
             // output plus the `exit:` header.
             if bash.exit_code == 0
-                && let Some(ops) = crate::util::git_detect::detect_git_ops(
-                    &bash.command,
-                    &bash.output_for_prompt,
-                )
+                && let Some(ops) =
+                    crate::util::git_detect::detect_git_ops(&bash.command, &bash.output_for_prompt)
             {
                 if ops.committed {
                     tracing::info_span!("git.commit", tool_name = "run_terminal_cmd")
@@ -3108,10 +3147,13 @@ mod tests {
         // Fast-exiting command that emits its full output in one burst —
         // exercises the "drained after the last periodic chunk" path that the
         // bug missed. ASCII so lossy UTF-8 conversion is exact.
-        #[cfg(windows)]
-        let cmd = "'tail-bytes-after-final-tick'";
-        #[cfg(not(windows))]
-        let cmd = "printf 'tail-bytes-after-final-tick\n'";
+        //
+        // Deliberately shell-portable: `echo <word>` prints the word under Git
+        // Bash, cmd.exe and PowerShell alike, so the test holds for every
+        // `QIDI_SHELL` value. A bare quoted word (`'tail-...'`) only *prints*
+        // under PowerShell — Git Bash runs it as a command lookup and exits
+        // 127, which made this test fail on a bash-backed session.
+        let cmd = "echo tail-bytes-after-final-tick";
         let mut stream = cf_tool_runtime::Tool::execute(
             &tool,
             test_ctx(resources.into_shared()),
@@ -3164,6 +3206,82 @@ mod tests {
         }
     }
 
+    /// Deterministic regression guard for the coalesce drain: when a chunk and
+    /// the terminal `BashExecutionComplete` land in the same batch, the drain
+    /// must keep the newest chunk AND retain the terminal notification instead
+    /// of consuming-and-dropping it.
+    ///
+    /// Pre-fix the loop read `while let Ok(BashOutputChunk(next)) =
+    /// rx.try_recv()`: it exited on the `Complete` and discarded the value, so
+    /// the tail bytes carried by its final `BashNotificationBase` were lost.
+    #[test]
+    fn coalesce_drain_keeps_queued_terminal_notification() {
+        fn base(output: &[u8], total: usize) -> BashNotificationBase {
+            BashNotificationBase {
+                tool_call_id: "t".into(),
+                command: "c".into(),
+                output: output.to_vec(),
+                total_bytes: total,
+                truncated: false,
+                cwd: PathBuf::from("/"),
+            }
+        }
+
+        let (handle, mut rx) = ToolNotificationHandle::channel();
+        // Same batch, in arrival order: the chunk already popped by
+        // `rx.recv()`, a newer chunk, then the terminal notification the actor
+        // sends just before `run` returns.
+        let first = BashOutputChunk {
+            base: base(b"abc", 3),
+        };
+        handle.send_output_chunk(BashOutputChunk {
+            base: base(b"abcdef", 6),
+        });
+        handle.send_complete(BashExecutionComplete {
+            base: base(b"abcdefXYZ", 9),
+            exit_code: Some(0),
+            signal: None,
+        });
+
+        let (latest, pending) = drain_coalesced_chunks(first, &mut rx);
+        assert_eq!(
+            latest.base.total_bytes, 6,
+            "drain must keep the newest queued chunk"
+        );
+        let pending = pending.expect("terminal notification must be retained, not dropped");
+        assert!(
+            matches!(pending, ToolNotification::BashExecutionComplete(_)),
+            "expected the queued BashExecutionComplete"
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "the drain must leave nothing queued behind the retained terminal"
+        );
+
+        // Merged chunk first, then the terminal fold: the tail bytes (6 → 9)
+        // must still surface as one final delta.
+        let spec = BASH_CAPABILITIES.streaming.as_ref().unwrap();
+        let mut last_total = 0usize;
+        let merged = bash_output_chunk_progress(spec, &latest, &mut last_total).unwrap();
+        assert_eq!(
+            read_chunk_progress(&merged),
+            ("abcdef".to_string(), 6, false, false)
+        );
+        let terminal_base = terminal_notification_base(&pending).expect("terminal base");
+        let synthetic = BashOutputChunk {
+            base: terminal_base.clone(),
+        };
+        let tail = bash_output_chunk_progress(spec, &synthetic, &mut last_total).unwrap();
+        assert_eq!(
+            read_chunk_progress(&tail),
+            ("XYZ".to_string(), 9, false, false)
+        );
+        assert_eq!(
+            last_total, 9,
+            "last_total must reach the terminal total_bytes"
+        );
+    }
+
     // ─── Tests ───
 
     #[tokio::test]
@@ -3209,6 +3327,7 @@ mod tests {
             total_bytes: output.len(),
             output_delta: None,
             was_bare_echo: false,
+            capture: None,
         }
     }
 
@@ -3229,11 +3348,17 @@ mod tests {
             total_bytes: "hello world\n".len(),
             pid: Some(7),
             capture: Some(crate::computer::types::TerminalCaptureSummary {
-                capture_hash: Some("capture-layer-hash".to_string()),
+                // SHA-256 of `hello world\n` (the captured/retained bytes below);
+                // both layers cover the same bytes, so the hashes agree.
+                capture_hash: Some(
+                    "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447".to_string(),
+                ),
                 capture_bytes: "hello world\n".len() as u64,
                 capture_complete: true,
                 capture_incomplete_reason: None,
-                retained_file_hash: Some("retained-layer-hash".to_string()),
+                retained_file_hash: Some(
+                    "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447".to_string(),
+                ),
                 retained_bytes: Some("hello world\n".len() as u64),
                 evidence_incomplete: false,
                 evidence_incomplete_reasons: vec![],
@@ -3255,6 +3380,10 @@ mod tests {
         let BashToolOutput::Foreground(bash) = result else {
             panic!("expected foreground");
         };
+        assert!(
+            bash.capture.is_some(),
+            "B1 capture must survive BashOutput construction"
+        );
         // B1 evidence file locator is filled independently of capture content.
         assert!(
             !bash.output_file.is_empty(),
@@ -3698,6 +3827,7 @@ mod tests {
             total_bytes: output.len(),
             output_delta: None,
             was_bare_echo: false,
+            capture: None,
         };
         bash.output_for_prompt = format_default_prompt(&bash);
         bash

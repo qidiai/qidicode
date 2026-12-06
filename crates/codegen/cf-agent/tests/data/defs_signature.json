@@ -256,6 +256,12 @@
       "properties": {
         "target_directory": {
           "type": "string"
+        },
+        "view": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },

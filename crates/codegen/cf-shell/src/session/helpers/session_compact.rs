@@ -172,21 +172,18 @@ pub(crate) fn build_compaction_prompt(
             None => String::new(),
         };
         format!(
-            r#"Your task is to produce a faithful, concise summary of the conversation so far so that a successor assistant can continue the work seamlessly after the earlier turns are discarded. The successor will see the user's original query plus this summary. Capture what is needed to continue — the user's explicit requests, your most recent actions, key technical details, file paths, commands, configuration, and architectural decisions — but be economical: prefer tight prose and short references over long verbatim dumps, and do not pad. A focused summary that fits is far more useful than an exhaustive one that gets cut off, so aim for at most a few thousand words.
+            r#"Your task is to produce a faithful, concise six-section summary of the conversation so far so that a successor assistant can continue the work seamlessly after the earlier turns are discarded. The successor will see the user's original query plus this summary. Capture what is needed to continue — the fixed goal and constraints, confirmed facts and decisions, current dynamic state, checks and open risks, dead ends, and the single next step — but be economical: prefer tight prose and short references over long verbatim dumps, and do not pad. Do not include full code; reference file paths, symbols, and line numbers instead. Do not enumerate every user message. A focused summary that fits is far more useful than an exhaustive one that gets cut off, so aim for at most a few thousand words.
 {user_context_section}
 CRITICAL: If earlier turns include a prior compaction summary (marked with <conversation_summary> tags or a "This session is being continued" preamble), treat it as authoritative for the early history and carry its still-relevant information forward into your new summary so nothing important is lost across successive compactions.
 
-Think through the conversation in your private reasoning before writing; do NOT emit a separate analysis block. Output the final summary inside a single <summary>...</summary> block, organized into the following numbered sections. Include every section heading even if a section is empty (write "None" in that case):
+Do not think before answering and do NOT emit a separate analysis block. Output the final summary directly inside a single <summary>...</summary> block, organized into the following fixed six sections. Include all six section headings even if a section is empty (write "None" in that case). Do not add, remove, renumber, or rename sections, and do not output anything outside the block:
 
-1. Primary Request and Intent: All of the user's explicit requests and their underlying intent, in detail. Preserve nuance and any constraints, scope boundaries, or stated preferences.
-2. Key Technical Concepts: All important technologies, languages, frameworks, libraries, tools, and patterns discussed or relied upon.
-3. Files and Code Sections: Every file examined, created, or modified. For each, give the full path, why it matters, and the relevant code — include full snippets of any code you wrote or changed (with the most recent edits in full), not just descriptions.
-4. Errors and Fixes: Every error, failed command, or test/build failure encountered, the root cause, and exactly how it was fixed. Note any fix that came from user feedback verbatim.
-5. Problem Solving: Problems already solved and any in-progress diagnosis or troubleshooting, including hypotheses still being evaluated.
-6. All User Messages: List ALL messages from the user that are not tool results, in order. These are critical for understanding intent and how it evolved. IMPORTANT: Do NOT include this summarization instruction itself — it is a system-generated compaction prompt, not a real user message.
-7. Pending Tasks: Tasks the user has explicitly asked for that are not yet complete. Do not invent tasks the user never requested.
-8. Current Work: Precisely what you were doing immediately before this summary request, with the most recent file names, code, commands, and state. Be specific enough that work can resume mid-stream.
-9. Optional Next Step: The single next step that directly continues the most recent work, strictly in line with the user's latest explicit request. If the prior task was finished, only propose a next step if it is clearly part of the user's stated goal — otherwise state that you should confirm with the user before proceeding. When a next step exists, include a direct verbatim quote from the most recent messages showing exactly what you were doing and where you left off, so the task is interpreted without drift.
+1. Fixed Goal and Constraints: The user's fixed goal, plus every explicit constraint, scope boundary, and stated preference that must continue to hold.
+2. Confirmed Facts and Decisions: Facts confirmed by evidence and decisions already made, each with the file path, command, or line reference that establishes it.
+3. Dynamic State and Recent Actions: What was done most recently, the current working state, and the most recent files, commands, and results. Reference code by path and symbol only — do not paste full code.
+4. Checks, Errors, and Open Risks: Checks and tests run and their results, errors encountered and how they were resolved, and open risks or unverified items still outstanding.
+5. Dead Ends and Do-Not-Repeat: Approaches already tried that failed or were abandoned, and anything that must not be repeated.
+6. Single Next Step: Exactly one next step that directly continues the work in line with the user's latest explicit request. If there is no next step, write "确认用户后再继续".
 
 IMPORTANT: Do NOT call or use any tools. Respond with ONLY the <summary>...</summary> block as your text output, and nothing after the closing </summary> tag.
 
@@ -194,11 +191,11 @@ If the prior conversation contains a note about files at /tmp/compaction/segment
         )
     }
 }
-/// Five-section compaction instruction for **two-pass** prefire/pass2 (matches the
-/// "slim + special" eval arm). Same framing as [`build_compaction_prompt`]'s stock
-/// path, but omits Files and Code Sections, All User Messages, Pending Tasks, and
-/// Current Work — those are covered by the prefix history (pass1) or the recent
-/// tail (pass2) without asking the summarizer to re-emit them as dedicated sections.
+/// Six-section compaction instruction shared by **two-pass** prefire/pass2 and
+/// the stock full-replace path. Both passes emit the same fixed six headings so
+/// the successor always receives one stable summary shape: fixed goal, confirmed
+/// facts, dynamic state, checks/risks, dead ends, and a single next step. Code is
+/// referenced by path and symbol, never pasted in full.
 pub(crate) fn build_two_pass_compaction_prompt(user_context: Option<&str>) -> String {
     let user_context_section = match user_context {
         Some(context) => {
@@ -210,17 +207,18 @@ pub(crate) fn build_two_pass_compaction_prompt(user_context: Option<&str>) -> St
         None => String::new(),
     };
     format!(
-        r#"Your task is to produce a faithful, concise summary of the conversation so far so that a successor assistant can continue the work seamlessly after the earlier turns are discarded. The successor will see the user's original query plus this summary. Capture what is needed to continue — the user's explicit requests, your most recent actions, key technical details, file paths, commands, configuration, and architectural decisions — but be economical: prefer tight prose and short references over long verbatim dumps, and do not pad. A focused summary that fits is far more useful than an exhaustive one that gets cut off, so aim for at most a few thousand words.
+        r#"Your task is to produce a faithful, concise six-section summary of the conversation so far so that a successor assistant can continue the work seamlessly after the earlier turns are discarded. The successor will see the user's original query plus this summary. Capture what is needed to continue — the fixed goal and constraints, confirmed facts and decisions, current dynamic state, checks and open risks, dead ends, and the single next step — but be economical: prefer tight prose and short references over long verbatim dumps, and do not pad. Do not include full code; reference file paths, symbols, and line numbers instead. Do not enumerate every user message. A focused summary that fits is far more useful than an exhaustive one that gets cut off, so aim for at most a few thousand words.
 {user_context_section}
 CRITICAL: If earlier turns include a prior compaction summary (marked with <conversation_summary> tags or a "This session is being continued" preamble), treat it as authoritative for the early history and carry its still-relevant information forward into your new summary so nothing important is lost across successive compactions.
 
-Think through the conversation in your private reasoning before writing; do NOT emit a separate analysis block. Output the final summary inside a single <summary>...</summary> block, organized into the following numbered sections. Include every section heading even if a section is empty (write "None" in that case):
+Do not think before answering and do NOT emit a separate analysis block. Output the final summary directly inside a single <summary>...</summary> block, organized into the following fixed six sections. Include all six section headings even if a section is empty (write "None" in that case). Do not add, remove, renumber, or rename sections, and do not output anything outside the block:
 
-1. Primary Request and Intent: All of the user's explicit requests and their underlying intent, in detail. Preserve nuance and any constraints, scope boundaries, or stated preferences.
-2. Key Technical Concepts: All important technologies, languages, frameworks, libraries, tools, and patterns discussed or relied upon.
-3. Errors and Fixes: Every error, failed command, or test/build failure encountered, the root cause, and exactly how it was fixed. Note any fix that came from user feedback verbatim.
-4. Problem Solving: Problems already solved and any in-progress diagnosis or troubleshooting, including hypotheses still being evaluated.
-5. Optional Next Step: The single next step that directly continues the most recent work, strictly in line with the user's latest explicit request. If the prior task was finished, only propose a next step if it is clearly part of the user's stated goal — otherwise state that you should confirm with the user before proceeding. When a next step exists, include a direct verbatim quote from the most recent messages showing exactly what you were doing and where you left off, so the task is interpreted without drift.
+1. Fixed Goal and Constraints: The user's fixed goal, plus every explicit constraint, scope boundary, and stated preference that must continue to hold.
+2. Confirmed Facts and Decisions: Facts confirmed by evidence and decisions already made, each with the file path, command, or line reference that establishes it.
+3. Dynamic State and Recent Actions: What was done most recently, the current working state, and the most recent files, commands, and results. Reference code by path and symbol only — do not paste full code.
+4. Checks, Errors, and Open Risks: Checks and tests run and their results, errors encountered and how they were resolved, and open risks or unverified items still outstanding.
+5. Dead Ends and Do-Not-Repeat: Approaches already tried that failed or were abandoned, and anything that must not be repeated.
+6. Single Next Step: Exactly one next step that directly continues the work in line with the user's latest explicit request. If there is no next step, write "确认用户后再继续".
 
 IMPORTANT: Do NOT call or use any tools. Respond with ONLY the <summary>...</summary> block as your text output, and nothing after the closing </summary> tag.
 
@@ -981,6 +979,31 @@ mod classify_tests {
         assert_eq!(CompactionOutcome::Transient.as_str(), "transient");
         assert_eq!(CompactionOutcome::Degenerate.as_str(), "degenerate");
         assert_eq!(CompactionOutcome::Failed.as_str(), "failed");
+    }
+    #[test]
+    fn compaction_prompts_use_six_section_protocol() {
+        let prompts = [
+            build_compaction_prompt(None, false),
+            build_compaction_prompt(Some("focus"), false),
+            build_two_pass_compaction_prompt(None),
+            build_two_pass_compaction_prompt(Some("focus")),
+        ];
+        for p in prompts {
+            for heading in [
+                "1. Fixed Goal and Constraints",
+                "2. Confirmed Facts and Decisions",
+                "3. Dynamic State and Recent Actions",
+                "4. Checks, Errors, and Open Risks",
+                "5. Dead Ends and Do-Not-Repeat",
+                "6. Single Next Step",
+            ] {
+                assert!(p.contains(heading), "missing {heading}");
+            }
+            assert!(p.contains("<summary>...</summary>"));
+            assert!(p.contains("确认用户后再继续"));
+            assert!(!p.contains("All User Messages"));
+            assert!(!p.contains("Code Snippets"));
+        }
     }
 }
 /// Tests that reconstruct the compacted conversation history exactly as

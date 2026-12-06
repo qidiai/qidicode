@@ -84,23 +84,23 @@ const PER_TOOL_TOKEN_CEILING: [(&str, u64); 29] = [
     ("get_command_or_subagent_output", 280), // 350 → 316 → 254
     ("grep", 402),                           // 526 → 506 → 365
     ("kill_command_or_subagent", 175),       // 179 → 159
-    ("list_dir", 191),                       // 191 → 173
-    ("monitor", 252),                        // 352 → 334 → 229
-    ("qidi_build:SchedulerCreate", 318),     // 310 → 289
-    ("qidi_build:UpdateGoal", 278),          // 272 → 252
-    ("read_file", 294),                      // 400 → 381 → 267
-    ("run_terminal_command", 521),           // 673 → 639 → 473
-    ("scheduler_delete", 98),                // 110 → 89
-    ("scheduler_list", 61),                  // 75 → 55
-    ("search_replace", 253),                 // 303 → 270 → 230
-    ("search_tool", 158),                    // 195 → 163 → 143
-    ("skill", 260),                          // 268 → 236
-    ("spawn_subagent", 874),                 // 999 → 980 → 794
-    ("think", 168),                          // 255 → 226 → 152
-    ("todo_write", 313),                     // 303 → 284
-    ("use_tool", 157),                       // 219 → 185 → 142
-    ("wait_commands_or_subagents", 283),     // 278 → 257
-    ("write", 129),                          // 147 → 117
+    ("list_dir", 220), // 173 → 188 (desc hint) → 209 (view input) → 219 (usage hint)
+    ("monitor", 252),  // 352 → 334 → 229
+    ("qidi_build:SchedulerCreate", 318), // 310 → 289
+    ("qidi_build:UpdateGoal", 278), // 272 → 252
+    ("read_file", 294), // 400 → 381 → 267
+    ("run_terminal_command", 521), // 673 → 639 → 473
+    ("scheduler_delete", 98), // 110 → 89
+    ("scheduler_list", 61), // 75 → 55
+    ("search_replace", 253), // 303 → 270 → 230
+    ("search_tool", 158), // 195 → 163 → 143
+    ("skill", 260),    // 268 → 236
+    ("spawn_subagent", 874), // 999 → 980 → 794
+    ("think", 168),    // 255 → 226 → 152
+    ("todo_write", 313), // 303 → 284
+    ("use_tool", 157), // 219 → 185 → 142
+    ("wait_commands_or_subagents", 283), // 278 → 257
+    ("write", 129),    // 147 → 117
 ];
 
 /// Structural signature baseline (tool name / property keys / `type` /

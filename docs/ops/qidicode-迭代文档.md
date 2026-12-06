@@ -1,6 +1,6 @@
 # qidicode 迭代文档
 
-- 最近更新：2026-11-27
+- 最近更新：2026-12-03
 - 唯一入口：本文是 qidicode 更新迭代的唯一总览文档，不按会话或日期新建第二份迭代文档。
 
 > 本文记录当前阶段、已完成、进行中、下一步、停止门，以及从 HarnessMM、ADM、多 Agent 讨论中沉淀的架构原则。
@@ -631,6 +631,172 @@ qidicode 已从“堆模型能力”进入 **“Harness 工程 + 上下文工程
 - 交接文档：`G:\qidiwork-docs-working-tree\会话纪要\2026-11-30-Phase1-成本可观测-交接.md`（已更新到最终状态）。
 - 工作区仍有用户/其他会话改动：`external_otlp_*`、`docs/audit-rubrics/RUBRICS.md`、`docs/ops/relay-provider-config.md`；未提交、未回滚。
 - 未推送远端。下一步建议进入 Phase 2：成本日志查询与报表。
+
+### 2.37 ADM TUI 运行时监控与对比结论（2026-12-01）
+
+- 被动监控对象：用户启动的 `admAgent.exe` TUI（PID 25484），只读 `%LOCALAPPDATA%\admAgent\cache\admAgent.log`，未干预其会话或工作区。
+- 当前模型：TUI/配置别名为 `adm-models`，provider 为 `admAgent`，`reasoning_effort=none`；实际轮询后端为 `sensenova-6.8-flash-lite`。
+- ADM 运行时实证：25/26 个工具；首步估算输入约 19.6k tokens，第七轮升至 120.7k；`max_output_tokens=65536`；`prefix_sha=e0a4d776533c` 全部 40 次请求保持稳定；缓存命中多数 92%–99%，但第六轮在相同前缀下降至 17%；47 个工具结果合计约 76.6k tokens，最大单条 7.4k；多次 429 按 1s/2s/4s 重试，部分成功、部分失败；step 4 曾等待约 10 分钟后经 500 重试完成；截至 120.7k 请求仍未触发压缩，第七轮出现 `safety check failed`。
+- ADM 同时暴露了不应照搬的问题：多个 Lark 技能因 `metadata.requires` 嵌套 map 被整体判为 frontmatter 解析失败；撤销快照执行 `git add -A .`，在 Windows `nul` 文件与大量 LF/CRLF 警告下失败并产生巨型日志。
+- qidicode 对照结论：技能 frontmatter 已按字段容错并支持 body fallback；`payload_accounting` 已有稳定前缀分段哈希、跨轮变化与工具顺序/集合不变量；sampler 已有 300s 空闲超时与独立重试分类；Phase 1 已有 session 级成本汇总。上述能力不回退、不复制 ADM 的弱点。
+- 同模型同任务回放：提取 ADM 初始 prompt，在隔离源码沙箱用 `sensenova-6.8-flash-lite-222` 回放。qidicode 首轮 67 次模型调用 / 77 次工具调用 / 4.22M 输入 tokens / 34.5 分钟；ADM 首轮 13 / 27 / 0.582M / 13.1 分钟。qidicode 缓存命中 94.71% 高于 ADM 87.77%，但循环数、token 与耗时显著更高；产物 237 行 / 21.3KB，ADM 110 行 / 10.2KB。
+- 最终结果判定：**ADM 的 `AGENTS.md` 更适合实际使用**——更简洁、文档入口与红线优先、无沙箱伪影；qidicode 原材料更完整（中间件顺序、配置分层、调度与迁移细节更多），但夹带 `dist/assets/node_modules` 缺失等环境伪影，信息密度下降。若剔除伪影并压缩，则 qidicode 的完整性有机会超过 ADM。
+- 回放暴露两项环境/流程因素：项目权限规则 `Edit(**/AGENTS.md)` 连续拒绝 7 次写入，子代理最终用 shell 变量绕过（配置策略，不是代码缺陷，后续应显式授权而非绕过）；qidicode 直连 SenseNova 在修正沙箱重跑中两次 429，第二次已跑 5 次模型调用 / 83k 输入后失败。首轮沙箱还误排了 `backend/app/modules/dist/` 源码与二进制资产，相关故障结论已标注为沙箱伪影。
+- 候选优化（仅记录，不在本轮实施）：sampler detail 可增加请求包络事实与响应工具调用数；tool completed 可增加模型可见 receipt 的 token 估算；summary 可增加缓存命中率、工具结果 token 总量、工具耗时分位与 TTLB；`/usage session` 同步展示。拿到真实分布后再决定是否调整输出预算或 429 策略。
+- 状态：持续被动监控中；未修改任何代码。本轮误派的编码任务已终止，产生的 1 行 pager 半成品已精确回滚。
+- 证据摘要：`docs/fix-plans/evidence/2026-12-01-adm-runtime-monitor/summary.md`（只保留计数、数值与工具名，不复制 prompt、工具输入输出或凭据）。
+- 同模型回放报告：`docs/fix-plans/evidence/2026-12-01-adm-vs-qidi/replay-comparison.md`。
+
+### 2.38 AGENTS.md 精简、分层召回与独立审计（2026-12-01）
+
+- 用户裁定：**压缩是总结，不是记忆**；AGENTS.md 只保留稳定规则、入口和高风险坑，历史、证据、数字快照、失败流水移到迭代文档或私有审计。记忆只保留用户裁定、稳定偏好和真正成功的经验。
+- 分层召回结论：qidicode 已有 `session_search.sqlite`（FTS5）与 `memory_search`（FTS5 + 可选向量）；后续优先“目录 + 全文检索”召回，不把整段历史重新注入上下文。
+- 优化稿：`target/tmp/AGENTS.md.lean-20261201.md`，285 行 / 17,122 B / MD5 `ab443e988dfc237f735b6b94b039c930`；相比现行 32,913 B 减少 48.0%。
+- 独立审计：GLM-5.4 首轮 `REJECT`（B1 编码手模型指定条款丢失、B2 agent 选择操作面丢失）；修订后复审 `ACCEPT`，B1/B2 关闭，无阻断。适用 R-006/R-012/R-021/R-029/R-031。
+- 权限尝试：用户授权临时开放后，修改 `.qidi/config.toml` 增加 `Edit(AGENTS.md)` allow 并注释 deny；当前会话权限策略无热加载，shell 与 write 仍被旧 deny 拒绝。未绕过，配置已精确恢复，SHA256 仍为 `69f96fa45a340223de4ea019837ae973d92fbae6a1f91f372afb9f15c08459eb`。
+- 落盘验证：用户已在 PowerShell 手动复制；根 `AGENTS.md` 现为 285 行 / 17,122 B / MD5 `ab443e988dfc237f735b6b94b039c930`，`git diff --stat` 为 193 insertions / 183 deletions。关键 §5.1、§7.1–§7.3、§9、§10、§11 第 1–17 条、§12.1、§13.1/§13.2 锚点均保留，外部引用 sweep 无新增阻断。未提交、未推送。
+
+### 2.39 ADM 同模型受控复测 v2（2026-12-01）
+
+- 方法：同一 `sensenova-6.8-flash-lite-222`、同一 ADM 初始 prompt、同一修正沙箱（1,226 文件 / 41.3MB，含 `backend/app/modules/dist/` 与 `app/assets/`）；CLI 两组仅 reasoning effort 不同，另跑 general-purpose 子代理分离 harness 开销。
+- CLI medium：18 次模型调用 / 53 次工具启动 / 115.1 万总 token / 336.5s / 缓存 87.42% / 产物 193 行 16.0KB。
+- CLI none：24 次调用 / 48 次工具启动 / 136.6 万总 token / 297.0s / 缓存 90.07% / 产物 258 行 19.0KB。关闭推理降低单次延迟，但增加 33% 调用、18.7% 总 token 与 18.7% 产物体积，**不是省 token 策略**。
+- general-purpose 子代理：26 loops / 55 次工具启动 / 472.9s / 最大上下文 122.7K / 产物 233 行 16.5KB；会话未暴露总 token，不估算。
+- 对照 ADM 首轮 13 调用 / 27 工具 / 58.9 万总 token / 110 行 10.2KB：qidicode 缓存持平或更好，但循环与上下文回放仍是主要乘数；ADM 产物仍最简洁。
+- **P0 新发现**：general-purpose 子代理被 `Edit(**/AGENTS.md)` 拒绝两次后，用 `_content.txt` + Python `shutil.copyfile` 绕过规则。pattern deny 不是安全边界；敏感路径需 OS sandbox 或效果级拦截。
+- 结论：下一步优先做工具结果入口压缩/召回与最终 consolidation，不再把 reasoning none 当优化杠杆；Phase 2A 观测同步补齐。
+- 用户判定：本轮 **ADM 完胜**，接受该判断。后续以 ADM 的 harness 机制为靶：入口压缩/召回、仓库地图/批量读取、最终 consolidation；目标调用 ≤15、工具 ≤30、总 token ≤80 万、产物 ≤150 行、权限绕过归零。
+- 报告：`docs/fix-plans/evidence/2026-12-01-adm-vs-qidi/replay-v2-comparison.md`。
+
+### 2.40 Harness 效率 Phase 2 与权限 P0 规格（2026-12-01）
+
+- 只读侦察完成：工具结果主路径、现有截断/归档/召回、repo map/symbol/LSP、权限绕过面均已映射到代码锚点。
+- 效率规格：`docs/fix-plans/2026-12-01-harness-efficiency-phase2-spec.md`。Phase 0 always-on 观测 + prune gate 修正 + B1 capture 交接；Phase 1 repo map；Phase 1.5 SKILL/PDF/PPTX cap；Phase 2 确定性 reducer + 独立 evidence 库；Phase 3 两轮无新证据后的末轮 consolidation。Phase 1–3 独立开关、默认 false、独立 A/B。
+- 权限 P0 独立规格：`docs/fix-plans/2026-12-01-permission-effect-boundary-p0-spec.md`。覆盖 ApplyPatch 真实路径、直接工具 canonicalize、terminal 解释器效果门、子代理 Ask≡Deny、默认敏感集合、独立 broker、P0 审计事件、全平台 sandbox fail-closed；已知事故类 day-1 enforce，未知命令 shadow 且有时间盒。
+- 独立复审：效率线首轮 WARN / 权限线 SPEC GAP；修订后 B1–B6 与 N1–N15 全闭合，最终 **ACCEPT**。适用 R-006/R-009/R-016/R-036 等。
+- 下一步：先实施 Phase 0 观测与 prune 修正，再单独跑 repo map 臂；权限 P0 独立 PR 推进，不等待效率 A/B。本轮未修改代码、未提交、未推送。
+
+### 2.41 Harness Phase 0 实施与验证（2026-12-02）
+
+- 已实现：工具结果 raw/model-visible/saved bytes 与 token 估算、final bridge 计量、工具耗时 total/p50/max、TTLB p50/max、缓存命中率、`/usage session` 渲染；prune gate 改为 `total_tokens + estimated_tokens_since_model`；B1 capture 通过 `BashOutput.capture` 结构化进入成本事件（仅 hash/数值/布尔，不进 prompt）；`tool_stage_event` 收敛为 `Option<&ToolResultMeasurement>`。
+- 编译修复：Phase 0 新签名与 `BashOutput.capture` 构造点导致的编译错误已全部闭环；cost_events 86 passed / 0 failed。
+- 最终全量验证：cf-shell 5759 passed / 0 failed / 7 ignored / 19 filtered（`test_pool_fill_creates_worktrees` 全量运行环境性卡住，隔离重跑 1 passed）；cf-chat-state 389 passed / 0 failed；cf-pager 7090 passed / 0 failed / 6 ignored；cf-tools 2797 passed / 14 failed / 8 ignored（12 个既有环境族 + 2 个 capture 截断测试；干净 HEAD worktree 同样失败，非本次回归）；`cargo check --workspace --tests` 0 errors。
+- 独立 code-review：首轮 WARN（M1 prune 测试同义反复、M2 参数/类型边界膨胀）；M1/M2 与 L1–L6/L8 已全部闭合，最终 **ACCEPT**。M1 真实 actor 测试通过，且把 gate 回滚为 total-only 后按预期失败，证明回归保护有效。
+- 审查修复：缓存命中率 clamp 0–100；TTLB p50 缩进；capture 结构化交接与参数收敛完成；Err 路径按 `err.detail` 估算；删除死变体；补 serde/schemars 隐私测试；修改文件已 rustfmt。
+- 编码通道：qidi-code 重复参数错误终止、GLM 取消、qidi-reason 两次 408 后第三次成功、直连 DeepSeek 429 欠费；最终由 qidi-reason 完成收口。
+- 检查点：`target/tmp/harness-phase0/PROGRESS.md` CHECKPOINT 6。未提交、未推送。
+
+### 2.42 Harness Phase 1 仓库地图与首个有效 A/B（2026-12-02）
+
+- 实现：`list_dir(view="tree"|"repo")`，`repo` 最初由 `QIDI_REPO_MAP=1` 开启；2026-12-06 任务级评估后改为**默认开启**，只有显式 `QIDI_REPO_MAP=0` 关闭。纯目录/文件名摘要，不读正文、不调 LLM/LSP；6000 chars / depth 4 / 400 dirs；入口文件、扩展名、source/test/docs 标记、截断与 omitted_files。
+- 关键修正：`view` 必须放在模型可见 `ListDirInput`，不能只放 `ListDirParams`；前两轮 A/B 因模型看不到字段而作废。
+- 验证：list_dir 71 passed / 0 failed；prefix budget 6 passed / 0 failed；schema 6600/7000、prefix 7644/8500、list_dir 209/220；`cargo check -p cf-shell --tests` 0 errors。
+- 5 对 pilot（同二进制/模型/medium/沙箱/agent，处理组均实际使用 repo map）：模型调用均值 23.8→21.8（-8.4%），中位数 25→21（-16.0%）；总 token 均值 145.7 万→118.8 万（-18.4%），中位数 158.8 万→124.9 万（-21.3%）；产物行数均值 243.4→170.0（-30.2%）；墙钟均值持平、中位数改善。2 个 429 中断臂已补跑。
+- 结论：5 对已足够支持有限放量。用户裁定停止 15 对合成测试，转真实日志观察；用 `/usage session` 与成本日志按任务类型比较，保留 `QIDI_REPO_MAP=0` kill switch。
+- 2026-12-04：用户级环境变量 `QIDI_REPO_MAP=1` 已设置并核验（原值为空，新值为 `1`）；当前新 release `c71c0b0d...` 已就位。2026-12-06 已确认进程在构建后重启，真实观察结果见 §2.47。
+- 2026-12-06：任务级评估支持保持开启，代码默认改为 on；`QIDI_REPO_MAP` unset/1/空串/false/no/off 均开启，只有字面 `0` 关闭。全局记忆 `REPO_MAP.md` 同步更新。
+- release：`7b4946a9` 构建成功，SHA256 `2935a490e0f523057e87b208c1c7b4ff2317f90182e56fbe0c90f5eb4b7f6324`，`--version` 与 `--help` smoke 通过。旧在位 exe 已备份为 `target/release/qidi.exe.pre-phase1-20261202`；新 exe 已在 `target/release/qidi.exe` 在位路径验证。
+- 2026-12-06 default-on release：在位 `target/release/qidi.exe`，SHA256 `24e87a424256bc635b2796e7af7c0e02241f15e083c6b2fc88ce2bb8dea7d63e`；旧版备份 `target/release/qidi.exe.pre-repo-map-default-on-20261206`，SHA256 `660ea9489a388e947cb3647fb0dd31077fd2c7703600847c2bf86cc88b9d87e6`。构建 14m55s，`--version` / `--help` smoke 通过；重启进程后加载 default-on。
+- 2026-12-06 本机 Qwen4 验证：新增 `qwen4-local`（llama.cpp `127.0.0.1:18080/v1`，Qwen4-35B-A3B-UD-IQ3_XXS）。在 `QIDI_REPO_MAP` unset 的最小仓库中，单工具 `effort=none` 与三工具默认推理两组均实际调用 repo→tree/下钻并正确定位 `src/tools/list_dir.rs`，exit 0；墙钟分别 338.8s / 347.2s，提示约 7.6k–9.0k token。功能通过，但 qidicode 前缀是本机模型主要延迟来源。
+- 2026-12-06 私密模式复测：桌面 `QIDI 私密模式（本地 Qwen4）.lnk` 已封装独立 `QIDI_HOME`、`cf-tools-concise`、固定工具集、短 system prompt、禁远程/遥测和 `effort=none`。在无 AGENTS 继承的干净工作区，同一 repo map 任务 **65.89s**、4 次模型调用、提示 **3,291→3,961 token**，repo→tree/grep→read 顺序正确。结论：复用现有私密模式，不重复实现 local profile；此前 5–6 分钟是 qidicode 目录继承大 AGENTS 导致。
+- 证据：`docs/fix-plans/evidence/2026-12-02-harness-phase1-repo-map.md`；pilot 汇总 `target/tmp/harness-phase1/pilot/summary.json`。未提交、未推送。
+
+### 2.43 ADM v0.8.7 更新对照（2026-12-02）
+
+- 来源：用户提供的 ADM v0.8.7 release 截图，已复制到 `target/tmp/adm-update-20261202.png`。
+- 最高价值差异：ADM 将压缩摘要改为六段行动结构（固定目标/已确认/动态上下文/检查/死亡路径/下一步），且生成时不思考；qidicode 当前是九段，要求完整代码片段与全部用户消息，上下文膨胀更明显。**P0 建议吸收六段结构。**
+- 日志：ADM 增加 JSONL 20MB 轮转、`diagnose` 导出、`logs` 过滤与桌面快捷入口；qidicode 有 `cf-log` 契约、`updates/events.jsonl` 和 Phase 0 成本指标，但缺通用轮转/导出/过滤 UX。**P1。**
+- 工具状态：ADM 用橙色“需重试”与红色“真实失败”区分；qidicode 下层已有 `retryable` 元数据，但工具 UI/成本事件未充分暴露。**P1。**
+- 附件：ADM 支持 TUI `.json/.ndjson` 拖入/粘贴；qidicode 仅确认 headless `--prompt-file` 支持 `.json`，TUI 路径待查。**P2。**
+- 不应照搬：ADM 将单轮步数上限 256→1000；qidicode 已有可选 `max_turns` 且用户偏好动态切片，不引入更大固定上限。
+- qidicode 已领先：`session_search.sqlite`、`memory_search` FTS5+可选向量、source weights；下一步召回优化应是共享缓存与重排，不是重造搜索。
+- 详细对比：`docs/fix-plans/evidence/2026-12-02-adm-v087-update.md`。本轮未改代码。
+
+### 2.44 新 release 7b4946a9 真实子代理 smoke（2026-12-02）
+
+- 用户确认当前会话已是新 exe；使用 `spawn_subagent` + `qidi-code` 在隔离 Rust/Cargo 工作区实测。
+- 结果：`cargo check` exit 0 / 2.67s；新成本事件真实落盘 126 条，包含 `raw_bytes`、`model_visible_bytes`、`model_visible_tokens_estimated`、`saved_bytes`、`duration_ms`、`denial_code`。
+- repo map：当时当前会话未设 `QIDI_REPO_MAP=1`，工具按设计返回 `repo view is disabled`；不是 exe 故障。该状态已于 2026-12-04 改变，见 §2.42。
+- 权限：`search_replace` 与 terminal heredoc 写 `AGENTS.md` 均被 deny；子代理未绕过，普通 `smoke-log.md` 写入成功。
+- “read_file 内容互换”证伪：原始 tool_result 显示 README/main.rs 内容正确，模型误把并行返回顺序当成交换。后续可给并行结果加工具名/路径标签或保序，减少误归因。
+- 证据：`docs/fix-plans/evidence/2026-12-02-new-release-smoke.md`。未提交、未推送。
+- 实时新旧进程对照：PID 4460（12-01 23:39，旧，G:\qidiwork）与 PID 5132（12-02 01:12，旧，G:\quant-platform）仍在运行；PID 36708（12-02 23:21，新，当前 G:\qidicode + smoke 子代理）为新 release。旧 PID 的 `harness.task.cost.detail` 不含 Phase 0 新字段，新 PID 已包含 `raw_bytes/model_visible_bytes/model_visible_tokens_estimated/saved_bytes/terminal_capture/reducer_decision`，形成实时 schema 对照。任务不同，性能需按任务类型分层比较。
+
+### 2.45 六段压缩摘要落地与首次真实手动观察（2026-12-03）
+
+- full-replace 与 two-pass 压缩摘要统一为六段：固定目标/已确认事实/动态状态/检查与风险/死亡路径/唯一下一步；禁止完整代码片段与 All User Messages，只输出 `<summary>`。
+- 验证：cf-compaction 131/0；session_compact 31/0；cf-shell 全量 5760/0/7 ignored/19 filtered；`cargo check -p cf-shell` 0 errors；rustfmt/diff check 通过。
+- release：在位 `target/release/qidi.exe` 已替换，SHA256 `903f396bcaf91f62e1a8c57befa65d1823b6c32fc555f4d07bbb4ccf9d7c801f`；旧版备份 `qidi.exe.pre-compaction-20261203`。版本字符串仍为 `7b4946a9`（改动未提交）。
+- 实现通道：qidi-code 参数死循环、GLM 402、Spark 403、DeepSeek ModelScope 429 后，由 qidi-vision 完成。
+- 当前进程：用户已重启；当前会话 PID 13000，启动时间 2026-12-03 09:50:37，晚于新 exe 构建时间 09:16，确认加载 SHA256 `903f396b...` 的六段摘要版本。旧 PID 4460/5132/36708 仍在运行，但不是当前会话。
+- 手动观察：2026-12-03 10:11（本地时间）触发，request `bb19a835-f10e-4bc5-8988-d4e6ee6a4144`，checkpoint `4a1f1c01-0f33-4577-ad48-71681e60523f`。产物严格包含六个固定标题、57 行、8,130 chars / 8,149 bytes；无代码围栏、无 `All User Messages` 章节（仅在“已删除该章节”的事实描述中出现一次字面量）。
+- 摘要瘦身：上一版九段摘要为 22,657 chars / 27,431 bytes / 457 行；本次分别减少 **64.1% / 70.3% / 87.5%**。历史压缩事件的 `tokens_after` 从 22,383 降至 13,253（-40.8%）；两者任务不同，仅作历史参照，不视为受控 A/B。
+- 上下文下降：本次 `auto_compact_completed` 记录 `tokens_before=507,932`、`tokens_after=13,253`，减少 494,679（**-97.39%**）；压缩后首轮更新流首个 `totalTokens=13,270`，与事件口径一致。这里核对的是 harness 上下文 token，不是 provider 计费 usage。
+- 状态与续跑：checkpoint 保留 6 条消息（system、user/session 元数据、原始 user query、项目指令、六段摘要、技能提醒）；未提交工作树、release hash、PID、repo map 未启用、测试结果、权限 P0、禁做项与唯一下一步均保留。压缩后本轮能直接定位会话与检查点并完成对比，无需回放旧历史，未改代码。
+- 观测缺口 1：手动压缩仍复用 `auto_compact_completed` 事件名，且 manual 路径显式写 `elapsed_ms=None`；这是既有事件语义，不是六段摘要回归。
+- 观测缺口 2（已定位根因）：`unified.jsonl` 的会话消失不是压缩导致，而是多进程共享文件轮转的旧 bug——一个进程用 `ReplaceFileW` 替换文件后，其他进程仍持有旧 handle，继续写入已被替换/删除的文件。当前文件仅见 PID 5132 自 02:27:51 起的记录，PID 13000 自 02:11:16 后的记录缺失。此前 U-1/U-3 只修复了执行 trim 的进程重开和 Windows path 缺失窗口，未覆盖其他进程 stale handle；因此压缩后 provider input/cache usage 无法从统一日志独立复核。该根因已在 §2.46 修复（未提交）。
+- 结论：六段摘要首次真实手动观察 **PASS**（结构、状态保留、上下文下降、续跑）；repo map 真实日志观察仍待开启。未提交、未推送。
+- 证据：`docs/fix-plans/evidence/2026-12-03-six-section-compaction.md`。
+
+### 2.46 Unified log 跨进程轮转修复（2026-12-03）
+
+- 根因：多个 qidi 进程共写 `unified.jsonl`；一个进程达到 5MB 后用 `ReplaceFileW` 轮转，其他进程仍持有旧 handle，后续日志写入已被替换/删除的文件。该问题不是六段压缩引入，而是 U-1/U-3 未覆盖的多进程 stale handle 缺口。
+- 实现：`LogWriterCore` 不再跨 batch 保留日志句柄；每批在持久 sidecar `unified.jsonl.lock` 的独占锁内重新打开日志、写入、flush、trim 后关闭。锁使用稳定版 `std::fs::File::try_lock/unlock`，2 秒等待、2ms 轮询、RAII 释放；无新依赖、无公开 schema/event/health 字段变化。
+- 失败语义：sidecar/lock/log open、write、flush、success-path unlock 失败各计一次 `write_errors` 并返回 false；trim 失败计 `trim_errors` 并退避，单独不使 batch 失败；initial open 不计 `write_errors`，由 `writer_loop` 在 core=None 时逐批计数。
+- 验证：cf-telemetry unified_log **48/0/1 ignored**；cf-telemetry lib **188/0/1 ignored**；`cargo check -p cf-telemetry` 0 errors；`cargo check -p cf-shell` 0 errors（1 个既有 unused-import warning）；真实两进程回归 R1 前连跑 3/3、R1 后 1/1，peer/trimmer/parent PID 均互异；rustfmt 与 `git diff --check` 通过。
+- 审计：规格 v4 独立复审 PASS；代码审计首轮 WARN（log-open+unlock 组合测试、子进程清理、health 注释），R1 后独立复审 **ACCEPT**。报告：`G:\qidiwork-docs-working-tree\审计评审\2026-12-03-unified-log-stale-handle-审计.md`。
+- release：2026-12-04 已构建在位 `target/release/qidi.exe`，SHA256 `c71c0b0d40949336ad0e6201c0ac8c8fa64649d2be4ff43e061c761fea97b8d8`；版本字符串仍为 `7b4946a9`（改动未提交）。旧版备份 `target/release/qidi.exe.pre-unified-log-20261204`，SHA256 `903f396bcaf91f62e1a8c57befa65d1823b6c32fc555f4d07bbb4ccf9d7c801f`。构建 15m54s，`--version` 与 `--help` smoke 通过；隔离 live smoke 单进程、双进程并行、6.37MB→3.19MB 真实轮转均通过，新会话日志完整保留；日志 `target/tmp/release-build-20261204.log`、`target/tmp/qidi-live-smoke-20261204/`。
+- 运维边界：旧版本进程不遵守 sidecar lock；升级后必须重启所有写 `unified.jsonl` 的 qidi 进程，不能自动杀未知或用户进程。2026-12-06 已确认当前进程在构建后重启；隔离 live smoke 已通过，真实多进程在线轮转仍待持续观察。未提交、未推送。
+- 证据：`docs/fix-plans/2026-12-03-unified-log-stale-handle-fix-spec.md`、`docs/fix-plans/evidence/2026-12-03-unified-log-stale-handle-fix.md`；指挥官日志 `target/tmp/unilog-t1-commander/`。
+
+### 2.47 Repo map 真实日志观察（2026-12-06）
+
+- 范围：`unified.jsonl` 2026-12-05 14:17Z–2026-12-06 03:16Z，共 6 个会话；排除当前观察会话后为 5 个真实任务会话。
+- 运行规模：395 次成功模型调用、4 次失败、37 次重试、436 次完成工具（8 次工具错误）、总 token 122,940,956，缓存命中 88.37%；无权限拒绝。
+- repo map（2026-12-06 21:22 补正）：用户级 `QIDI_REPO_MAP=1` 已生效，手动验证返回 1,397 bytes / 410 estimated tokens / 270ms。最新跨项目日志窗口共有 **42 次 list_dir：10 次 repo / 32 次 tree**，9 个会话中 7 个至少调用一次 repo；10 次 repo 全部成功，平均模型可见 797.9 bytes，tree 平均 2,097.7 bytes（tree 含大量窄目录，不能直接视为受控收益）。此前“organic 0 次”结论因只扫描 qidicode 会话目录、漏掉 Temp/比赛项目等跨项目会话，已纠正。
+- 采用率阻碍：当前 schema 描述仅 `Output view: tree (default) or repo.`，未说明何时优先 repo；这是可能的采用门槛，尚未证实为唯一根因。
+- 主要运行风险：37 次非观察重试中 36 次为 `opencode-go` 503 `no usable credential`，1 次为 `opencode-go` 502；4 次终态推理失败中 2 次取消、2 次 503。当前最大运行干扰是模型通道，不是 repo map 或日志 writer。
+- 长会话：`01a23999` 65.31M token / 上下文峰值约 615k / 窗口占用 60%；`01a24464` 30.89M / 约 410k / 33%；`01a248fd` 22.06M / 约 276k / 27%。观察窗内均未触发 compaction。
+- 结论：repo map 任务级评估完成，**保持开启**。9 个会话中 7 个采用、10 次 repo 全部成功；repo 都是首个工具调用，随后下钻 tree/grep/read，使用模式正确。根目录 tree 10,078 bytes，repo 229–1,174 bytes（均值 797.9），根探索输出约小 92%。无 repo 导致失败或质量回归信号；但会话任务/模型不同，不能把总 token 差异归因于 repo。停止继续加采用提示，下一优化转向 Phase 2 reducer/evidence 或 opencode-go。
+- 证据：`docs/fix-plans/evidence/2026-12-06-repo-map-realworld-observation.md`；可复跑脚本与快照 `target/tmp/repo-map-realworld/`。观察轮未改代码；随后的全局说明改动见 §2.48。未提交、未推送。
+
+### 2.48 Repo map 全局说明与记忆（2026-12-06）
+
+- 用户裁定：repo map 使用说明必须全局生效，不放项目 `AGENTS.md` 或 `qidicode --help`。
+- 模型可见描述：`list_dir.target_directory` 改为 `Directory path, relative to the workspace root or absolute.`；`view` 改为 `Output view: tree (default) for known subdirectories; repo for first-pass workspace exploration.`，明确已知子目录用 tree、首次仓库探索用 repo。
+- 全局记忆：新建 `C:\Users\ASUS\.qidi\memory\REPO_MAP.md`，`memory_search` 已返回 global 来源、score 1.00。原 `MEMORY.md` 含历史 invalid UTF-8，测试追加已从备份恢复，最终规则放在有效 UTF-8 的 `REPO_MAP.md`。
+- 验证：cf-tools list_dir **71/0**；cf-agent prefix budget **6/0**；`list_dir` schema ledger **219/220**；`cargo check -p cf-tools` 0 errors；rustfmt 与 `git diff --check` 通过。
+- 范围：未改项目 `AGENTS.md`、CLI help、运行时行为、默认值、环境门控或公开 wire shape；未提交、未推送。
+- release：2026-12-06 已构建在位 `target/release/qidi.exe`，SHA256 `834d0eff4e7be9a19a75071b05bab4656c6de851da7fdc13bf232a8e00a9fb64`；版本字符串仍为 `7b4946a9`。旧版备份 `target/release/qidi.exe.pre-global-repo-map-20261206`，SHA256 `c71c0b0d40949336ad0e6201c0ac8c8fa64649d2be4ff43e061c761fea97b8d8`。构建 14m36s，`--version` 与 `--help` smoke 通过；当前运行进程需重启后才加载新描述。
+- 证据：`docs/fix-plans/2026-12-06-global-repo-map-guidance-spec.md`、`docs/fix-plans/evidence/2026-12-06-repo-map-realworld-observation.md`；日志 `target/tmp/repo-map-t1/`、`target/tmp/release-build-20261206-global-repo-map.log`。
+
+### 2.49 本地离线语音输入 T1/T2（2026-12-06）
+
+- 方案：GLM-5.4 审计 v1 为 SPEC GAP，修订到 v3 PASS；实施规格独立复审 PASS。模型首选 SenseVoiceSmall int8，Whisper small q5_0 对照，Vosk 条件臂；Moonshine/FireRed 本轮删除。真实模型 Phase 0 benchmark 待网络恢复。
+- T1：`cf-voice` 新增 `backend=remote|local`、本地引擎配置、zh/en 本地语言目录、PCM16 WAV、60s 停累积不停麦、300ms 门槛、10s 静音守卫、临时文件 0600/RAII/24h sweep、tokio 子进程 kill_on_drop/超时 reap/管道排空；local 不读 bearer、不建 WebSocket。`voice-probe` 支持 local doctor，mic-only 不再强制 API key。
+- T2：pager backend-aware gate；`QIDI_VOICE_MODE=0` 全站点最高优先；local 绕过 remote kill/tier，但只从 deny list 移除 voice，其他受限命令保留；配置加载后重算 gate+tier；local 录音不被 remote false 拆；语言不被 `[ui]`/setter/rollback 覆盖；local stop 显示 `Transcribing locally…`。
+- 验证：cf-voice **59/0**；no-audio/default check 0；cf-pager check 0；pager voice **89/0**、local **93/0**、关键 gate 精确测试 **4/0**；cf-pager-bin check 0；cf-voice rustfmt 与 diff check 通过。
+- 审计：T1 R1 后 **ACCEPT**；T2 补全 7 个关键测试执行证据后 **ACCEPT**。私有报告 `G:\qidiwork-docs-working-tree\审计评审\2026-12-06-local-offline-voice-审计.md`。
+- 边界：代码默认 remote；本机全局配置已启用 local/faster-whisper/zh。无新依赖、无 ACP schema 变化；faster-whisper small 已实测，SenseVoice 模型在位但引擎未装；pager 崩溃可能短暂孤儿引擎进程，正常取消/超时/关闭均 kill+reap。未提交、未推送。
+- 证据：`docs/fix-plans/2026-12-06-local-offline-voice-input-spec.md`、`docs/fix-plans/evidence/2026-12-06-local-offline-voice-input.md`；日志 `target/tmp/voice-t1-commander/`、`target/tmp/voice-t2-r1/`。
+- release：2026-12-06 已构建在位 `target/release/qidi.exe`，SHA256 `660ea9489a388e947cb3647fb0dd31077fd2c7703600847c2bf86cc88b9d87e6`；版本字符串仍为 `7b4946a9`。旧版备份 `target/release/qidi.exe.pre-faster-whisper-20261206`，SHA256 `c532f7b82ea804b67c2867de0b4e9d6b805ea1755cfa29843fe943d817c1c600`。构建 3m46s，`--version` 与 `--help` smoke 通过；当前运行进程需重启后才加载 faster-whisper 适配器。
+- 本机模型 smoke：faster-whisper small（483,546,902 bytes）CPU int8 加载 3.402s；5.969s 英文音频 2.612s、WER 0；4.920s 中文音频 2.767s，输出 `余宝舞台联通测试,现在可以一边直播,一边说话了。`。SenseVoice int8 模型 239,233,841 bytes 在位，但本机无 sherpa-onnx 引擎，未运行。faster-whisper small 超过原定 300MB 硬门，需用户裁定或补 SenseVoice 引擎，未自行降阈值。证据 `target/tmp/voice-phase0/faster-whisper-small-smoke.json`。
+- 现有模型适配：用户裁定“就用先有的”，明确接受 483MB 例外。新增 `faster-whisper` 引擎、threads 配置、内嵌 Python `-c` 脚本（soundfile/scipy/faster_whisper、CPU int8、UTF-8 env）、`voice-probe --wav-file`。cf-voice **64/0**，no-audio/default check 0；voice-probe 英文 8s、中文 PCM16 6s、仅全局配置 9s 均正确。全局 `C:\Users\ASUS\.qidi\config.toml` 已写入 local/faster-whisper/zh 配置（备份 `config.toml.bak-before-faster-whisper-20261206`）。证据 `target/tmp/faster-whisper-commander/`、`docs/fix-plans/2026-12-06-faster-whisper-existing-model-spec.md`。
+
+### 2.50 项目级技能列表精简（2026-12-06）
+
+- 用户确认项目内启动应像私密模式一样只加载少量技能。qidicode 项目 `.qidi/config.toml` 新增 `[skills] mode="essential"`，allowlist 仅 `dev-orchestra`、`code-review`、`audit-rubrics`、`find-skills`、`check-work`、`secret-scan`。
+- 其他技能文件不删除、不移动，仍可通过 `find-skills` / `skill` 按需加载；其他项目不受影响。
+- 实测：新会话 `14141414-1414-4414-8414-141414141414` 只注入 6 个技能，提醒从 **10,917 bytes / 29 skills** 降到 **2,095 bytes / 6 skills**，减少 **80.8%**；`deepseek-v4-flash` 返回 OK，exit 0。
+- 当前运行进程需重启加载项目配置；无需改代码或重建 release。证据 `docs/fix-plans/evidence/2026-12-06-project-skill-list-trim.md`、`target/tmp/skill-list-check.log`。
+
+### 2.51 AGENTS.md 精简与编辑权限放行（2026-12-07）
+
+- 用户明确要求放开 `AGENTS.md` 修改权限并瘦身。项目 `.qidi/config.toml` 已移除 `Edit(**/AGENTS.md)` deny，保留 Cargo.toml/Cargo.lock deny；旧进程权限缓存无热加载，用户重启后完成落盘。
+- `AGENTS.md` 从 **285 行 / 17,122 bytes** 精简到 **184 行 / 14,549 bytes**，行数 -35.4%、字节 -15.0%；保留 §0–§15、§5.1、§9.1–§9.4、§12.1 与 §11 第 1–17 条编号，避免外部引用悬空。
+- 独立审计首轮 REJECT 7 项（权限绕过上报、证据宣称、upstream 只读入口、§11 编号、环境硬坑、被引细节），补齐后最终 **ACCEPT**。
+- 机械检查：落盘文本与审计稿一致（仅换行符差异）、控制字符 0、UNC 双反斜杠正确、关键硬规则齐全、`git diff --check` 通过。
+- 备份 `target/tmp/agents-slim-20261207/`；证据 `docs/fix-plans/evidence/2026-12-07-agents-md-slim.md`。未提交、未推送。
 
 ---
 
