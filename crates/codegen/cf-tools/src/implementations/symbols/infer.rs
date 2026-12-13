@@ -110,9 +110,13 @@ pub fn derive_kind_from_line(line: &str) -> SymbolKind {
 
 /// Container label for a definition line that *opens* a nesting block
 /// (`impl …`, `trait …`, `mod …`). `None` for leaf definitions.
+///
+/// A line only opens a block when it ends with more `{` than `}` — `impl Foo {}`
+/// and `mod foo;` sit at depth 0 and cannot contain any following definition,
+/// so they must never become the container of subsequent top-level items.
 pub fn container_label_from_line(line: &str) -> Option<String> {
     let text = line.trim();
-    if !opens_container_block(text) {
+    if !opens_container_block(text) || !line_has_unmatched_open_brace(text) {
         return None;
     }
     let label = text.trim_end_matches(['{', ' ', '\t']).trim();
@@ -127,14 +131,38 @@ pub fn container_label_from_line(line: &str) -> Option<String> {
     Some(label)
 }
 
+/// Does the line leave at least one brace open at its end?
+///
+/// `impl Foo {}` and `mod foo;` are complete on their own line: whatever
+/// follows them is *not* inside them. Counting raw braces is a heuristic (a
+/// brace inside a string literal is miscounted), but it is the same heuristic
+/// [`find_container_label`] already uses for its upward scan, and it is exact
+/// for the one-line empty-block / declaration forms that caused the mis-parenting.
+fn line_has_unmatched_open_brace(line: &str) -> bool {
+    let mut depth: i32 = 0;
+    for ch in line.chars() {
+        match ch {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    depth > 0
+}
+
 /// Does this (trimmed) line open an `impl`/`trait`/`mod` block?
 fn opens_container_block(text: &str) -> bool {
-    if text.starts_with("//") || text.starts_with("/*") || text.starts_with('*') || text.starts_with('#')
+    if text.starts_with("//")
+        || text.starts_with("/*")
+        || text.starts_with('*')
+        || text.starts_with('#')
     {
         return false; // comments / attributes never open a container
     }
     let stripped = strip_modifiers(text);
-    starts_keyword(stripped, "impl") || starts_keyword(stripped, "trait") || starts_keyword(stripped, "mod")
+    starts_keyword(stripped, "impl")
+        || starts_keyword(stripped, "trait")
+        || starts_keyword(stripped, "mod")
 }
 
 /// How far above a definition we scan for its enclosing block. Bounds the
@@ -241,32 +269,68 @@ mod tests {
 
     #[test]
     fn infers_rust_kinds_through_modifiers() {
-        assert_eq!(derive_kind_from_line("pub struct Alpha;"), SymbolKind::Struct);
-        assert_eq!(derive_kind_from_line("    pub(crate) fn beta() {}"), SymbolKind::Fn);
-        assert_eq!(derive_kind_from_line("impl<T> Foo for Bar<T> {"), SymbolKind::Impl);
-        assert_eq!(derive_kind_from_line("pub trait Tool {}"), SymbolKind::Trait);
+        assert_eq!(
+            derive_kind_from_line("pub struct Alpha;"),
+            SymbolKind::Struct
+        );
+        assert_eq!(
+            derive_kind_from_line("    pub(crate) fn beta() {}"),
+            SymbolKind::Fn
+        );
+        assert_eq!(
+            derive_kind_from_line("impl<T> Foo for Bar<T> {"),
+            SymbolKind::Impl
+        );
+        assert_eq!(
+            derive_kind_from_line("pub trait Tool {}"),
+            SymbolKind::Trait
+        );
         assert_eq!(derive_kind_from_line("enum E {"), SymbolKind::Enum);
         assert_eq!(derive_kind_from_line("pub mod gate;"), SymbolKind::Mod);
-        assert_eq!(derive_kind_from_line("const MAX: u32 = 3;"), SymbolKind::Const);
-        assert_eq!(derive_kind_from_line("pub const fn new() -> Self {}"), SymbolKind::Fn);
-        assert_eq!(derive_kind_from_line("static N: u32 = 0;"), SymbolKind::Static);
+        assert_eq!(
+            derive_kind_from_line("const MAX: u32 = 3;"),
+            SymbolKind::Const
+        );
+        assert_eq!(
+            derive_kind_from_line("pub const fn new() -> Self {}"),
+            SymbolKind::Fn
+        );
+        assert_eq!(
+            derive_kind_from_line("static N: u32 = 0;"),
+            SymbolKind::Static
+        );
         assert_eq!(derive_kind_from_line("type Alias = u8;"), SymbolKind::Type);
-        assert_eq!(derive_kind_from_line("macro_rules! foo {"), SymbolKind::Macro);
+        assert_eq!(
+            derive_kind_from_line("macro_rules! foo {"),
+            SymbolKind::Macro
+        );
     }
 
     #[test]
     fn infers_other_indexed_languages() {
         assert_eq!(derive_kind_from_line("func Run() error {"), SymbolKind::Fn);
         assert_eq!(derive_kind_from_line("def train(self):"), SymbolKind::Fn);
-        assert_eq!(derive_kind_from_line("export function make() {}"), SymbolKind::Fn);
-        assert_eq!(derive_kind_from_line("export class Client {"), SymbolKind::Struct);
-        assert_eq!(derive_kind_from_line("interface Options {"), SymbolKind::Trait);
+        assert_eq!(
+            derive_kind_from_line("export function make() {}"),
+            SymbolKind::Fn
+        );
+        assert_eq!(
+            derive_kind_from_line("export class Client {"),
+            SymbolKind::Struct
+        );
+        assert_eq!(
+            derive_kind_from_line("interface Options {"),
+            SymbolKind::Trait
+        );
         assert_eq!(derive_kind_from_line("const limit = 20"), SymbolKind::Const);
     }
 
     #[test]
     fn unknown_when_line_is_not_a_definition() {
-        assert_eq!(derive_kind_from_line("// struct not real"), SymbolKind::Unknown);
+        assert_eq!(
+            derive_kind_from_line("// struct not real"),
+            SymbolKind::Unknown
+        );
         assert_eq!(derive_kind_from_line("x = 1"), SymbolKind::Unknown);
         assert_eq!(derive_kind_from_line("functionish()"), SymbolKind::Unknown);
         assert_eq!(SymbolKind::Unknown.token(), "?");
@@ -303,7 +367,11 @@ fn top() {}\n";
             None,
             "top-level fn after a closed impl must not inherit its container"
         );
-        assert_eq!(find_container_label(&lines, 1), None, "line 1 has nothing above");
+        assert_eq!(
+            find_container_label(&lines, 1),
+            None,
+            "line 1 has nothing above"
+        );
         assert_eq!(find_container_label(&lines, 99), None, "out of range");
     }
 
@@ -312,7 +380,54 @@ fn top() {}\n";
         let src = "mod gate {\n    pub fn resolve() {}\n}\npub trait T {\n    fn m();\n}\n";
         let lines: Vec<&str> = src.lines().collect();
         assert_eq!(find_container_label(&lines, 2).as_deref(), Some("mod gate"));
-        assert_eq!(find_container_label(&lines, 6).as_deref(), Some("pub trait T"));
+        assert_eq!(
+            find_container_label(&lines, 6).as_deref(),
+            Some("pub trait T")
+        );
+    }
+
+    #[test]
+    fn one_line_empty_impl_does_not_become_a_container() {
+        // Regression: a self-closing `impl Foo {}` sits at depth 0, so the
+        // top-level `pub fn top()` below it is NOT its member.
+        let src = "\
+impl Foo {}\n\
+\n\
+pub fn top() {}\n";
+        let lines: Vec<&str> = src.lines().collect();
+        assert_eq!(
+            container_label_from_line("impl Foo {}"),
+            None,
+            "an empty one-line impl cannot open a container"
+        );
+        assert_eq!(
+            find_container_label(&lines, 3),
+            None,
+            "top-level fn after a one-line empty impl must stay top-level"
+        );
+    }
+
+    #[test]
+    fn mod_declaration_does_not_become_a_container() {
+        // `mod foo;` only declares a module; it opens no block.
+        let src = "mod foo;\npub fn after_decl() {}\n";
+        let lines: Vec<&str> = src.lines().collect();
+        assert_eq!(container_label_from_line("mod foo;"), None);
+        assert_eq!(container_label_from_line("    pub mod gate;"), None);
+        assert_eq!(find_container_label(&lines, 2), None);
+    }
+
+    #[test]
+    fn multi_line_impl_header_still_opens_a_container() {
+        // Guard against over-correcting: a real opener keeps working.
+        assert_eq!(
+            container_label_from_line("impl<T> Trait for Alpha<T> {").as_deref(),
+            Some("impl<T> Trait for Alpha<T>")
+        );
+        assert_eq!(
+            container_label_from_line("pub mod gate {").as_deref(),
+            Some("pub mod gate")
+        );
     }
 
     #[test]

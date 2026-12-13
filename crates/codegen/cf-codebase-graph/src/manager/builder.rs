@@ -503,5 +503,208 @@ fn extract_symbols_fast_inline(
         }
     }
 
+    // Collapse duplicate query hits **here**, on the index write side, so every
+    // downstream consumer (`outline`, `find`, `references`) sees one row per
+    // `(name, line)`. Renderer-side dedup is not an option: the same duplicated
+    // vectors also feed `symbol_find` and the reference index.
+    dedup_occurrences(&mut definitions);
+    dedup_occurrences(&mut references);
+
     (definitions, references, aliases)
+}
+
+/// Drop duplicate `(name, line)` occurrences, keeping the first after sorting.
+///
+/// Overlapping Tree-sitter patterns match one definition node more than once:
+/// `languages/rust.rs` captures a method both as `@name.definition.method`
+/// (via `declaration_list`) and as `@name.definition.function` (bare
+/// `function_item`), and `fn f(x: Foo) -> Foo` yields `Foo` as a reference
+/// both through the `parameter` and the `return_type` patterns. Those double
+/// hits must not reach the index: they inflate `symbol_outline` row counts and
+/// make a symbol look defined twice.
+///
+/// Sorting first makes the result deterministic (`line`, then `name`) and lets
+/// `dedup_by` run without a hash set.
+fn dedup_occurrences(occurrences: &mut Vec<SymbolOccurrence>) {
+    occurrences.sort_unstable_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
+    occurrences.dedup_by(|a, b| a.line == b.line && a.name == b.name);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rust_config() -> crate::languages::TSLanguageConfig {
+        crate::languages::rust_lang()
+    }
+
+    /// Run the real Rust query + extractor over `src`, exactly as the index
+    /// build path does, so the assertions cover the shipped pipeline.
+    fn extract_rust(src: &str) -> (Vec<SymbolOccurrence>, Vec<SymbolOccurrence>) {
+        let config = rust_config();
+        let query = config.compile_query().expect("rust query compiles");
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&config.language())
+            .expect("rust grammar loads");
+        let tree = parser.parse(src, None).expect("source parses");
+        let (definitions, references, _aliases) =
+            extract_symbols_fast_inline(&query, tree.root_node(), src.as_bytes());
+        (definitions, references)
+    }
+
+    /// Count definition captures **before** dedup, proving the test input still
+    /// triggers the overlapping-pattern bug.
+    fn raw_definition_captures(src: &str) -> usize {
+        use tree_sitter::StreamingIterator;
+        let config = rust_config();
+        let query = config.compile_query().expect("rust query compiles");
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&config.language())
+            .expect("rust grammar loads");
+        let tree = parser.parse(src, None).expect("source parses");
+        let names = query.capture_names();
+        let mut cursor = tree_sitter::QueryCursor::new();
+        let mut matches = cursor.matches(&query, tree.root_node(), src.as_bytes());
+        let mut count = 0usize;
+        while let Some(m) = matches.next() {
+            for capture in m.captures {
+                if names[capture.index as usize].starts_with("name.definition.") {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    fn raw_reference_captures(src: &str) -> usize {
+        use tree_sitter::StreamingIterator;
+        let config = rust_config();
+        let query = config.compile_query().expect("rust query compiles");
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&config.language())
+            .expect("rust grammar loads");
+        let tree = parser.parse(src, None).expect("source parses");
+        let names = query.capture_names();
+        let mut cursor = tree_sitter::QueryCursor::new();
+        let mut matches = cursor.matches(&query, tree.root_node(), src.as_bytes());
+        let mut count = 0usize;
+        while let Some(m) = matches.next() {
+            for capture in m.captures {
+                if names[capture.index as usize].starts_with("name.reference.") {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    fn unique_pairs(occurrences: &[SymbolOccurrence]) -> usize {
+        occurrences
+            .iter()
+            .map(|o| (o.name.to_string(), o.line))
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+    }
+
+    #[test]
+    fn dedup_occurrences_collapses_same_name_same_line() {
+        let mut occurrences = vec![
+            SymbolOccurrence::new(Arc::from("beta"), 7),
+            SymbolOccurrence::new(Arc::from("alpha"), 3),
+            SymbolOccurrence::new(Arc::from("beta"), 7),
+            SymbolOccurrence::new(Arc::from("beta"), 9), // same name, other line
+        ];
+        dedup_occurrences(&mut occurrences);
+        let pairs: Vec<(String, usize)> = occurrences
+            .iter()
+            .map(|o| (o.name.to_string(), o.line))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("alpha".to_owned(), 3),
+                ("beta".to_owned(), 7),
+                ("beta".to_owned(), 9)
+            ]
+        );
+    }
+
+    #[test]
+    fn nested_fn_query_matches_are_deduped_for_definitions() {
+        // A method (`declaration_list`-scoped) and a `mod`-nested fn are each
+        // matched by two query patterns — the exact source of the 75 duplicate
+        // rows observed in `symbols/mod.rs`.
+        let src = "\
+pub struct Alpha;\n\
+impl Alpha {\n\
+    pub fn method(&self) {}\n\
+}\n\
+mod tests {\n\
+    fn helper() {}\n\
+}\n\
+pub fn top() {}\n";
+        let raw = raw_definition_captures(src);
+        let (definitions, _references) = extract_rust(src);
+        assert!(
+            raw > definitions.len(),
+            "query must still produce overlapping matches (raw={raw}, deduped={}), \
+             otherwise this test no longer exercises the bug",
+            definitions.len()
+        );
+        assert_eq!(
+            unique_pairs(&definitions),
+            definitions.len(),
+            "definitions must be unique by (name, line): {definitions:?}"
+        );
+        // Dedup must not lose real symbols.
+        for (name, line) in [
+            ("Alpha", 1usize),
+            ("method", 3),
+            ("tests", 5),
+            ("helper", 6),
+            ("top", 8),
+        ] {
+            assert!(
+                definitions
+                    .iter()
+                    .any(|d| &*d.name == name && d.line == line),
+                "missing definition {name}@{line} in {definitions:?}"
+            );
+        }
+        // ... and each of them appears exactly once.
+        assert!(definitions.iter().all(|d| {
+            definitions
+                .iter()
+                .filter(|other| other.name == d.name && other.line == d.line)
+                .count()
+                == 1
+        }));
+    }
+
+    #[test]
+    fn deduplicated_references_are_unique_by_name_and_line() {
+        // The same type name at the same line is captured twice: once by the
+        // `parameter` pattern and once by the `function_item` return-type
+        // pattern. Distinct nodes, identical `(name, line)` pair.
+        let src = "fn f(x: Foo) -> Foo { x }\n";
+        let raw = raw_reference_captures(src);
+        let (_definitions, references) = extract_rust(src);
+        assert!(
+            raw > references.len(),
+            "query must still double-count reference captures (raw={raw}, deduped={})",
+            references.len()
+        );
+        assert_eq!(
+            unique_pairs(&references),
+            references.len(),
+            "references must be unique by (name, line): {references:?}"
+        );
+        assert!(
+            references.iter().any(|r| &*r.name == "Foo" && r.line == 1),
+            "the real reference must survive dedup: {references:?}"
+        );
+    }
 }
