@@ -15,7 +15,7 @@
 //! confirmation dialog. If the user declines, the tool result is rejected and
 //! the model receives `"User declined to enter plan mode."`.
 
-use crate::computer::types::AsyncFileSystem;
+use crate::computer::types::{AsyncFileSystem, ComputerError};
 use crate::notification::types::PlanModeEntered;
 use crate::types::output::{
     EnterPlanModeOutput, EnterPlanModeToolHints, PlanFileSeedFailure, PlanFileSeedStatus,
@@ -180,6 +180,22 @@ async fn probe_or_create_empty_plan_file(
     path: &Path,
 ) -> PlanFileSeedStatus {
     match fs.read_file(path).await {
+        // Check the narrow outside-workspace signal first: when the plan
+        // directory does not exist yet, LocalFs reports its boundary-check
+        // failure as `NotFound`, which would otherwise be mistaken for a
+        // normal missing file and routed back through the sandboxed writer.
+        Err(e) if plan_file_outside_workspace(&e) => {
+            // Plan files live under the session directory (`~/.qidi/sessions/...`),
+            // which is normally outside the tool workspace root. The sandboxed
+            // FileSystem must not be weakened for ordinary edits, but the plan
+            // file is session-owned metadata: read/write it locally instead.
+            tracing::debug!(
+                path = %path.display(),
+                error = %e,
+                "plan file is outside the tool workspace; using local fs"
+            );
+            probe_or_create_empty_plan_file_local(path).await
+        }
         Ok(bytes) if bytes.is_empty() => PlanFileSeedStatus::Empty,
         Ok(_) => PlanFileSeedStatus::NonEmpty,
         Err(e) if e.io_error_kind() == Some(std::io::ErrorKind::NotFound) => {
@@ -207,6 +223,62 @@ async fn probe_or_create_empty_plan_file(
                 ?reason,
                 path = %path.display(),
                 "Failed to probe plan file; not creating (avoid truncate risk)"
+            );
+            PlanFileSeedStatus::Missing(reason)
+        }
+    }
+}
+
+/// The sandboxed [`AsyncFileSystem`] reports an out-of-root path as a
+/// `ComputerError::IOError` whose message names the workspace boundary. Match
+/// that narrowly so other failures (permissions, directories, injected test
+/// errors) keep their existing fail-closed behavior.
+fn plan_file_outside_workspace(error: &ComputerError) -> bool {
+    let ComputerError::IOError(message, _) = error else {
+        return false;
+    };
+    message.contains("outside the workspace root")
+        || message.contains("outside workspace root")
+        || message.contains("boundary check")
+}
+
+async fn probe_or_create_empty_plan_file_local(path: &Path) -> PlanFileSeedStatus {
+    match tokio::fs::read(path).await {
+        Ok(bytes) if bytes.is_empty() => PlanFileSeedStatus::Empty,
+        Ok(_) => PlanFileSeedStatus::NonEmpty,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(parent) = path.parent()
+                && let Err(e) = tokio::fs::create_dir_all(parent).await
+            {
+                tracing::warn!(
+                    error = %e,
+                    path = %path.display(),
+                    "Failed to create plan file parent directory"
+                );
+                return PlanFileSeedStatus::Missing(PlanFileSeedFailure::NotCreated);
+            }
+            match tokio::fs::write(path, b"").await {
+                Ok(()) => PlanFileSeedStatus::Empty,
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        path = %path.display(),
+                        "Failed to create empty plan file"
+                    );
+                    PlanFileSeedStatus::Missing(PlanFileSeedFailure::NotCreated)
+                }
+            }
+        }
+        Err(e) => {
+            let reason = match e.kind() {
+                std::io::ErrorKind::IsADirectory => PlanFileSeedFailure::NotAFile,
+                _ => PlanFileSeedFailure::Inaccessible,
+            };
+            tracing::warn!(
+                error = %e,
+                ?reason,
+                path = %path.display(),
+                "Failed to probe plan file via local fs; not creating"
             );
             PlanFileSeedStatus::Missing(reason)
         }
@@ -278,10 +350,7 @@ mod tests {
     #[test]
     fn tool_name_and_description() {
         let tool = EnterPlanModeTool;
-        assert_eq!(
-            cf_tool_runtime::Tool::id(&tool).as_str(),
-            "enter_plan_mode"
-        );
+        assert_eq!(cf_tool_runtime::Tool::id(&tool).as_str(), "enter_plan_mode");
         let desc = crate::types::tool_metadata::ToolMetadata::description_template(&tool);
         assert!(desc.contains("plan mode"));
     }
@@ -536,6 +605,21 @@ mod tests {
         assert_eq!(status, PlanFileSeedStatus::Empty);
         assert!(path.is_file());
         assert_eq!(fs.read_file(&path).await.unwrap(), b"");
+    }
+
+    #[tokio::test]
+    async fn plan_file_outside_tool_workspace_falls_back_to_local_fs() {
+        let tmp = TempDir::new().unwrap();
+        let workspace = tmp.path().join("workspace");
+        tokio::fs::create_dir_all(&workspace).await.unwrap();
+        let plan_path = tmp.path().join("session").join("plan.md");
+        let fs = LocalFs::new(&workspace);
+
+        let status = probe_or_create_empty_plan_file(&fs, &plan_path).await;
+
+        assert_eq!(status, PlanFileSeedStatus::Empty);
+        assert!(plan_path.is_file());
+        assert_eq!(tokio::fs::read(&plan_path).await.unwrap(), b"");
     }
 
     #[tokio::test]

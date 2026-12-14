@@ -28,6 +28,7 @@ use crate::types::output::ExitPlanModeOutput;
 use crate::types::requirements::{Expr, ToolRequirement};
 use crate::types::resources::{FileSystem, NotificationHandle, require_plan_file_path};
 use crate::types::tool::{ToolKind, ToolNamespace};
+use std::path::Path;
 
 /// Input for the `ExitPlanMode` tool.
 ///
@@ -124,24 +125,26 @@ impl cf_tool_runtime::Tool for ExitPlanModeTool {
             let (plan_path, plan_file_path_display) = require_plan_file_path(&res)?;
 
             // Read the plan file from disk via the FileSystem abstraction.
+            // Plan files live under the session directory (`~/.qidi/sessions/...`),
+            // which is normally outside the tool workspace root. Fall back to
+            // local fs only for that narrow out-of-root case; ordinary sandbox
+            // errors remain errors.
             let content = if let Some(fs) = res.get::<FileSystem>() {
                 match fs.0.read_file(&plan_path).await {
-                    Ok(bytes) => {
-                        let text = String::from_utf8_lossy(&bytes).into_owned();
-                        if text.trim().is_empty() {
-                            None
-                        } else {
-                            Some(text)
-                        }
+                    Ok(bytes) => non_empty_text(bytes),
+                    Err(e) if plan_file_outside_workspace(&e) => {
+                        tracing::debug!(
+                            path = %plan_path.display(),
+                            error = %e,
+                            "plan file is outside the tool workspace; using local fs"
+                        );
+                        read_plan_file_local(&plan_path).await
                     }
                     Err(_) => None,
                 }
             } else {
                 // Fallback: try tokio::fs if no FileSystem resource is available.
-                match tokio::fs::read_to_string(&plan_path).await {
-                    Ok(text) if !text.trim().is_empty() => Some(text),
-                    _ => None,
-                }
+                read_plan_file_local(&plan_path).await
             };
 
             (plan_file_path_display, content)
@@ -192,6 +195,32 @@ impl cf_tool_runtime::Tool for ExitPlanModeTool {
                 })
             }
         }
+    }
+}
+
+fn non_empty_text(bytes: Vec<u8>) -> Option<String> {
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// The sandboxed `AsyncFileSystem` reports an out-of-root path as a
+/// `ComputerError::IOError` whose message names the workspace boundary. Match
+/// that narrowly so other failures (permissions, injected test errors) keep
+/// their existing behavior.
+fn plan_file_outside_workspace(error: &crate::computer::types::ComputerError) -> bool {
+    use crate::computer::types::ComputerError;
+    let ComputerError::IOError(message, _) = error else {
+        return false;
+    };
+    message.contains("outside the workspace root")
+        || message.contains("outside workspace root")
+        || message.contains("boundary check")
+}
+
+async fn read_plan_file_local(path: &Path) -> Option<String> {
+    match tokio::fs::read(path).await {
+        Ok(bytes) => non_empty_text(bytes),
+        Err(_) => None,
     }
 }
 
@@ -271,6 +300,42 @@ mod tests {
                 assert!(plan_file_path.ends_with(".qidi/plan.md"));
             }
             other => panic!("Expected PlanReady, got {:?}", other),
+        }
+    }
+
+    #[tokio::test]
+    async fn exit_reads_plan_outside_tool_workspace_via_local_fs() {
+        let tmp = TempDir::new().unwrap();
+        let workspace = tmp.path().join("workspace");
+        tokio::fs::create_dir_all(&workspace).await.unwrap();
+        let plan_path = tmp.path().join("session").join("plan.md");
+        tokio::fs::create_dir_all(plan_path.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(&plan_path, "# Outside Plan\n\n1. Step one\n")
+            .await
+            .unwrap();
+
+        let mut resources = Resources::new();
+        resources.insert(Cwd(workspace.clone()));
+        resources.insert(FileSystem(Arc::new(LocalFs::new(&workspace))));
+        resources.insert(PlanFilePath(plan_path));
+        let shared = resources.into_shared();
+
+        let result = cf_tool_runtime::Tool::run(
+            &ExitPlanModeTool,
+            test_ctx_with_call_id(shared, "outside-workspace"),
+            ExitPlanModeInput {},
+        )
+        .await
+        .unwrap();
+
+        match result {
+            ExitPlanModeOutput::PlanReady { plan_content, .. } => {
+                assert!(plan_content.contains("Outside Plan"));
+                assert!(plan_content.contains("Step one"));
+            }
+            other => panic!("Expected PlanReady, got {other:?}"),
         }
     }
 
