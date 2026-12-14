@@ -57,8 +57,68 @@ pub fn test_home() -> &'static PathBuf {
             std::env::remove_var("QIDI_MANAGED_BY_NPM");
             std::env::remove_var("QIDI_MANAGED_BY_INTERNAL");
         }
+        // The shipped `trusted_pubkey.bin` is the REAL release key, whose
+        // private half lives outside the repo. Install tests therefore serve
+        // artifacts signed by a fixed test seed and point the debug-only
+        // `QIDI_UPDATE_TEST_PUBKEY_HEX` seam at the matching public key. Release
+        // builds never read that variable (see `cf_update::signing`).
+        install_test_pubkey_env();
         path
     })
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Ed25519 test signing seam
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Fixed, deterministic test seed. NOT a production secret — it only signs
+/// throwaway mock artifacts inside the test process.
+pub const TEST_SIGNING_SEED: [u8; 32] = [
+    0x9e, 0x37, 0x79, 0xb9, 0x7f, 0x4a, 0x7c, 0x15, 0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe, 0xf0, 0x0d,
+    0x5a, 0x17, 0x1d, 0x9f, 0x1e, 0x5b, 0x5a, 0x37, 0x2a, 0x8f, 0x3c, 0x6d, 0x0b, 0x1f, 0x4e, 0x22,
+];
+
+/// The shared mock artifact served by the wiremock GCS helpers.
+pub const MOCK_ARTIFACT: &[u8] = b"#!/bin/sh\nexit 0\n";
+
+/// Test signing key (same ed25519-dalek version the verifier uses, via the
+/// crate's re-export — no second dalek copy can drift in).
+pub fn test_signing_key() -> cf_update::signing::ed25519_dalek::SigningKey {
+    cf_update::signing::ed25519_dalek::SigningKey::from_bytes(&TEST_SIGNING_SEED)
+}
+
+/// Hex of the test public key (what the debug-only seam expects).
+pub fn test_pubkey_hex() -> String {
+    test_signing_key()
+        .verifying_key()
+        .to_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Detached Ed25519 signature over `body`, produced by the test seed.
+pub fn sign_with_test_key(body: &[u8]) -> Vec<u8> {
+    use cf_update::signing::ed25519_dalek::Signer;
+    test_signing_key().sign(body).to_bytes().to_vec()
+}
+
+/// Signature sidecar for [`MOCK_ARTIFACT`].
+pub fn mock_artifact_sig() -> Vec<u8> {
+    sign_with_test_key(MOCK_ARTIFACT)
+}
+
+/// Point the debug-only `QIDI_UPDATE_TEST_PUBKEY_HEX` seam at the test key.
+///
+/// Release builds ignore the variable entirely, so this can never weaken a
+/// shipped binary. Idempotent; called from [`test_home`].
+pub fn install_test_pubkey_env() {
+    static ONCE: OnceLock<()> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        // SAFETY: called once per test binary before installs run; the
+        // binaries that install are all `#[serial]`.
+        unsafe { std::env::set_var("QIDI_UPDATE_TEST_PUBKEY_HEX", test_pubkey_hex()) };
+    });
 }
 
 /// Wipe state in `QIDI_HOME` between tests so each test sees a clean home.

@@ -19,12 +19,12 @@ use serial_test::serial;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use common::{FakeBinGuard, reset_home, set_test_version, test_home};
 use cf_update::UpdateConfig;
 use cf_update::auto_update::{
     auto_update_target, check_update_status, ensure_latest_on_disk, install_internal_from_base,
 };
 use cf_update::version::installed_on_disk_version;
+use common::{FakeBinGuard, reset_home, set_test_version, test_home};
 
 fn host_platform() -> String {
     let os = if cfg!(target_os = "macos") {
@@ -79,7 +79,12 @@ async fn mount_gcs_with_channels(
 
     Mock::given(method("GET"))
         .and(path(format!("/grok-{binary_version}-{platform}")))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"#!/bin/sh\nexit 0\n".to_vec()))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-{binary_version}-{platform}.sig")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(common::mock_artifact_sig()))
         .mount(&server)
         .await;
 
@@ -209,7 +214,12 @@ async fn internal_install_alpha_rollback_pointer_resolves_correctly() {
     // Note: semver considers 0.2.8-alpha.1 < 0.2.8 but > 0.2.7.
     Mock::given(method("GET"))
         .and(path(format!("/grok-0.2.8-alpha.1-{platform}")))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"#!/bin/sh\nexit 0\n".to_vec()))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-0.2.8-alpha.1-{platform}.sig")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(common::mock_artifact_sig()))
         .mount(&server)
         .await;
 
@@ -249,7 +259,12 @@ async fn internal_install_alpha_user_gets_newer_stable_after_stable_passes_alpha
         .await;
     Mock::given(method("GET"))
         .and(path(format!("/grok-0.2.7-{platform}")))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"#!/bin/sh\nexit 0\n".to_vec()))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-0.2.7-{platform}.sig")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(common::mock_artifact_sig()))
         .mount(&server)
         .await;
 

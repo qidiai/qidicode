@@ -40,6 +40,7 @@ pub struct ArtifactServer {
     shutdown: Arc<AtomicBool>,
     gets: Arc<AtomicUsize>,
     slow: Arc<AtomicBool>,
+    bad_sig: Arc<AtomicBool>,
 }
 
 impl ArtifactServer {
@@ -54,11 +55,13 @@ impl ArtifactServer {
         let shutdown = Arc::new(AtomicBool::new(false));
         let gets = Arc::new(AtomicUsize::new(0));
         let slow = Arc::new(AtomicBool::new(false));
+        let bad_sig = Arc::new(AtomicBool::new(false));
 
         let st = state.clone();
         let sd = shutdown.clone();
         let gc = gets.clone();
         let sl = slow.clone();
+        let bs = bad_sig.clone();
         std::thread::spawn(move || {
             while !sd.load(Ordering::Relaxed) {
                 match listener.accept() {
@@ -67,7 +70,8 @@ impl ArtifactServer {
                         let sd = sd.clone();
                         let gc = gc.clone();
                         let sl = sl.clone();
-                        std::thread::spawn(move || handle_connection(stream, st, sd, gc, sl));
+                        let bs = bs.clone();
+                        std::thread::spawn(move || handle_connection(stream, st, sd, gc, sl, bs));
                     }
                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(2));
@@ -83,6 +87,7 @@ impl ArtifactServer {
             shutdown,
             gets,
             slow,
+            bad_sig,
         }
     }
 
@@ -113,6 +118,13 @@ impl ArtifactServer {
     pub fn set_slow(&self, slow: bool) {
         self.slow.store(slow, Ordering::Relaxed);
     }
+
+    /// Serve a `<artifact>.sig` sidecar whose signature does not verify (the
+    /// sidecar is signed by a different key than the test seam trusts). Used to
+    /// prove the Ed25519 gate rejects a well-formed but untrusted signature.
+    pub fn set_bad_sig(&self, bad: bool) {
+        self.bad_sig.store(bad, Ordering::Relaxed);
+    }
 }
 
 impl Drop for ArtifactServer {
@@ -140,6 +152,7 @@ fn handle_connection(
     shutdown: Arc<AtomicBool>,
     gets: Arc<AtomicUsize>,
     slow: Arc<AtomicBool>,
+    bad_sig: Arc<AtomicBool>,
 ) {
     // A stream accepted from a non-blocking listener can inherit non-blocking
     // mode; force blocking so large `write_all`s don't short-write on WouldBlock.
@@ -173,6 +186,59 @@ fn handle_connection(
     if !is_head {
         gets.fetch_add(1, Ordering::Relaxed);
     }
+
+    // `<artifact>.sig` sidecar requests: the updater verifies the Ed25519
+    // signature before any smoke-test, so every artifact must ship a matching
+    // signature. The signature is computed over the body the server would
+    // actually deliver for this mode, so:
+    //   - Full      → valid signature, install proceeds to the smoke-test;
+    //   - Garbage   → signature over the garbage, so the SMOKE-TEST (not the
+    //                 signature gate) is what rejects it — the original layer
+    //                 under test stays covered;
+    //   - bad_sig   → signature from a key the seam does not trust, proving
+    //                 the Ed25519 gate rejects untrusted-but-well-formed sigs.
+    // Truncate/Hang never reach the signature step (transport fails first).
+    let path = request
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .unwrap_or("/");
+    if path.ends_with(".sig") {
+        let (body, mode) = {
+            let st = state.lock().unwrap();
+            (st.body.clone(), st.mode)
+        };
+        let signed_body: Vec<u8> = match mode {
+            Mode::Garbage => {
+                let mut bad = b"#!/bin/sh\nexit 1\n".to_vec();
+                bad.resize(body.len(), b'\n');
+                bad
+            }
+            _ => (*body).clone(),
+        };
+        let sig: Vec<u8> = if bad_sig.load(Ordering::Relaxed) {
+            use cf_update::signing::ed25519_dalek::{Signer, SigningKey};
+            SigningKey::from_bytes(&[7u8; 32])
+                .sign(&signed_body)
+                .to_bytes()
+                .to_vec()
+        } else {
+            super::sign_with_test_key(&signed_body)
+        };
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            sig.len()
+        );
+        if stream.write_all(head.as_bytes()).is_err() {
+            return;
+        }
+        if !is_head {
+            let _ = stream.write_all(&sig);
+        }
+        let _ = stream.flush();
+        return;
+    }
+
     let range = parse_range(&request);
 
     let (body, mode) = {

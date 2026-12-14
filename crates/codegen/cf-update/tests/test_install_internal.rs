@@ -10,7 +10,7 @@
 //! tests in this binary share a single `QIDI_HOME` and run serially via
 //! `#[serial]`.
 
-#![cfg(unix)]
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 mod common;
 
@@ -18,15 +18,17 @@ use serial_test::serial;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use common::{reset_home, test_home};
 use cf_update::UpdateConfig;
 use cf_update::auto_update::{install_internal_from_base, install_internal_from_bases};
+use common::{reset_home, test_home};
 
 fn host_platform() -> String {
     let os = if cfg!(target_os = "macos") {
         "macos"
     } else if cfg!(target_os = "linux") {
         "linux"
+    } else if cfg!(target_os = "windows") {
+        "windows"
     } else {
         panic!("unsupported test platform");
     };
@@ -65,7 +67,15 @@ async fn mount_gcs(version: &str, platform: &str) -> MockServer {
     // Main grok binary download.
     Mock::given(method("GET"))
         .and(path(format!("/grok-{version}-{platform}")))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"#!/bin/sh\nexit 0\n".to_vec()))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
+        .mount(&server)
+        .await;
+
+    // Matching Ed25519 signature sidecar (the real trusted key is the
+    // release key; the debug-only seam points at the test seed).
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-{version}-{platform}.sig")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(common::mock_artifact_sig()))
         .mount(&server)
         .await;
 
@@ -76,6 +86,7 @@ async fn mount_gcs(version: &str, platform: &str) -> MockServer {
 // Happy-path
 // ─────────────────────────────────────────────────────────────────────────────
 
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_pinned_version_writes_binary_and_symlink() {
@@ -113,6 +124,7 @@ async fn install_internal_pinned_version_writes_binary_and_symlink() {
 
 /// Regression: pre-existing `agent` symlink from a prior install must be
 /// swapped to the new version, not left stale (the original bug).
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_updates_stale_agent_symlink_to_new_version() {
@@ -151,6 +163,7 @@ async fn install_internal_updates_stale_agent_symlink_to_new_version() {
 
 /// Rollback regression: if `agent` swap fails after `grok` succeeded,
 /// `grok` must roll back to its prior target (all-or-nothing).
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_rolls_back_grok_when_agent_swap_fails() {
@@ -194,6 +207,7 @@ async fn install_internal_rolls_back_grok_when_agent_swap_fails() {
 /// Absent-prior rollback regression: fresh install (no prior `grok` /
 /// `agent`), sabotaged `agent` swap must *remove* the just-created `grok`
 /// link so we don't leave it on the new binary while `agent` is absent.
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_rollback_removes_absent_prior_grok_link() {
@@ -228,6 +242,7 @@ async fn install_internal_rollback_removes_absent_prior_grok_link() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_chmods_binary_executable() {
@@ -250,6 +265,7 @@ async fn install_internal_chmods_binary_executable() {
     assert!(mode & 0o111 != 0, "binary must be executable, got {mode:o}");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_cleans_up_stale_pager_symlink() {
@@ -281,6 +297,7 @@ async fn install_internal_cleans_up_stale_pager_symlink() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_persists_installer_config() {
@@ -302,6 +319,7 @@ async fn install_internal_persists_installer_config() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_resolves_version_via_channel_pointer_when_no_target() {
@@ -325,6 +343,7 @@ async fn install_internal_resolves_version_via_channel_pointer_when_no_target() 
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_alpha_channel_resolves_max_of_alpha_and_stable() {
@@ -346,7 +365,12 @@ async fn install_internal_alpha_channel_resolves_max_of_alpha_and_stable() {
         .await;
     Mock::given(method("GET"))
         .and(path(format!("/grok-0.1.181-{platform}")))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"#!/bin/sh\nexit 0\n".to_vec()))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-0.1.181-{platform}.sig")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(common::mock_artifact_sig()))
         .mount(&server)
         .await;
 
@@ -367,6 +391,7 @@ async fn install_internal_alpha_channel_resolves_max_of_alpha_and_stable() {
 // Failure paths
 // ─────────────────────────────────────────────────────────────────────────────
 
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_fails_on_grok_binary_404() {
@@ -380,10 +405,16 @@ async fn install_internal_fails_on_grok_binary_404() {
         .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
         .mount(&server)
         .await;
-    // Main binary returns 404 — must propagate as error.
+    // Main binary returns 404 — must propagate as error. The matching `.sig`
+    // sidecar exists so the only failure under test is the missing binary.
     Mock::given(method("GET"))
         .and(path(format!("/grok-0.1.181-{platform}")))
         .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-0.1.181-{platform}.sig")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(common::mock_artifact_sig()))
         .mount(&server)
         .await;
 
@@ -395,6 +426,7 @@ async fn install_internal_fails_on_grok_binary_404() {
     assert!(msg.contains("Download failed"), "msg: {msg}");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_rejects_invalid_pinned_version() {
@@ -414,6 +446,7 @@ async fn install_internal_rejects_invalid_pinned_version() {
 // Cleanup integration: install v1, then v2, verify N-1 retention.
 // ─────────────────────────────────────────────────────────────────────────────
 
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_cleans_up_old_versions_keeping_n_minus_one() {
@@ -462,6 +495,7 @@ async fn install_internal_cleans_up_old_versions_keeping_n_minus_one() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_idempotent_for_same_version() {
@@ -498,6 +532,7 @@ async fn install_internal_idempotent_for_same_version() {
     assert!(target.to_string_lossy().contains("0.1.181"));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_creates_grok_home_subdirs_if_missing() {
@@ -524,6 +559,7 @@ async fn install_internal_creates_grok_home_subdirs_if_missing() {
 // preference order, falling through to the next on failure.
 // ─────────────────────────────────────────────────────────────────────────────
 
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_from_bases_falls_back_to_secondary_when_primary_fails() {
@@ -560,6 +596,7 @@ async fn install_internal_from_bases_falls_back_to_secondary_when_primary_fails(
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_from_bases_uses_primary_when_it_works() {
@@ -590,6 +627,7 @@ async fn install_internal_from_bases_uses_primary_when_it_works() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_from_bases_propagates_last_error_when_all_fail() {
@@ -625,6 +663,7 @@ async fn install_internal_from_bases_propagates_last_error_when_all_fail() {
 /// Regression: a local failure after a successful download (sabotaged
 /// `agent` swap) must fail the install immediately — the fallback base must
 /// never be contacted for a pointless re-download.
+#[cfg(unix)]
 #[tokio::test]
 #[serial]
 async fn install_internal_from_bases_does_not_redownload_on_local_swap_failure() {
@@ -661,5 +700,198 @@ async fn install_internal_from_bases_does_not_redownload_on_local_swap_failure()
         fallback_requests.is_empty(),
         "local swap failure must not fall through to the next base: {} request(s)",
         fallback_requests.len()
+    );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// B2 Ed25519 gate: the real trusted key is now compiled in, so every install
+// must present a matching `.sig` sidecar. These tests exercise the gate through
+// the debug-only test-pubkey seam (fixed test seed; never the release secret).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Untrusted (well-formed) signature must be rejected, and the previously
+/// installed version must stay active — never swapped to an unverified binary.
+#[cfg(unix)]
+#[tokio::test]
+#[serial]
+async fn install_internal_rejects_untrusted_signature_and_keeps_old_version() {
+    let _ = test_home();
+    reset_home();
+    let platform = host_platform();
+
+    // Prior good install: v0.1.180 active for both managed names.
+    let home = test_home();
+    let bin_dir = home.join("bin");
+    let download_dir = home.join("downloads");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    std::fs::create_dir_all(&download_dir).unwrap();
+    let old_name = format!("grok-0.1.180-{platform}");
+    let old_binary = download_dir.join(&old_name);
+    std::fs::write(&old_binary, common::MOCK_ARTIFACT).unwrap();
+    let rel_old = std::path::Path::new("..").join("downloads").join(&old_name);
+    std::os::unix::fs::symlink(&rel_old, bin_dir.join("grok")).unwrap();
+    std::os::unix::fs::symlink(&rel_old, bin_dir.join("agent")).unwrap();
+
+    // Serve v0.1.181 with a `.sig` signed by a key the seam does not trust.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/stable"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-0.1.181-{platform}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-0.1.181-{platform}.sig")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(common::sign_with_test_key(b"a different payload")),
+        )
+        .mount(&server)
+        .await;
+
+    let cfg = make_config("stable");
+    let err = install_internal_from_base(Some("0.1.181"), &cfg, &server.uri())
+        .await
+        .expect_err("signature from an untrusted key must be rejected");
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("signature verification failed"),
+        "expected the Ed25519 gate to reject, got: {msg}"
+    );
+
+    // Old version still active; the rejected download was deleted.
+    let target = std::fs::read_link(bin_dir.join("grok")).unwrap();
+    assert_eq!(target.file_name().unwrap(), old_name.as_str());
+    assert!(
+        !download_dir
+            .join(format!("grok-0.1.181-{platform}"))
+            .exists(),
+        "rejected binary must be deleted, not left in downloads/"
+    );
+}
+
+/// A missing `.sig` sidecar must fail the install (fail-closed), not silently
+/// skip verification.
+#[cfg(unix)]
+#[tokio::test]
+#[serial]
+async fn install_internal_fails_when_signature_sidecar_missing() {
+    let _ = test_home();
+    reset_home();
+    let platform = host_platform();
+    let server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/stable"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-0.1.181-{platform}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
+        .mount(&server)
+        .await;
+    // No `.sig` mock at all → wiremock answers 404.
+
+    let cfg = make_config("stable");
+    let err = install_internal_from_base(Some("0.1.181"), &cfg, &server.uri())
+        .await
+        .expect_err("missing signature sidecar must fail the install");
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("signature sidecar"),
+        "expected a sidecar download error, got: {msg}"
+    );
+    assert!(
+        !test_home().join("bin").join("grok").exists(),
+        "no activation may happen without a verified signature"
+    );
+}
+
+/// Sanity: the seam itself is wired up in this test binary (otherwise the
+/// happy-path tests above would be silently verifying against the release key).
+#[test]
+fn test_pubkey_seam_is_active_in_this_binary() {
+    let _ = test_home();
+    assert_eq!(
+        std::env::var("QIDI_UPDATE_TEST_PUBKEY_HEX").unwrap(),
+        common::test_pubkey_hex()
+    );
+    // The seam key must differ from the compiled-in release key.
+    assert_ne!(
+        common::test_signing_key().verifying_key().to_bytes(),
+        *cf_update::signing::TRUSTED_PUBKEY
+    );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Windows variant of the untrusted-signature regression.
+//
+// Windows has no symlinked prior install to preserve (the managed names are
+// `grok.exe` / `agent.exe` and activation is an exe swap), so this only pins
+// the security invariant: an untrusted signature is rejected and neither
+// managed entry point is activated.
+// ─────────────────────────────────────────────────────────────────────────────
+#[cfg(windows)]
+#[tokio::test]
+#[serial]
+async fn install_internal_rejects_untrusted_signature_and_keeps_old_version() {
+    let _ = test_home();
+    reset_home();
+    let platform = host_platform();
+    let home = test_home();
+    let bin_dir = home.join("bin");
+    let download_dir = home.join("downloads");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    std::fs::create_dir_all(&download_dir).unwrap();
+
+    // Serve v0.1.181 with a `.sig` signed by a key the seam does not trust.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/stable"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-0.1.181-{platform}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/grok-0.1.181-{platform}.sig")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(common::sign_with_test_key(b"a different payload")),
+        )
+        .mount(&server)
+        .await;
+
+    let cfg = make_config("stable");
+    let err = install_internal_from_base(Some("0.1.181"), &cfg, &server.uri())
+        .await
+        .expect_err("signature from an untrusted key must be rejected");
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("signature verification failed"),
+        "expected the Ed25519 gate to reject, got: {msg}"
+    );
+
+    // No activation of either managed entry point.
+    for name in ["grok.exe", "agent.exe"] {
+        let p = bin_dir.join(name);
+        assert!(
+            !p.exists() && !p.is_symlink(),
+            "{name} must not be activated without a verified signature"
+        );
+    }
+    assert!(
+        !download_dir
+            .join(format!("grok-0.1.181-{platform}"))
+            .exists(),
+        "rejected binary must be deleted, not left in downloads/"
     );
 }

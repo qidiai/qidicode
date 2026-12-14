@@ -1,4 +1,4 @@
-﻿//! Blitz harness: hammer the download + install lifecycle while injecting a
+//! Blitz harness: hammer the download + install lifecycle while injecting a
 //! truncation / corruption / cancel at every point, and after every iteration
 //! assert the single invariant that makes the brick impossible:
 //!
@@ -24,12 +24,12 @@ use std::time::Duration;
 
 use serial_test::serial;
 
+use cf_update::auto_update::install_internal_from_base;
 use common::artifact_server::{ArtifactServer, Mode};
 use common::{
     can_exec_shell_scripts, host_platform, make_update_config, reset_home, small_good_artifact,
     test_home,
 };
-use cf_update::auto_update::install_internal_from_base;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Artifacts + fixtures
@@ -302,6 +302,50 @@ async fn smoke_test_rejects_garbage_and_keeps_previous_good() {
     install_internal_from_base(Some("0.1.181"), &cfg, &base)
         .await
         .expect("clean serve after a failure should succeed");
+    assert_invariant(home, &prev_good, &new_binary, Expect::NewBinary);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn blitz_untrusted_signature_never_activates() {
+    if !can_exec_shell_scripts() {
+        eprintln!("skipping: shell scripts cannot execute in this sandbox");
+        return;
+    }
+    // B2: the server delivers a perfectly good executable but signs it with a
+    // key the trusted pubkey does not know. The install must be rejected by the
+    // Ed25519 gate (before any smoke-test) and the previous-good binary must
+    // stay active.
+    let server = ArtifactServer::start(small_good_artifact());
+    let home = test_home();
+    reset_home();
+    let platform = host_platform();
+    let prev_good = seed_previous_good(home, "0.1.100", &platform);
+    let cfg = make_update_config("stable");
+
+    server.set_mode(Mode::Full);
+    server.set_bad_sig(true);
+    let base = server.uri();
+    let err = install_internal_from_base(Some("0.1.181"), &cfg, &base)
+        .await
+        .expect_err("untrusted signature must block activation");
+    assert!(
+        format!("{err:#}").contains("signature verification failed"),
+        "expected the Ed25519 gate to reject: {err:#}"
+    );
+
+    let new_binary = home
+        .join("downloads")
+        .join(format!("grok-0.1.181-{platform}"));
+    assert_invariant(home, &prev_good, &new_binary, Expect::PreviousGood);
+
+    // Clearing the bad-sig flag must let a correctly signed artifact through —
+    // proving the rejection above came from the signature, not the fixture.
+    server.set_bad_sig(false);
+    let base = server.uri();
+    install_internal_from_base(Some("0.1.181"), &cfg, &base)
+        .await
+        .expect("properly signed artifact must install");
     assert_invariant(home, &prev_good, &new_binary, Expect::NewBinary);
 }
 
