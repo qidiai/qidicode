@@ -1340,7 +1340,7 @@ QIDI Code can connect to Language Server Protocol (LSP) servers configured in JS
 LSP support is used in two ways:
 
 - **Passive diagnostics** — after edits, QIDI Code can surface language-server diagnostics such as errors and warnings.
-- **The `lsp` tool** — QIDI Code can actively query the language server for `goToDefinition`, `findReferences`, `hover`, `goToImplementation`, `documentSymbol`, and `workspaceSymbol`.
+- **The `lsp` tool** — QIDI Code can actively query the language server for `goToDefinition`, `findReferences`, `hover`, `goToImplementation`, `documentSymbol`, `workspaceSymbol`, `prepareRename`, and `callHierarchy`.
 
 Reference: [Language Server Protocol](https://microsoft.github.io/language-server-protocol/)
 

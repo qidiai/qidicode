@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_lsp::LanguageServer;
 use async_lsp::lsp_types::{
-    self, ClientCapabilities, DidChangeTextDocumentParams, DidOpenTextDocumentParams,
-    DidSaveTextDocumentParams, GotoCapability, HoverClientCapabilities, InitializeParams,
-    InitializedParams, MarkupKind, PublishDiagnosticsClientCapabilities,
-    ReferenceClientCapabilities, TextDocumentClientCapabilities, TextDocumentContentChangeEvent,
-    TextDocumentIdentifier, TextDocumentItem, TextDocumentSyncClientCapabilities, Url,
-    VersionedTextDocumentIdentifier,
+    self, CallHierarchyClientCapabilities, ClientCapabilities, DidChangeTextDocumentParams,
+    DidOpenTextDocumentParams, DidSaveTextDocumentParams, GotoCapability, HoverClientCapabilities,
+    InitializeParams, InitializedParams, MarkupKind, PrepareSupportDefaultBehavior,
+    PublishDiagnosticsClientCapabilities, ReferenceClientCapabilities, RenameClientCapabilities,
+    TextDocumentClientCapabilities, TextDocumentContentChangeEvent, TextDocumentIdentifier,
+    TextDocumentItem, TextDocumentSyncClientCapabilities, Url, VersionedTextDocumentIdentifier,
 };
 
 use super::config::{LspServerConfig, LspTransport};
@@ -423,6 +423,24 @@ impl LspClient {
                 hover: Some(HoverClientCapabilities {
                     dynamic_registration: Some(false),
                     content_format: Some(vec![MarkupKind::PlainText]),
+                }),
+                // `prepareRename` is the read-only half of rename: the server
+                // validates the position and returns the span it would change.
+                // `prepare_support: true` is what makes that request legal.
+                // `IDENTIFIER` tells the server our default behaviour is to
+                // select the identifier per the language syntax rules.
+                rename: Some(RenameClientCapabilities {
+                    dynamic_registration: Some(false),
+                    prepare_support: Some(true),
+                    prepare_support_default_behavior: Some(
+                        PrepareSupportDefaultBehavior::IDENTIFIER,
+                    ),
+                    honors_change_annotations: Some(false),
+                }),
+                // Read-only call graph. No dynamic registration: we never
+                // register/unregister callHierarchy at runtime.
+                call_hierarchy: Some(CallHierarchyClientCapabilities {
+                    dynamic_registration: Some(false),
                 }),
                 ..Default::default()
             }),

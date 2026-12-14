@@ -250,7 +250,7 @@ impl LspManager {
     }
 
     /// Called after any tracked file edit (`search_replace`, `edit`, `write`,
-/// `apply_patch`); bash/git mutations are not tracked.
+    /// `apply_patch`); bash/git mutations are not tracked.
     pub fn notify_file_changed(&mut self, path: &Path, content: &str) {
         let (server_name, lang_id) = match super::config::resolve_server(&self.servers, path) {
             Some(pair) => pair,
@@ -548,6 +548,14 @@ impl LspManager {
                 } else {
                     Ok(format_symbols(&all_symbols))
                 }
+            }
+            // Phase-1 read-only ops are exercised through the production router
+            // (`LspBackendAdapter::dispatch`), not this legacy test helper.
+            LspOperation::PrepareRename | LspOperation::CallHierarchy => {
+                return err(format!(
+                    "{} is not routed through dispatch_tool_typed; use LspBackendAdapter::dispatch",
+                    input.operation
+                ));
             }
         };
 

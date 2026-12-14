@@ -45,8 +45,33 @@ def send_message(msg):
     sys.stdout.write(body)
     sys.stdout.flush()
 
-def send_diagnostics(uri, version):
-    send_message({
+def make_item(name, line, uri, level):
+    """CallHierarchyItem with a distinct range per level (the client dedupes
+    on (uri, range.start, range.end)) and the opaque `data` payload servers
+    round-trip between prepare and incoming/outgoing calls."""
+    return {
+        "name": name,
+        "kind": 12,
+        "uri": uri,
+        "range": {
+            "start": {"line": line, "character": 0},
+            "end": {"line": line + 2, "character": 0}
+        },
+        "selectionRange": {
+            "start": {"line": line, "character": 4},
+            "end": {"line": line, "character": 10}
+        },
+        "data": {"level": level, "name": name}
+    }
+
+def call_range(level):
+    line = 30 + level
+    return {
+        "start": {"line": line, "character": 2},
+        "end": {"line": line, "character": 9}
+    }
+
+def send_diagnostics(uri, version):    send_message({
         "jsonrpc": "2.0",
         "method": "textDocument/publishDiagnostics",
         "params": {
@@ -91,7 +116,9 @@ while True:
                 "capabilities": {
                     "textDocumentSync": 1,
                     "definitionProvider": True,
-                    "referencesProvider": True
+                    "referencesProvider": True,
+                    "renameProvider": {"prepareProvider": True},
+                    "callHierarchyProvider": True
                 }
             }
         })
@@ -140,6 +167,61 @@ while True:
                 }
             ]
         })
+    elif method == "textDocument/prepareRename":
+        char = msg["params"]["position"]["character"]
+        if char == 0:
+            result = {
+                "start": {"line": 0, "character": 5},
+                "end": {"line": 0, "character": 10}
+            }
+        elif char == 1:
+            result = {
+                "range": {
+                    "start": {"line": 1, "character": 5},
+                    "end": {"line": 1, "character": 10}
+                },
+                "placeholder": "renamed_symbol"
+            }
+        elif char == 2:
+            result = {"defaultBehavior": True}
+        else:
+            result = None
+        send_message({"jsonrpc": "2.0", "id": msg_id, "result": result})
+    elif method == "textDocument/prepareCallHierarchy":
+        uri = msg["params"]["textDocument"]["uri"]
+        char = msg["params"]["position"]["character"]
+        name = {0: "chain", 1: "leaf", 2: "cycle", 3: "outroot"}.get(char, "chain")
+        send_message({
+            "jsonrpc": "2.0",
+            "id": msg_id,
+            "result": [make_item(name, 10, uri, 0)]
+        })
+    elif method in ("callHierarchy/incomingCalls", "callHierarchy/outgoingCalls"):
+        item = msg["params"]["item"]
+        data = item.get("data")
+        if data is None:
+            # The client must round-trip the opaque `data` payload; a request
+            # without it is rejected so tests fail loudly if it is dropped.
+            send_message({
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "error": {"code": -32602, "message": "item.data missing"}
+            })
+        else:
+            level = data["level"]
+            name = item["name"]
+            if name == "leaf" or level >= 5:
+                calls = []
+            elif name == "cycle":
+                # The root reports itself as its own caller: a cycle the
+                # client must break by (uri, range) identity.
+                calls = [{"from": item, "fromRanges": [call_range(level)]}]
+            else:
+                prefix = "caller" if method == "callHierarchy/incomingCalls" else "callee"
+                child = make_item(prefix + "_L" + str(level + 1), 20 + level, item["uri"], level + 1)
+                key = "from" if method == "callHierarchy/incomingCalls" else "to"
+                calls = [{key: child, "fromRanges": [call_range(level)]}]
+            send_message({"jsonrpc": "2.0", "id": msg_id, "result": calls})
     elif method == "shutdown":
         send_message({"jsonrpc": "2.0", "id": msg_id, "result": None})
     elif method == "exit":
@@ -259,10 +341,7 @@ while True:
 }
 
 /// Single-server manager (already initialized) running the configured mock.
-async fn configured_manager(
-    script_path: &Path,
-    workspace: &tempfile::TempDir,
-) -> LspManager {
+async fn configured_manager(script_path: &Path, workspace: &tempfile::TempDir) -> LspManager {
     let mut servers = BTreeMap::new();
     servers.insert("configured".to_string(), mock_server_config(script_path));
     let mut mgr = LspManager::new(
@@ -1001,6 +1080,7 @@ async fn e2e_session_tool_dispatch_flow() {
             line: Some(0),
             character: Some(9),
             query: None,
+            direction: None,
         })
         .await;
     assert!(!result.is_error, "should succeed: {}", result.text);
@@ -1018,6 +1098,7 @@ async fn e2e_session_tool_dispatch_flow() {
             line: Some(0),
             character: Some(9),
             query: None,
+            direction: None,
         })
         .await;
     assert!(!result.is_error);
@@ -1034,6 +1115,7 @@ async fn e2e_session_tool_dispatch_flow() {
             line: Some(0),
             character: Some(3),
             query: None,
+            direction: None,
         })
         .await;
     assert!(result.is_error);
@@ -1051,6 +1133,7 @@ async fn e2e_session_tool_dispatch_flow() {
             line: None,
             character: None,
             query: None,
+            direction: None,
         })
         .await;
     assert!(result.is_error);
@@ -1254,6 +1337,7 @@ async fn e2e_first_dispatch_waits_for_background_startup() {
             line: Some(0),
             character: Some(6),
             query: None,
+            direction: None,
         })
         .await;
     assert!(
@@ -1580,7 +1664,11 @@ async fn e2e_versionless_publish_settles_via_seq() {
     let summary = drain_lsp_diagnostics(&mgr, std::time::Duration::from_secs(2))
         .await
         .expect("versionless publish should settle the marker");
-    assert!(summary.text.contains("configured mock error"), "{}", summary.text);
+    assert!(
+        summary.text.contains("configured mock error"),
+        "{}",
+        summary.text
+    );
     assert!(!mgr.lock().await.has_pending_diagnostics());
 
     // Boundary: a marker captured *after* the publish (expected_seq = current
@@ -1692,7 +1780,10 @@ fn uri_to_display_path_decodes_file_uris() {
         r"G:\x y.rs"
     );
     #[cfg(not(windows))]
-    assert_eq!(super::uri_to_display_path("file:///G:/x%20y.rs"), "/G:/x y.rs");
+    assert_eq!(
+        super::uri_to_display_path("file:///G:/x%20y.rs"),
+        "/G:/x y.rs"
+    );
     // Non-file URIs fall back to the raw string.
     assert_eq!(
         super::uri_to_display_path("untitled:Untitled-1"),
@@ -1729,10 +1820,8 @@ fn format_symbols_capped_truncates_and_hints() {
         })
         .collect();
 
-    let rendered = super::format::format_symbols_capped(
-        &symbols,
-        super::format::WORKSPACE_SYMBOL_LIMIT,
-    );
+    let rendered =
+        super::format::format_symbols_capped(&symbols, super::format::WORKSPACE_SYMBOL_LIMIT);
     let lines: Vec<&str> = rendered.lines().collect();
     assert_eq!(
         lines.len(),
@@ -1760,8 +1849,231 @@ async fn workspace_symbol_blank_query_is_rejected() {
         line: None,
         character: None,
         query: Some("   ".into()),
+        direction: None,
     };
     let result = super::dispatch::dispatch_workspace_symbols(&input, vec![]).await;
     assert!(result.is_error, "blank query must be a friendly error");
     assert!(result.text.contains("Required: query"), "{}", result.text);
+}
+
+// ── Phase 1 read-only ops: prepareRename + callHierarchy ────────────────
+//
+// These go through `LspBackendAdapter::dispatch` — the production router —
+// rather than `LspManager::dispatch_tool_typed`, which only models the older
+// per-operation client helpers.
+
+/// Input for the new read-only ops. `character` selects which mock answer the
+/// fake server returns (see `MOCK_LSP_SERVER`).
+fn read_only_input(
+    operation: LspOperation,
+    path: &Path,
+    character: u32,
+    direction: Option<super::CallDirection>,
+) -> LspToolInput {
+    LspToolInput {
+        operation,
+        file_path: Some(path.to_string_lossy().into_owned()),
+        line: Some(0),
+        character: Some(character),
+        query: None,
+        direction,
+    }
+}
+
+/// Adapter wired to the mock server plus a `.ts` file it is mapped to.
+async fn mock_backend() -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    std::sync::Arc<tokio::sync::Mutex<LspManager>>,
+    LspBackendAdapter,
+    PathBuf,
+) {
+    let (script_dir, script_path) = write_mock_server();
+    let workspace = tempfile::tempdir().unwrap();
+    let mut mgr = single_server_manager(&script_path, &workspace).await;
+    let ts_file = workspace.path().join("app.ts");
+    let content = "function balance() { return 0; }\n";
+    std::fs::write(&ts_file, content).unwrap();
+    mgr.notify_file_changed(&ts_file, content);
+    let manager = Arc::new(tokio::sync::Mutex::new(mgr));
+    let adapter = LspBackendAdapter::new(manager.clone());
+    (script_dir, workspace, manager, adapter, ts_file)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn e2e_prepare_rename_four_answers() {
+    let (_script, _ws, manager, adapter, ts_file) = mock_backend().await;
+
+    // 0 -> plain Range
+    let result = adapter
+        .dispatch(&read_only_input(
+            LspOperation::PrepareRename,
+            &ts_file,
+            0,
+            None,
+        ))
+        .await;
+    assert!(!result.is_error, "{}", result.text);
+    assert!(result.text.contains("可重命名"), "{}", result.text);
+    assert!(result.text.contains(":1:6-1:11"), "{}", result.text);
+
+    // 1 -> RangeWithPlaceholder
+    let result = adapter
+        .dispatch(&read_only_input(
+            LspOperation::PrepareRename,
+            &ts_file,
+            1,
+            None,
+        ))
+        .await;
+    assert!(!result.is_error, "{}", result.text);
+    assert!(result.text.contains(":2:6-2:11"), "{}", result.text);
+    assert!(result.text.contains("renamed_symbol"), "{}", result.text);
+
+    // 2 -> DefaultBehavior
+    let result = adapter
+        .dispatch(&read_only_input(
+            LspOperation::PrepareRename,
+            &ts_file,
+            2,
+            None,
+        ))
+        .await;
+    assert!(!result.is_error, "{}", result.text);
+    assert!(result.text.contains("默认行为"), "{}", result.text);
+
+    // 3 -> null (not renameable)
+    let result = adapter
+        .dispatch(&read_only_input(
+            LspOperation::PrepareRename,
+            &ts_file,
+            3,
+            None,
+        ))
+        .await;
+    assert!(!result.is_error, "{}", result.text);
+    assert!(result.text.contains("不可重命名"), "{}", result.text);
+
+    manager.lock().await.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn e2e_call_hierarchy_incoming_is_nested_and_bounded() {
+    let (_script, _ws, manager, adapter, ts_file) = mock_backend().await;
+
+    let result = adapter
+        .dispatch(&read_only_input(
+            LspOperation::CallHierarchy,
+            &ts_file,
+            0,
+            Some(super::CallDirection::Incoming),
+        ))
+        .await;
+    assert!(!result.is_error, "{}", result.text);
+    let text = &result.text;
+
+    assert!(text.contains("Call hierarchy (incoming)"), "{text}");
+    assert!(text.contains("`chain` (Function)"), "{text}");
+    // Nested callers prove `data` survived the round-trip: the mock server
+    // rejects any incoming/outgoing request whose item lost its `data`.
+    assert!(text.contains("caller_L1"), "{text}");
+    assert!(text.contains("caller_L2"), "{text}");
+    assert!(text.contains("caller_L3"), "{text}");
+    // Depth cap = 3: the level-4 caller exists server-side but is not fetched.
+    assert!(!text.contains("caller_L4"), "{text}");
+    assert!(text.contains("结果已截断"), "{text}");
+    // Indentation encodes depth; call sites are rendered under each node.
+    assert!(text.contains("\n  caller_L1"), "{text}");
+    assert!(text.contains("\n    caller_L2"), "{text}");
+    assert!(text.contains("\n      caller_L3"), "{text}");
+    assert!(text.contains("call site: "), "{text}");
+    assert!(text.contains(":31:3"), "call site position: {text}");
+
+    manager.lock().await.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn e2e_call_hierarchy_outgoing_uses_callees() {
+    let (_script, _ws, manager, adapter, ts_file) = mock_backend().await;
+
+    let result = adapter
+        .dispatch(&read_only_input(
+            LspOperation::CallHierarchy,
+            &ts_file,
+            3,
+            Some(super::CallDirection::Outgoing),
+        ))
+        .await;
+    assert!(!result.is_error, "{}", result.text);
+    let text = &result.text;
+    assert!(text.contains("Call hierarchy (outgoing)"), "{text}");
+    assert!(text.contains("`outroot` (Function)"), "{text}");
+    assert!(text.contains("callee_L1"), "{text}");
+    assert!(!text.contains("caller_L1"), "{text}");
+
+    manager.lock().await.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn e2e_call_hierarchy_defaults_to_incoming() {
+    let (_script, _ws, manager, adapter, ts_file) = mock_backend().await;
+
+    let result = adapter
+        .dispatch(&read_only_input(
+            LspOperation::CallHierarchy,
+            &ts_file,
+            0,
+            None,
+        ))
+        .await;
+    assert!(!result.is_error, "{}", result.text);
+    assert!(
+        result.text.contains("Call hierarchy (incoming)"),
+        "{}",
+        result.text
+    );
+    assert!(result.text.contains("caller_L1"), "{}", result.text);
+
+    manager.lock().await.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn e2e_call_hierarchy_empty_and_cycle_are_reported() {
+    let (_script, _ws, manager, adapter, ts_file) = mock_backend().await;
+
+    // "leaf": the server reports no callers at all.
+    let result = adapter
+        .dispatch(&read_only_input(
+            LspOperation::CallHierarchy,
+            &ts_file,
+            1,
+            None,
+        ))
+        .await;
+    assert!(!result.is_error, "{}", result.text);
+    assert!(
+        result.text.contains("没有找到 incoming 调用"),
+        "{}",
+        result.text
+    );
+
+    // "cycle": the root is reported as its own caller; identity dedupe keeps
+    // it out of the tree instead of looping until the depth cap.
+    let result = adapter
+        .dispatch(&read_only_input(
+            LspOperation::CallHierarchy,
+            &ts_file,
+            2,
+            None,
+        ))
+        .await;
+    assert!(!result.is_error, "{}", result.text);
+    assert!(
+        result.text.contains("没有找到 incoming 调用"),
+        "{}",
+        result.text
+    );
+    assert!(!result.text.contains("\n  cycle"), "{}", result.text);
+
+    manager.lock().await.shutdown().await;
 }

@@ -86,6 +86,8 @@ pub enum LspOperation {
     GoToImplementation,
     DocumentSymbol,
     WorkspaceSymbol,
+    PrepareRename,
+    CallHierarchy,
 }
 
 impl std::fmt::Display for LspOperation {
@@ -97,6 +99,30 @@ impl std::fmt::Display for LspOperation {
             Self::GoToImplementation => write!(f, "goToImplementation"),
             Self::DocumentSymbol => write!(f, "documentSymbol"),
             Self::WorkspaceSymbol => write!(f, "workspaceSymbol"),
+            Self::PrepareRename => write!(f, "prepareRename"),
+            Self::CallHierarchy => write!(f, "callHierarchy"),
+        }
+    }
+}
+
+/// Traversal direction for `callHierarchy`.
+///
+/// `Incoming` lists the callers of a symbol (who calls it), `Outgoing` lists
+/// the callees (what it calls). Read-only in both directions.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum CallDirection {
+    Incoming,
+    Outgoing,
+}
+
+impl CallDirection {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Incoming => "incoming",
+            Self::Outgoing => "outgoing",
         }
     }
 }
@@ -117,4 +143,9 @@ pub struct LspToolInput {
     #[schemars(description = "Symbol name or partial name (workspaceSymbol only).")]
     #[serde(default)]
     pub query: Option<String>,
+    #[schemars(
+        description = "callHierarchy only: \"incoming\" lists the callers of the symbol, \"outgoing\" lists what it calls. Optional — defaults to incoming."
+    )]
+    #[serde(default)]
+    pub direction: Option<CallDirection>,
 }

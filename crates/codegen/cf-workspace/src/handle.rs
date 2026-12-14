@@ -4430,6 +4430,7 @@ pub(crate) mod tests {
                 line: None,
                 character: None,
                 query: Some("probe".into()),
+                direction: None,
             })
             .await;
         assert!(

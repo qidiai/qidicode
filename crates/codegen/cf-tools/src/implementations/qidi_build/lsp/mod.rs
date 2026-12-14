@@ -34,8 +34,10 @@ impl crate::types::tool_metadata::ToolMetadata for LspTool {
 
     fn description_template(&self) -> &str {
         r#"Code intelligence via language servers.${%- if tools.by_kind.search and tools.by_kind.read %} Prefer over ${{ tools.by_kind.search }}/${{ tools.by_kind.read }} for understanding code.${%- endif %}
-Operations: goToDefinition (jump to where a symbol is defined), findReferences (all usages of a symbol), hover (type info/docs at a position), goToImplementation (trait/interface implementations), documentSymbol (list all symbols in a file), workspaceSymbol (search symbols by name across the workspace — requires query parameter, not file_path).
+Operations: goToDefinition (jump to where a symbol is defined), findReferences (all usages of a symbol), hover (type info/docs at a position), goToImplementation (trait/interface implementations), documentSymbol (list all symbols in a file), workspaceSymbol (search symbols by name across the workspace — requires query parameter, not file_path), prepareRename (is this symbol renameable, and which span would change — read-only, nothing is modified), callHierarchy (who calls this symbol, or what it calls — requires file_path + line + character).
 Requires file_path + line + character for position-based operations.
+prepareRename answers one of: renameable range, renameable range + placeholder, server default behaviour, or "not renameable". It never edits files; use it before proposing a rename.
+callHierarchy is read-only and bounded (3 levels, 200 nodes). Optional `direction` selects incoming (callers, the default) or outgoing (callees); the answer is an indented tree with file:line:col and the call sites.
 workspaceSymbol matches symbol names inside the server: pass the full or distinctive part of the name, and refine the query when results are capped."#
     }
 

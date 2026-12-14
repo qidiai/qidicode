@@ -2,7 +2,7 @@
 //!
 //! `dispatch_on_sockets` is a thin router; each LSP operation has its own helper.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -10,16 +10,19 @@ use tokio::sync::Mutex as TokioMutex;
 
 use async_lsp::LanguageServer;
 use async_lsp::lsp_types::{
-    self, DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams,
-    GotoDefinitionResponse, HoverParams, Location, ReferenceContext, ReferenceParams,
+    self, CallHierarchyIncomingCallsParams, CallHierarchyItem, CallHierarchyOutgoingCallsParams,
+    CallHierarchyPrepareParams, DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams,
+    GotoDefinitionResponse, HoverParams, Location, Range, ReferenceContext, ReferenceParams,
     SymbolInformation, TextDocumentIdentifier, TextDocumentPositionParams, WorkspaceSymbolParams,
 };
 
-use super::{LspToolInput, LspToolResult};
+use super::{CallDirection, LspToolInput, LspToolResult};
 
 use super::config::REQUEST_TIMEOUT;
 use super::format::{
-    WORKSPACE_SYMBOL_LIMIT, flatten_document_symbols, format_locations_labeled, format_symbols,
+    CALL_HIERARCHY_MAX_DEPTH, CALL_HIERARCHY_MAX_NODES, CALL_HIERARCHY_MAX_REQUESTS, CallTreeNode,
+    WORKSPACE_SYMBOL_LIMIT, flatten_document_symbols, format_call_hierarchy,
+    format_call_hierarchy_no_root, format_locations_labeled, format_prepare_rename, format_symbols,
     format_symbols_capped, markup_string_to_text,
 };
 use super::manager::LspManager;
@@ -380,6 +383,8 @@ async fn dispatch_on_sockets(input: &LspToolInput, sockets: DispatchSockets) -> 
                 LspOperation::FindReferences => dispatch_references(input, &mut socket).await,
                 LspOperation::Hover => dispatch_hover(input, &mut socket).await,
                 LspOperation::DocumentSymbol => dispatch_document_symbols(input, &mut socket).await,
+                LspOperation::PrepareRename => dispatch_prepare_rename(input, &mut socket).await,
+                LspOperation::CallHierarchy => dispatch_call_hierarchy(input, &mut socket).await,
                 LspOperation::WorkspaceSymbol => unreachable!(),
             };
             match result {
@@ -492,6 +497,200 @@ async fn dispatch_document_symbols(
     })
 }
 
+// ── prepareRename (read-only) ───────────────────────────────────────────
+
+/// Answers "can this symbol be renamed, and which span would change".
+///
+/// Strictly read-only: only `textDocument/prepareRename` is issued, never
+/// `textDocument/rename`, so no `WorkspaceEdit` is ever produced here.
+async fn dispatch_prepare_rename(
+    input: &LspToolInput,
+    socket: &mut async_lsp::ServerSocket,
+) -> Result<String, DispatchError> {
+    let (path, pos) = require_position(input)?;
+    let result = timed_request(socket.prepare_rename(pos)).await?;
+    Ok(format_prepare_rename(
+        &path.display().to_string(),
+        result.as_ref(),
+    ))
+}
+
+// ── callHierarchy (read-only) ───────────────────────────────────────────
+
+/// One fetched call: `item` reached through `parent` (index into the fetched
+/// arena, `ROOT_PARENT` for the depth-1 ring).
+struct FetchedCall {
+    parent: usize,
+    item: CallHierarchyItem,
+    /// `fromRanges` — where the call happens, relative to the *parent* item.
+    call_sites: Vec<Range>,
+}
+
+/// Marker for "child of the hierarchy root" in [`FetchedCall::parent`].
+const ROOT_PARENT: usize = usize::MAX;
+
+/// Traversal bookkeeping shared by the whole breadth-first walk.
+#[derive(Default)]
+struct CallBudget {
+    nodes: usize,
+    requests: usize,
+    truncated: bool,
+}
+
+/// Identity of a hierarchy node for cycle detection.
+///
+/// Servers happily return the same symbol again further down the tree
+/// (recursion, mutual recursion, or a caller that also calls the root), which
+/// would otherwise loop until the depth cap.
+type CallKey = (String, u32, u32, u32, u32);
+
+fn call_key(item: &CallHierarchyItem) -> CallKey {
+    (
+        item.uri.to_string(),
+        item.range.start.line,
+        item.range.start.character,
+        item.range.end.line,
+        item.range.end.character,
+    )
+}
+
+/// `textDocument/prepareCallHierarchy` + bounded `incomingCalls`/`outgoingCalls`.
+///
+/// The walk is breadth-first and hard-capped (depth / nodes / requests); every
+/// `CallHierarchyItem` keeps its opaque `data` payload because servers round-trip
+/// it through `callHierarchy/{incoming,outgoing}Calls`.
+async fn dispatch_call_hierarchy(
+    input: &LspToolInput,
+    socket: &mut async_lsp::ServerSocket,
+) -> Result<String, DispatchError> {
+    let (path, pos) = require_position(input)?;
+    let direction = input.direction.unwrap_or(CallDirection::Incoming);
+
+    let params = CallHierarchyPrepareParams {
+        text_document_position_params: pos,
+        work_done_progress_params: Default::default(),
+    };
+    let prepared = timed_request(socket.prepare_call_hierarchy(params)).await?;
+    let root = match prepared.and_then(|items| items.into_iter().next()) {
+        Some(root) => root,
+        None => {
+            let location = format!(
+                "{}:{}:{}",
+                path.display(),
+                input.line.unwrap_or(0) + 1,
+                input.character.unwrap_or(0) + 1
+            );
+            return Ok(format_call_hierarchy_no_root(direction, &location));
+        }
+    };
+
+    let mut budget = CallBudget::default();
+    let mut seen: HashSet<CallKey> = HashSet::from([call_key(&root)]);
+    let mut fetched: Vec<FetchedCall> = Vec::new();
+    let mut frontier: Vec<(usize, CallHierarchyItem)> = vec![(ROOT_PARENT, root.clone())];
+
+    'levels: for depth in 1..=CALL_HIERARCHY_MAX_DEPTH {
+        let mut next: Vec<(usize, CallHierarchyItem)> = Vec::new();
+        for (parent, item) in &frontier {
+            if budget.requests >= CALL_HIERARCHY_MAX_REQUESTS {
+                budget.truncated = true;
+                break 'levels;
+            }
+            budget.requests += 1;
+            for (child, call_sites) in fetch_calls(socket, item, direction).await? {
+                if budget.nodes >= CALL_HIERARCHY_MAX_NODES {
+                    budget.truncated = true;
+                    break 'levels;
+                }
+                if !seen.insert(call_key(&child)) {
+                    // Already rendered higher up: skip instead of cycling.
+                    continue;
+                }
+                budget.nodes += 1;
+                let index = fetched.len();
+                next.push((index, child.clone()));
+                fetched.push(FetchedCall {
+                    parent: *parent,
+                    item: child,
+                    call_sites,
+                });
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        if depth == CALL_HIERARCHY_MAX_DEPTH {
+            // The deepest rendered level has further neighbours we never ask
+            // for: say so instead of pretending the tree ends here.
+            budget.truncated = true;
+            break;
+        }
+        frontier = next;
+    }
+
+    let children = assemble_calls(&fetched, ROOT_PARENT);
+    Ok(format_call_hierarchy(
+        direction,
+        &root,
+        &children,
+        budget.truncated,
+    ))
+}
+
+/// Issues one hierarchy request for `item` and normalizes both directions into
+/// `(neighbour item, fromRanges)` pairs.
+async fn fetch_calls(
+    socket: &mut async_lsp::ServerSocket,
+    item: &CallHierarchyItem,
+    direction: CallDirection,
+) -> Result<Vec<(CallHierarchyItem, Vec<Range>)>, DispatchError> {
+    match direction {
+        CallDirection::Incoming => {
+            let params = CallHierarchyIncomingCallsParams {
+                item: item.clone(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            };
+            let calls = timed_request(socket.incoming_calls(params)).await?;
+            Ok(calls
+                .unwrap_or_default()
+                .into_iter()
+                .map(|call| (call.from, call.from_ranges))
+                .collect())
+        }
+        CallDirection::Outgoing => {
+            let params = CallHierarchyOutgoingCallsParams {
+                item: item.clone(),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            };
+            let calls = timed_request(socket.outgoing_calls(params)).await?;
+            Ok(calls
+                .unwrap_or_default()
+                .into_iter()
+                .map(|call| (call.to, call.from_ranges))
+                .collect())
+        }
+    }
+}
+
+/// Rebuilds the nested tree from the flat fetch arena.
+///
+/// Recursion is bounded by `CALL_HIERARCHY_MAX_DEPTH` because the arena was
+/// built level by level, so no stack or cycle guard is needed here.
+fn assemble_calls(fetched: &[FetchedCall], parent: usize) -> Vec<CallTreeNode> {
+    fetched
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.parent == parent)
+        .map(|(index, node)| CallTreeNode {
+            item: node.item.clone(),
+            call_sites: node.call_sites.clone(),
+            children: assemble_calls(fetched, index),
+        })
+        .collect()
+}
+
 pub(super) async fn dispatch_workspace_symbols(
     input: &LspToolInput,
     sockets: Vec<async_lsp::ServerSocket>,
@@ -535,10 +734,7 @@ pub(super) async fn dispatch_workspace_symbols(
         // Capped: a broad query can match thousands of symbols across the
         // workspace. Document symbols stay uncapped (single-file, naturally
         // bounded).
-        ok_result(format_symbols_capped(
-            &all_symbols,
-            WORKSPACE_SYMBOL_LIMIT,
-        ))
+        ok_result(format_symbols_capped(&all_symbols, WORKSPACE_SYMBOL_LIMIT))
     }
 }
 

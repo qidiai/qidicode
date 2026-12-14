@@ -13,8 +13,8 @@ pub use dispatch::LspBackendAdapter;
 pub use manager::{DiagnosticsSummary, LspManager, drain_lsp_diagnostics};
 pub use restart::restart_monitor;
 pub use types::{
-    DiagnosticEntry, DiagnosticSeverityLevel, FileDiagnosticEntry, LspBackend, LspConfig,
-    LspOperation, LspToolInput, LspToolResult,
+    CallDirection, DiagnosticEntry, DiagnosticSeverityLevel, FileDiagnosticEntry, LspBackend,
+    LspConfig, LspOperation, LspToolInput, LspToolResult,
 };
 
 // ── Shared types used across submodules ─────────────────────────────────
