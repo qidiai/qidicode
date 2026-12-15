@@ -1756,6 +1756,9 @@ async fn async_main() -> Result<()> {
                 }
                 return Ok(());
             }
+            Command::Telemetry(telemetry_args) => {
+                return cf_pager::telemetry_cmd::run(telemetry_args);
+            }
             Command::Setup { json } => {
                 init_tracing_simple("cli");
                 let _otel_guard = cf_telemetry::otel_layer::otel_guard();

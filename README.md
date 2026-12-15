@@ -160,6 +160,7 @@ QIDI Code 基于 grok-build 开源项目改造，感谢原始项目的贡献者�
 - `qidi doctor [--json] [--offline] [--check-network]` — 输出脱敏诊断快照；默认不联网，`--offline` 禁止任何网络请求，`--check-network` 只发一次最小连通性探测（不消耗模型 tokens）。
 - 12 条常见故障：[07-troubleshooting.md](crates/codegen/cf-pager/docs/user-guide/07-troubleshooting.md)
 - `qidi doctor` 用法与 issue 贴法：[08-diagnose.md](crates/codegen/cf-pager/docs/user-guide/08-diagnose.md)
+- 隐私与遥测（默认关闭，`qidi telemetry status|on|off`）：[09-privacy.md](crates/codegen/cf-pager/docs/user-guide/09-privacy.md)
 
 ## 💬 反馈与支持
 

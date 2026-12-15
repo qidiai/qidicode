@@ -27,6 +27,8 @@ pub enum Command {
         #[arg(long)]
         check_network: bool,
     },
+    /// Show or change the telemetry (usage analytics) setting
+    Telemetry(crate::telemetry_cmd::TelemetryArgs),
     /// Sign out and clear cached credentials
     Logout,
     /// Sign in to QIDI Code

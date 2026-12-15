@@ -2101,7 +2101,7 @@ impl Config {
     pub fn is_two_pass_compaction_enabled(&self) -> bool {
         self.resolve_two_pass_compaction().value
     }
-    pub(crate) fn resolve_telemetry_mode(&self) -> Resolved<TelemetryMode> {
+    pub fn resolve_telemetry_mode(&self) -> Resolved<TelemetryMode> {
         if let Some(mode) = self.requirements.telemetry.pinned() {
             return Resolved::new(mode, ConfigSource::Requirement);
         }
@@ -2122,6 +2122,22 @@ impl Config {
             }
         }
         Resolved::new(TelemetryMode::Disabled, ConfigSource::Default)
+    }
+    /// Effective telemetry mode + source for `qidi telemetry status`.
+    ///
+    /// Builds a `Config` from the merged config document, applies the
+    /// `requirements.toml` pins ([`crate::config::apply_requirements`]) and then
+    /// delegates to [`Config::resolve_telemetry_mode`], so the reported mode and
+    /// source cannot drift from the runtime resolution (requirement pin > env
+    /// `QIDI_TELEMETRY_ENABLED` > `[features] telemetry` > remote settings >
+    /// default `Disabled`).
+    ///
+    /// The remote-settings layer is `None` here: a one-shot CLI has no
+    /// remote-settings session (runtime sessions still honor it).
+    pub fn resolve_telemetry_status(effective_config: &toml::Value) -> Resolved<TelemetryMode> {
+        let mut cfg = Config::new_from_toml_cfg(effective_config).unwrap_or_default();
+        let _ = crate::config::apply_requirements(&mut cfg);
+        cfg.resolve_telemetry_mode()
     }
     pub(crate) fn resolve_trace_upload(&self) -> Resolved<bool> {
         let mode = self.resolve_telemetry_mode();

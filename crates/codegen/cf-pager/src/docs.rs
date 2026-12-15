@@ -132,6 +132,11 @@ pub static USER_GUIDE: &[Doc] = &[
         "Creating and using reusable prompt packages"
     ),
     guide!(
+        "09-privacy.md",
+        "Privacy and Telemetry",
+        "Default-off telemetry, what is collected, and how to turn it off"
+    ),
+    guide!(
         "09-plugins.md",
         "Plugins and Marketplace",
         "Installing, managing, and creating plugin packages"
