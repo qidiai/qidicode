@@ -47,6 +47,51 @@ macro_rules! guide {
 
 pub static USER_GUIDE: &[Doc] = &[
     guide!(
+        "00-quickstart.md",
+        "Quickstart: First 10 Minutes",
+        "Install, sign in, and run your first task in 10 minutes"
+    ),
+    guide!(
+        "01-install.md",
+        "Installation",
+        "Install, verify, update, uninstall on Windows, macOS, and Linux"
+    ),
+    guide!(
+        "02-models.md",
+        "Models and Providers",
+        "Login, API keys, custom base_url, fallback chains, cost control"
+    ),
+    guide!(
+        "03-permissions.md",
+        "Permissions and Approval Modes",
+        "Approval modes, permission rules, and YOLO risk"
+    ),
+    guide!(
+        "04-sandbox.md",
+        "Sandbox Profiles",
+        "Sandbox profiles and per-platform capability matrix"
+    ),
+    guide!(
+        "05-sessions.md",
+        "Sessions and Undo",
+        "Resume, fork, worktree, rewind, and session storage"
+    ),
+    guide!(
+        "06-context-and-cost.md",
+        "Context and Cost",
+        "Essential skill listing, compaction, usage and cost observation"
+    ),
+    guide!(
+        "07-troubleshooting.md",
+        "Troubleshooting",
+        "Twelve common symptoms with causes and executable commands"
+    ),
+    guide!(
+        "08-diagnose.md",
+        "Diagnose with qidi doctor",
+        "doctor flags, output sections, exit codes, and issue attachments"
+    ),
+    guide!(
         "01-getting-started.md",
         "Getting Started",
         "Installation, first launch, and basic interaction"
