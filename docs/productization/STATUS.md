@@ -1,7 +1,7 @@
 # 产品化执行状态
 
 最后更新：2026-12-15
-当前 HEAD：`72031f45`（enterprise 迁移 + 状态文档）；当前分支 `feat/evo-1-5-evolution-management`，领先 `origin/main` 23 个提交，尚未 push/merge。
+v0.2.0 tag：`148cfe6d`；已 push/merge 到 `origin/main`，GitHub Release 已发布。
 
 ## 已完成并提交
 
