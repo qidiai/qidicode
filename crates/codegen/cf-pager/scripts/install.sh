@@ -1,22 +1,19 @@
 #!/bin/bash
 #
-# Grok CLI installer — https://x.ai/cli/install.sh
+# QIDI Code installer — installs the `qidi` CLI from GitHub Releases.
+# Releases: https://github.com/qidiai/qidicode/releases
 #
-# Auth: GROK_DEPLOYMENT_KEY (takes precedence) or ~/.grok/auth.json from `grok login`.
-# Env: QIDI_CHANNEL (stable|alpha|enterprise, default: stable), QIDI_BIN_DIR, QIDI_PROXY_URL
+# Env: QIDI_CHANNEL (stable|alpha, default: stable), QIDI_BIN_DIR
 #
-# Env naming domains (authoritative contract: scripts/README.md):
-#   Installer scripts read the QIDI_* domain only (QIDI_CHANNEL,
-#   QIDI_BIN_DIR, QIDI_PROXY_URL). The running CLI reads the GROK_*
-#   domain (GROK_DEPLOYMENT_KEY, GROK_VERSION, ...). The only
-#   crossings are retained contract points: GROK_DEPLOYMENT_KEY
-#   (enterprise installer auth) and GROK_VERSION (ps1 version
-#   input). ~/.grok stays the runtime home regardless of QIDI_BIN_DIR.
+# Version resolution uses the GitHub Releases API (latest stable release or
+# the newest alpha/prerelease tag). Assets are named
+# `qidi-<version>-<platform>` (`.exe` on Windows), with a `SHA256SUMS` asset
+# verified when published. Ed25519 signatures are verified by `qidi update`.
 #
 # Usage:
-#   curl -fsSL https://x.ai/cli/install.sh | bash            # latest stable
-#   curl -fsSL https://x.ai/cli/install.sh | bash -s 0.1.42  # specific version
-#   GROK_DEPLOYMENT_KEY=<key> bash <(curl -fsSL https://x.ai/cli/install.sh)
+#   bash install.sh                 # latest stable release
+#   bash install.sh 0.2.0           # specific version
+#   QIDI_CHANNEL=alpha bash install.sh
 #
 # Windows: run under Git for Windows / MSYS2 Bash (same curl | bash flow); WSL
 # uses the Linux binary.
@@ -29,6 +26,12 @@ if [[ -n "$TARGET" ]] && [[ ! "$TARGET" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._
     echo "Invalid version format: $TARGET (expected X.Y.Z or X.Y.Z-suffix)" >&2
     exit 1
 fi
+
+CHANNEL="${QIDI_CHANNEL:-stable}"
+case "$CHANNEL" in
+    stable|alpha) ;;
+    *) echo "Unsupported channel: $CHANNEL (expected stable or alpha)" >&2; exit 1 ;;
+esac
 
 DOWNLOADER=""
 if command -v curl >/dev/null 2>&1; then
@@ -107,43 +110,23 @@ is_not_found() {
     [ "$code" = "404" ]
 }
 
-# JSON field extractor — extract a top-level string value using sed.
-json_get() {
-    local json="$1" field="$2"
-    # Extract value (handling \" inside strings), then unescape JSON sequences.
-    printf '%s' "$json" | sed -n -E 's/.*"'"$field"'"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/p' | head -1 \
-        | sed -e 's/\\"/"/g' -e 's/\\n/\'$'\n''/g' -e 's/\\t/\'$'\t''/g' -e 's/\\\\/\\/g'
+extract_tag_names() {
+    printf '%s' "$1" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' 2>/dev/null \
+        | sed -E 's/.*"([^"]+)"$/\1/' || true
 }
 
-# Read a token from ~/.grok/auth.json for the given scope key.
-# Format: {"scope_url": {"key": "token"}, ...}
-read_grok_token() {
-    local auth_file="$HOME/.grok/auth.json"
-    local scope="$1"
-    [ -f "$auth_file" ] || return 1
-    # Flatten to one line then extract: find the scope, then the "key" value after it
-    tr -d '\n' < "$auth_file" | sed -n 's|.*"'"$scope"'"[[:space:]]*:[[:space:]]*{[^}]*"key"[[:space:]]*:[[:space:]]*"\([^"]*\)".*|\1|p' | head -1
-}
-
-# Resolve auth: GROK_DEPLOYMENT_KEY > OIDC token > legacy token
-OIDC_SCOPE="https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828"
-LEGACY_SCOPE="https://accounts.x.ai/sign-in"
-AUTH_SOURCE=""
-
-if [ -n "$GROK_DEPLOYMENT_KEY" ]; then
-    AUTH_SOURCE="deployment key"
-    echo "Auth: using deployment key." >&2
-else
-    OIDC_TOKEN=$(read_grok_token "$OIDC_SCOPE" 2>/dev/null) || true
-    LEGACY_TOKEN=$(read_grok_token "$LEGACY_SCOPE" 2>/dev/null) || true
-    if [ -n "$OIDC_TOKEN" ]; then
-        AUTH_SOURCE="auth.json (oidc)"
-        echo "Auth: using OIDC token from ~/.grok/auth.json." >&2
-    elif [ -n "$LEGACY_TOKEN" ]; then
-        AUTH_SOURCE="auth.json (legacy)"
-        echo "Auth: using legacy token from ~/.grok/auth.json." >&2
+sha256_file() {
+    local file="$1"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$file" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$file" | awk '{print $1}'
+    elif command -v openssl >/dev/null 2>&1; then
+        openssl dgst -sha256 "$file" | awk '{print $NF}'
+    else
+        return 1
     fi
-fi
+}
 
 case "$(uname -s)" in
     Darwin) os="macos" ;;
@@ -159,37 +142,33 @@ case "$(uname -m)" in
     *)                    echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
 
-BASE_URL_PRIMARY="https://x.ai/cli"
-BASE_URL_FALLBACK="https://storage.googleapis.com/grok-build-public-artifacts/cli"
-DOWNLOAD_DIR="$HOME/.grok/downloads"
-BIN_DIR="${QIDI_BIN_DIR:-$HOME/.grok/bin}"
+GITHUB_API_BASE="https://api.github.com/repos/qidiai/qidicode"
+QIDI_DIR="$HOME/.qidi"
+DOWNLOAD_DIR="$QIDI_DIR/downloads"
+BIN_DIR="${QIDI_BIN_DIR:-$QIDI_DIR/bin}"
 mkdir -p "$DOWNLOAD_DIR" "$BIN_DIR"
 
 platform="${os}-${arch}"
-CHANNEL="${QIDI_CHANNEL:-stable}"
-
-# Pick a working BASE_URL: try Cloudflare-fronted x.ai first, fall back to
-# direct GCS if it's unreachable. The probe doubles as the channel-pointer
-# fetch when no explicit TARGET was passed, so the happy path costs zero
-# extra HTTP requests.
-if [ -z "$TARGET" ]; then echo "Fetching latest ${CHANNEL} version..." >&2; fi
-probe_result=$(download_file "${BASE_URL_PRIMARY}/${CHANNEL}" 2>/dev/null) || true
-if [ -n "$probe_result" ]; then
-    BASE_URL="$BASE_URL_PRIMARY"
-else
-    echo "Note: ${BASE_URL_PRIMARY} unreachable, falling back to direct GCS." >&2
-    BASE_URL="$BASE_URL_FALLBACK"
-    probe_result=$(download_file "${BASE_URL}/${CHANNEL}" 2>/dev/null) || true
-fi
 
 if [ -n "$TARGET" ]; then
     version="$TARGET"
+    release_tag="v${version}"
 else
-    version=$(printf '%s' "$probe_result" | tr -d '\r' | head -n1 | tr -d '[:space:]')
-    if [ -z "$version" ]; then
-        echo "Error: failed to fetch latest version from ${BASE_URL_PRIMARY}/${CHANNEL} and ${BASE_URL_FALLBACK}/${CHANNEL}" >&2
+    echo "Fetching latest ${CHANNEL} version from GitHub..." >&2
+    if [ "$CHANNEL" = "alpha" ]; then
+        api_url="${GITHUB_API_BASE}/releases?per_page=30"
+        api_body=$(download_file "$api_url" 2>/dev/null) || api_body=""
+        release_tag=$(extract_tag_names "$api_body" | grep -- '-' | head -n1) || true
+    else
+        api_url="${GITHUB_API_BASE}/releases/latest"
+        api_body=$(download_file "$api_url" 2>/dev/null) || api_body=""
+        release_tag=$(extract_tag_names "$api_body" | head -n1) || true
+    fi
+    if [ -z "$release_tag" ]; then
+        echo "Error: failed to resolve latest ${CHANNEL} release tag from GitHub API (${api_url})." >&2
         exit 1
     fi
+    version="${release_tag#v}"
 fi
 
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._]+)?$ ]]; then
@@ -197,95 +176,105 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._]+)?$ ]]; then
     exit 1
 fi
 
-if [ -n "$AUTH_SOURCE" ]; then
-    echo "Installing Grok $version ($platform, $AUTH_SOURCE)..." >&2
-else
-    echo "Installing Grok $version ($platform)..." >&2
-fi
-
-binary_path="$DOWNLOAD_DIR/grok-$platform"
-artifact_base="${BASE_URL}/grok-${version}-${platform}"
-
+release_base="https://github.com/qidiai/qidicode/releases/download/${release_tag}"
+asset_name="qidi-${version}-${platform}"
 if [ "$os" = "windows" ]; then
-    binary_path="${binary_path}.exe"
+    asset_name="${asset_name}.exe"
 fi
+artifact_url="${release_base}/${asset_name}"
+binary_path="${DOWNLOAD_DIR}/${asset_name}"
+
+echo "Installing QIDI Code $version ($platform)..." >&2
 
 binary_tmp="${binary_path}.tmp.$$"
 rm -f "$binary_tmp" 2>/dev/null || true
 
-echo "  Downloading grok ${version}..." >&2
-if [ "$os" = "windows" ]; then
-    if ! download_file_parallel "${artifact_base}.exe" "$binary_tmp"; then
-        if ! download_file_parallel "$artifact_base" "$binary_tmp"; then
-            rm -f "$binary_tmp"
-            if is_not_found "${artifact_base}.exe"; then
-                echo "Error: Grok is not yet available for your system ($platform)." >&2
-            else
-                echo "Error: binary download failed (${artifact_base}.exe and ${artifact_base})" >&2
-            fi
-            exit 1
-        fi
-    fi
-elif ! download_file_parallel "$artifact_base" "$binary_tmp"; then
+echo "  Downloading ${asset_name}..." >&2
+if ! download_file_parallel "$artifact_url" "$binary_tmp"; then
     rm -f "$binary_tmp"
-    if is_not_found "$artifact_base"; then
-        echo "Error: Grok is not yet available for your system ($platform)." >&2
+    if is_not_found "$artifact_url"; then
+        echo "Error: QIDI Code is not yet available for your system ($platform)." >&2
     else
-        echo "Error: binary download failed from ${artifact_base}" >&2
+        echo "Error: binary download failed from ${artifact_url}" >&2
     fi
     exit 1
 fi
+
+# Verify SHA256SUMS when the release publishes it. If it is absent (or does
+# not list this asset), report that explicitly instead of pretending the
+# artifact was checksum-verified; Ed25519 verification happens in `qidi update`.
+sums_file="${DOWNLOAD_DIR}/SHA256SUMS.tmp.$$"
+if download_file "${release_base}/SHA256SUMS" "$sums_file" 2>/dev/null; then
+    expected_hash=$(awk -v name="$asset_name" '{ f=$2; sub(/^\*/, "", f); if (f==name) { print tolower($1); exit } }' "$sums_file" | tr -d '\r')
+    if [ -n "$expected_hash" ]; then
+        actual_hash=$(sha256_file "$binary_tmp" 2>/dev/null) || actual_hash=""
+        if [ -z "$actual_hash" ]; then
+            echo "Warning: no SHA-256 tool available; skipped checksum verification (release signature is verified by qidi update)." >&2
+        elif [ "$actual_hash" != "$expected_hash" ]; then
+            rm -f "$binary_tmp" "$sums_file"
+            echo "Error: SHA256 mismatch for ${asset_name} (expected ${expected_hash}, got ${actual_hash}); keeping the existing install." >&2
+            exit 1
+        else
+            echo "  Verified SHA256SUMS for ${asset_name}." >&2
+        fi
+    else
+        echo "Warning: ${asset_name} not listed in SHA256SUMS; skipped checksum verification (release signature is verified by qidi update)." >&2
+    fi
+else
+    echo "Warning: SHA256SUMS not available from release ${release_tag}; skipped checksum verification (release signature is verified by qidi update)." >&2
+fi
+rm -f "$sums_file" 2>/dev/null || true
 
 if [ "$os" = "windows" ]; then
     mv -f "$binary_tmp" "$binary_path"
     # Symlinks require Developer Mode on Windows; copy instead.
     # If the exe is locked by a running process, rename it aside then retry.
-    for bin_name in grok.exe agent.exe; do
-        rm -f "$BIN_DIR/$bin_name.old" 2>/dev/null || true  # stale backup from prior update
-        if ! cp -f "$binary_path" "$BIN_DIR/$bin_name" 2>/dev/null; then
-            mv -f "$BIN_DIR/$bin_name" "$BIN_DIR/$bin_name.old" 2>/dev/null || true
-            if ! cp -f "$binary_path" "$BIN_DIR/$bin_name" 2>/dev/null; then
-                # Rollback: restore the old binary so the install isn't broken.
-                mv -f "$BIN_DIR/$bin_name.old" "$BIN_DIR/$bin_name" 2>/dev/null || true
-                echo "Error: failed to install $bin_name" >&2
-                exit 1
-            fi
+    dest="$BIN_DIR/qidi.exe"
+    rm -f "$dest.old" 2>/dev/null || true  # stale backup from prior update
+    if ! cp -f "$binary_path" "$dest" 2>/dev/null; then
+        mv -f "$dest" "$dest.old" 2>/dev/null || true
+        if ! cp -f "$binary_path" "$dest" 2>/dev/null; then
+            # Rollback: restore the old binary so the install isn't broken.
+            mv -f "$dest.old" "$dest" 2>/dev/null || true
+            echo "Error: failed to install qidi.exe" >&2
+            exit 1
         fi
-    done
-    echo "  Binary installed to $BIN_DIR/grok.exe and $BIN_DIR/agent.exe." >&2
+    fi
+    echo "  Binary installed to $dest." >&2
 else
     chmod +x "$binary_tmp"
     if ! "$binary_tmp" --version </dev/null >/dev/null 2>&1; then
-        echo "Error: downloaded grok failed to run; keeping the existing install." >&2
+        echo "Error: downloaded qidi failed to run; keeping the existing install." >&2
         rm -f "$binary_tmp"
         exit 1
     fi
     mv -f "$binary_tmp" "$binary_path"
     # Use relative symlinks when BIN_DIR and DOWNLOAD_DIR share a parent
-    # (default layout: ~/.grok/bin and ~/.grok/downloads are siblings).
+    # (default layout: ~/.qidi/bin and ~/.qidi/downloads are siblings).
     # Relative symlinks survive Docker bind-mounts with a different $HOME.
     if [ "$(dirname "$BIN_DIR")" = "$(dirname "$DOWNLOAD_DIR")" ]; then
         link_target="../$(basename "$DOWNLOAD_DIR")/$(basename "$binary_path")"
     else
         link_target="$binary_path"
     fi
-    ln -sf "$link_target" "$BIN_DIR/grok"
-    ln -sf "$link_target" "$BIN_DIR/agent"
-    echo "  Binary linked to $BIN_DIR/grok and $BIN_DIR/agent." >&2
+    ln -sf "$link_target" "$BIN_DIR/qidi"
+    echo "  Binary linked to $BIN_DIR/qidi." >&2
 fi
 
 # Generate shell completions (best-effort)
-mkdir -p "$HOME/.grok/completions/bash" "$HOME/.grok/completions/zsh"
-"$BIN_DIR/grok" completions bash > "$HOME/.grok/completions/bash/grok.bash" 2>/dev/null || true
-"$BIN_DIR/grok" completions zsh  > "$HOME/.grok/completions/zsh/_grok"     2>/dev/null || true
+qidi_bin="$BIN_DIR/qidi"
+if [ "$os" = "windows" ]; then qidi_bin="$BIN_DIR/qidi.exe"; fi
+mkdir -p "$HOME/.qidi/completions/bash" "$HOME/.qidi/completions/zsh"
+"$qidi_bin" completions bash > "$HOME/.qidi/completions/bash/qidi.bash" 2>/dev/null || true
+"$qidi_bin" completions zsh  > "$HOME/.qidi/completions/zsh/_qidi"     2>/dev/null || true
 # Fish: write to the auto-loaded completions dir so it works immediately
 if mkdir -p "$HOME/.config/fish/completions" 2>/dev/null; then
-    "$BIN_DIR/grok" completions fish > "$HOME/.config/fish/completions/grok.fish" 2>/dev/null || true
+    "$qidi_bin" completions fish > "$HOME/.config/fish/completions/qidi.fish" 2>/dev/null || true
 fi
 
 # Persist installer source and channel to config
-CONFIG_FILE="$HOME/.grok/config.toml"
-CLI_BLOCK="installer = \"internal\""
+CONFIG_FILE="$HOME/.qidi/config.toml"
+CLI_BLOCK='installer = "gh-release"'
 if [ "$CHANNEL" != "stable" ]; then
     CLI_BLOCK="${CLI_BLOCK}\nchannel = \"${CHANNEL}\""
 fi
@@ -303,71 +292,31 @@ else
     printf '\n[cli]\n%b\n' "$CLI_BLOCK" >> "$CONFIG_FILE"
 fi
 
-# Fetch managed_config.toml + requirements.toml from server (deployment key only).
-if [ -n "$GROK_DEPLOYMENT_KEY" ]; then
-    PROXY_URL="${QIDI_PROXY_URL:-https://api.qidiai.ltd/v1}"
-    echo "  Fetching deployment config..." >&2
-    DEPLOY_RESPONSE=""
-    AUTH_HEADER_FILE=$(mktemp 2>/dev/null) || AUTH_HEADER_FILE=""
-    if [ -n "$AUTH_HEADER_FILE" ]; then
-        chmod 600 "$AUTH_HEADER_FILE" 2>/dev/null || true
-        printf 'Authorization: Bearer %s\n' "$GROK_DEPLOYMENT_KEY" > "$AUTH_HEADER_FILE"
-        DEPLOY_RESPONSE=$(curl -sS -f \
-            -H "@${AUTH_HEADER_FILE}" \
-            "${PROXY_URL}/deployment/config" 2>/dev/null) || DEPLOY_RESPONSE=""
-        : > "$AUTH_HEADER_FILE" 2>/dev/null || true
-        rm -f "$AUTH_HEADER_FILE"
-    fi
-    if [ -z "$DEPLOY_RESPONSE" ]; then
-        echo "  Warning: failed to fetch deployment config from ${PROXY_URL}/deployment/config" >&2
-    fi
-    if [ -n "$DEPLOY_RESPONSE" ]; then
-        MANAGED_CONFIG=$(json_get "$DEPLOY_RESPONSE" "managed_config")
-        REQUIREMENTS=$(json_get "$DEPLOY_RESPONSE" "requirements")
-        if [ -n "$MANAGED_CONFIG" ] && [ "$MANAGED_CONFIG" != "null" ]; then
-            printf '%s\n' "$MANAGED_CONFIG" > "$HOME/.grok/managed_config.toml"
-            echo "  Managed config applied." >&2
-        else
-            rm -f "$HOME/.grok/managed_config.toml"
-        fi
-        if [ -n "$REQUIREMENTS" ] && [ "$REQUIREMENTS" != "null" ]; then
-            printf '%s\n' "$REQUIREMENTS" > "$HOME/.grok/requirements.toml"
-            echo "  Requirements applied." >&2
-        else
-            rm -f "$HOME/.grok/requirements.toml"
-        fi
-    fi
-fi
-
 if [ "$os" = "windows" ]; then
-    echo "Grok $version installed to $BIN_DIR/grok.exe" >&2
+    echo "QIDI Code $version installed to $BIN_DIR/qidi.exe" >&2
 else
-    echo "Grok $version installed to $BIN_DIR/grok" >&2
+    echo "QIDI Code $version installed to $BIN_DIR/qidi" >&2
 fi
-
-# --- Ensure grok is on PATH ---
 
 path_has_dir() {
     case ":$PATH:" in *":$1:"*) return 0 ;; *) return 1 ;; esac
 }
 
-# Try to symlink into a directory already on PATH so grok works immediately
+# Try to symlink into a directory already on PATH so qidi works immediately
 # without restarting the shell. Candidate dirs in preference order.
 SYMLINK_CREATED=""
 if [ "$os" != "windows" ] && ! path_has_dir "$BIN_DIR"; then
     for candidate in "$HOME/.local/bin" "/usr/local/bin"; do
         if path_has_dir "$candidate" && [ -d "$candidate" ] && [ -w "$candidate" ]; then
-            ln -sf "$BIN_DIR/grok" "$candidate/grok"
-            ln -sf "$BIN_DIR/agent" "$candidate/agent"
+            ln -sf "$BIN_DIR/qidi" "$candidate/qidi"
             SYMLINK_CREATED="$candidate"
-            echo "  Symlinked $candidate/grok -> $BIN_DIR/grok" >&2
-            echo "  Symlinked $candidate/agent -> $BIN_DIR/agent" >&2
+            echo "  Symlinked $candidate/qidi -> $BIN_DIR/qidi" >&2
             break
         fi
     done
 fi
 
-# Also update shell config so ~/.grok/bin is on PATH for future sessions
+# Also update shell config so ~/.qidi/bin is on PATH for future sessions
 user_shell="$(basename "${SHELL:-}")"
 config_file=""
 
@@ -401,28 +350,28 @@ if [ -n "$config_file" ]; then
 
     # Build the new installer block
     if [ "$user_shell" = "fish" ]; then
-        new_block='# >>> grok installer >>>
-fish_add_path $HOME/.grok/bin
-# <<< grok installer <<<'
+        new_block='# >>> qidi installer >>>
+fish_add_path $HOME/.qidi/bin
+# <<< qidi installer <<<'
     elif [ "$user_shell" = "zsh" ]; then
-        new_block='# >>> grok installer >>>
-export PATH="$HOME/.grok/bin:$PATH"
-fpath=(~/.grok/completions/zsh $fpath)
+        new_block='# >>> qidi installer >>>
+export PATH="$HOME/.qidi/bin:$PATH"
+fpath=(~/.qidi/completions/zsh $fpath)
 autoload -Uz compinit && compinit -C
-# <<< grok installer <<<'
+# <<< qidi installer <<<'
     else
-        new_block='# >>> grok installer >>>
-export PATH="$HOME/.grok/bin:$PATH"
-[[ -r "$HOME/.grok/completions/bash/grok.bash" ]] && source "$HOME/.grok/completions/bash/grok.bash"
-# <<< grok installer <<<'
+        new_block='# >>> qidi installer >>>
+export PATH="$HOME/.qidi/bin:$PATH"
+[[ -r "$HOME/.qidi/completions/bash/qidi.bash" ]] && source "$HOME/.qidi/completions/bash/qidi.bash"
+# <<< qidi installer <<<'
     fi
 
-    if grep -qs "grok installer" "$config_file" 2>/dev/null; then
+    if grep -qs "qidi installer" "$config_file" 2>/dev/null; then
         # Replace existing block in-place (strip old >>> to <<< lines, insert new)
         tmp="$config_file.tmp.$$"
         awk '
-            /# >>> grok installer >>>/ { skip=1; next }
-            /# <<< grok installer <<</ { skip=0; next }
+            /# >>> qidi installer >>>/ { skip=1; next }
+            /# <<< qidi installer <<</ { skip=0; next }
             !skip { print }
         ' "$config_file" > "$tmp" && mv "$tmp" "$config_file"
     else
@@ -442,14 +391,14 @@ fi
 
 echo "" >&2
 if path_has_dir "$BIN_DIR" || [ -n "$SYMLINK_CREATED" ]; then
-    echo "Run 'grok' or 'agent' to get started!" >&2
+    echo "Run 'qidi' to get started!" >&2
 elif [ -n "$config_file" ]; then
-    echo "Restart your terminal, then run 'grok' or 'agent' to get started!" >&2
+    echo "Restart your terminal, then run 'qidi' to get started!" >&2
 else
-    echo "Add $BIN_DIR to your PATH, then run 'grok' or 'agent' to get started:" >&2
-    echo '  export PATH="$HOME/.grok/bin:$PATH"' >&2
+    echo "Add $BIN_DIR to your PATH, then run 'qidi' to get started:" >&2
+    echo '  export PATH="$HOME/.qidi/bin:$PATH"' >&2
 fi
 
 if [ "$os" = "windows" ]; then
-    echo "To use grok from cmd.exe or PowerShell, add %USERPROFILE%\\.grok\\bin to your PATH." >&2
+    echo "To use qidi from cmd.exe or PowerShell, add %USERPROFILE%\.qidi\bin to your PATH." >&2
 fi

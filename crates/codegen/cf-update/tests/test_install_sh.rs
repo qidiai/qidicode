@@ -60,12 +60,17 @@ fn host_platform() -> String {
 }
 
 const GOOD_SCRIPT: &str = "#!/bin/sh\nexit 0\n";
-const INSTALLER_BLOCK_START: &str = "# >>> grok installer >>>";
+const GROK_INSTALLER_BLOCK_START: &str = "# >>> grok installer >>>";
+const QIDI_INSTALLER_BLOCK_START: &str = "# >>> qidi installer >>>";
+/// SHA-256 of `GOOD_SCRIPT` (the happy-path fake artifact served by fake curl).
+const GOOD_SHA256: &str = "306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb";
 
 /// Write a fake `curl` that intercepts every download `install.sh` performs.
-/// `$FAKE_MODE` (full|truncate|garbage) selects the corruption.
+/// `$FAKE_MODE` (full|truncate|garbage) selects the corruption. GitHub API
+/// calls return `tag_name` JSON and `SHA256SUMS` lists `asset` with the
+/// happy-path hash (so a corrupted binary fails checksum verification).
 #[cfg(unix)]
-fn write_fake_curl(dir: &Path) {
+fn write_fake_curl(dir: &Path, asset: &str) {
     let body = format!(
         r#"#!/bin/bash
 mode="${{FAKE_MODE:-full}}"
@@ -76,20 +81,34 @@ while [ $# -gt 0 ]; do
     --head) head=1 ;;
     -o) shift; out="$1" ;;
     -w) shift; [ "$1" = '%{{http_code}}' ] && want_code=1 ;;
+    -r) shift ;;
     -*) : ;;
     *) url="$1" ;;
   esac
   shift
 done
+case "$url" in
+  *api.github.com/repos/qidiai/qidicode/releases\?*)
+    printf '%s' '[{{"tag_name":"v0.1.182-alpha.1"}},{{"tag_name":"v0.1.181"}}]'
+    exit 0 ;;
+  *api.github.com/repos/qidiai/qidicode/releases/latest)
+    printf '%s' '{{"tag_name":"v0.1.181"}}'
+    exit 0 ;;
+esac
 if [ "$head" = 1 ]; then
   if [ "$want_code" = 1 ]; then printf '200'; else printf 'HTTP/1.1 200 OK\r\nContent-Length: %s\r\n\r\n' "$fullsize"; fi
   exit 0
 fi
 if [ -n "$out" ]; then
-  case "$mode" in
-    full)     printf '%s' '{good}' > "$out" ;;
-    truncate) printf '\0\0\0\0' > "$out" ;;
-    garbage)  head -c "$fullsize" /dev/zero | tr '\0' 'X' > "$out" ;;
+  case "$url" in
+    *SHA256SUMS)
+      printf '%s  %s\n' '{sha}' '{asset}' > "$out" ;;
+    *)
+      case "$mode" in
+        full)     printf '%s' '{good}' > "$out" ;;
+        truncate) printf '\0\0\0\0' > "$out" ;;
+        garbage)  head -c "$fullsize" /dev/zero | tr '\0' 'X' > "$out" ;;
+      esac ;;
   esac
   exit 0
 fi
@@ -98,6 +117,8 @@ exit 0
 "#,
         fullsize = GOOD_SCRIPT.len(),
         good = GOOD_SCRIPT,
+        sha = GOOD_SHA256,
+        asset = asset,
     );
     let path = dir.join("curl");
     std::fs::write(&path, body).unwrap();
@@ -118,6 +139,46 @@ fn seed_previous_good(home: &Path, platform: &str) -> PathBuf {
     let _ = std::fs::remove_file(&link);
     std::os::unix::fs::symlink(format!("../downloads/grok-{platform}"), &link).unwrap();
     dunce::canonicalize(&prev).unwrap()
+}
+
+/// Seed the previous-good QIDI install in the isolated home: a versioned
+/// binary in `~/.qidi/downloads` and the `~/.qidi/bin/qidi` symlink the CLI
+/// updater also expects.
+#[cfg(unix)]
+fn seed_previous_good_qidi(home: &Path, platform: &str) -> PathBuf {
+    let downloads = home.join(".qidi").join("downloads");
+    let bin = home.join(".qidi").join("bin");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    let asset = format!("qidi-0.1.181-{platform}");
+    let prev = downloads.join(&asset);
+    std::fs::write(&prev, GOOD_SCRIPT).unwrap();
+    std::fs::set_permissions(&prev, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let link = bin.join("qidi");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(format!("../downloads/{asset}"), &link).unwrap();
+    dunce::canonicalize(&prev).unwrap()
+}
+
+/// Re-resolve `$BIN_DIR/qidi` from disk and re-run it: the active qidi must
+/// always execute, and never be a `.tmp`/partial file.
+#[cfg(unix)]
+fn assert_active_qidi_runs(home: &Path) {
+    let link = home.join(".qidi").join("bin").join("qidi");
+    assert!(link.is_symlink(), "qidi must remain a symlink");
+    let resolved =
+        dunce::canonicalize(&link).unwrap_or_else(|e| panic!("qidi symlink dangles: {e}"));
+    let name = resolved.file_name().unwrap().to_string_lossy().to_string();
+    assert!(
+        !name.contains(".tmp"),
+        "active qidi must not be a temp file: {name}"
+    );
+    let ok = Command::new(&resolved)
+        .arg("--version")
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    assert!(ok, "active qidi must run: {}", resolved.display());
 }
 
 /// Re-resolve `$BIN_DIR/grok` from disk and re-run it: the active grok must
@@ -170,8 +231,8 @@ fn run_installer(install_sh: &Path, home: &Path, fakebin: &Path, mode: &str, she
 }
 
 #[cfg(unix)]
-fn installer_block_count(body: &str) -> usize {
-    body.matches(INSTALLER_BLOCK_START).count()
+fn installer_block_count(body: &str, marker: &str) -> usize {
+    body.matches(marker).count()
 }
 
 #[cfg(unix)]
@@ -276,12 +337,18 @@ fn run_shell_rc_case(case: &ShellRcCase) {
         )
     });
     let platform = host_platform();
+    let is_public = case.script == "install.sh";
+    let asset = format!("qidi-0.1.181-{platform}");
     let fakedir = tempfile::tempdir().unwrap();
-    write_fake_curl(fakedir.path());
+    write_fake_curl(fakedir.path(), &asset);
 
     let root = tempfile::tempdir().unwrap();
     let (home_path, rc_path, stow_target, expected_link) = setup_rc(root.path(), case);
-    seed_previous_good(&home_path, &platform);
+    if is_public {
+        seed_previous_good_qidi(&home_path, &platform);
+    } else {
+        seed_previous_good(&home_path, &platform);
+    }
 
     assert!(
         run_installer(&script, &home_path, fakedir.path(), "full", case.shell),
@@ -309,7 +376,15 @@ fn run_shell_rc_case(case: &ShellRcCase) {
                 RcLayout::Plain => Some("# user shell rc"),
                 _ => None,
             };
-            assert_single_installer_block(&rc_path, preserved);
+            assert_single_installer_block(
+                &rc_path,
+                if is_public {
+                    QIDI_INSTALLER_BLOCK_START
+                } else {
+                    GROK_INSTALLER_BLOCK_START
+                },
+                preserved,
+            );
         }
         RcLayout::StowAbsolute | RcLayout::StowRelative | RcLayout::StowRelativeDotDot => {
             assert!(
@@ -326,11 +401,23 @@ fn run_shell_rc_case(case: &ShellRcCase) {
                 case.name
             );
             let target = stow_target.as_ref().unwrap();
-            assert_single_installer_block(target, Some("# user shell rc"));
+            assert_single_installer_block(
+                target,
+                if is_public {
+                    QIDI_INSTALLER_BLOCK_START
+                } else {
+                    GROK_INSTALLER_BLOCK_START
+                },
+                Some("# user shell rc"),
+            );
         }
     }
 
-    assert_active_grok_runs(&home_path);
+    if is_public {
+        assert_active_qidi_runs(&home_path);
+    } else {
+        assert_active_grok_runs(&home_path);
+    }
 }
 
 /// Windows has no bash: the blitz is skipped there, explicitly
@@ -341,7 +428,7 @@ fn run_shell_rc_case(case: &ShellRcCase) {
     windows,
     ignore = "no bash on windows: run the install.sh blitz on ubuntu or WSL (CI: test-install-sh job)"
 )]
-fn install_sh_blitz_keeps_grok_runnable_under_corruption() {
+fn install_sh_blitz_keeps_qidi_runnable_under_corruption() {
     #[cfg(unix)]
     install_sh_blitz_body();
 }
@@ -352,8 +439,9 @@ fn install_sh_blitz_body() {
         panic!("install.sh not found relative to crate; the sibling-crate layout changed -- update script_path()")
     });
     let platform = host_platform();
+    let asset = format!("qidi-0.1.181-{platform}");
     let fakedir = tempfile::tempdir().unwrap();
-    write_fake_curl(fakedir.path());
+    write_fake_curl(fakedir.path(), &asset);
 
     // Each entry: (mode, should the installer succeed?). Loop a few rounds so a
     // re-install over an existing good install is also exercised.
@@ -369,7 +457,7 @@ fn install_sh_blitz_body() {
 
     for (mode, expect_ok) in cases {
         let home = tempfile::tempdir().unwrap();
-        seed_previous_good(home.path(), &platform);
+        seed_previous_good_qidi(home.path(), &platform);
 
         let ok = run_installer(&install_sh, home.path(), fakedir.path(), mode, "/bin/bash");
         assert_eq!(
@@ -380,14 +468,20 @@ fn install_sh_blitz_body() {
         // The invariant holds regardless of which path was taken: the active
         // grok always runs (new good binary on success, previous-good on
         // rejection).
-        assert_active_grok_runs(home.path());
+        assert_active_qidi_runs(home.path());
+        for legacy in ["grok", "agent"] {
+            assert!(
+                !home.path().join(".qidi").join("bin").join(legacy).exists(),
+                "public installer must not create {legacy} entry"
+            );
+        }
     }
 }
 
 /// Shell-rc rewrite matrix: stow absolute/relative/`..`, plain, first-create, enterprise.
 ///
 /// Windows has no bash: explicitly ignored there (see
-/// `install_sh_blitz_keeps_grok_runnable_under_corruption`).
+/// `install_sh_blitz_keeps_qidi_runnable_under_corruption`).
 #[test]
 #[cfg_attr(
     windows,
@@ -526,8 +620,9 @@ fn install_enterprise_sh_blitz_body() {
         )
     });
     let platform = host_platform();
+    let asset = format!("qidi-0.1.181-{platform}");
     let fakedir = tempfile::tempdir().unwrap();
-    write_fake_curl(fakedir.path());
+    write_fake_curl(fakedir.path(), &asset);
 
     // Same corruption matrix as the stable blitz: full downloads
     // promote, truncate/garbage downloads fail the pre-promote
