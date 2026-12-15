@@ -1,0 +1,47 @@
+name: "\U0001F6E0 配置求助"
+description: 配置、模型接入、权限或 MCP 设置跑不通时用这张表单。
+title: "[Config]: "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先跑一条命令收集脱敏诊断快照（**默认已脱敏**，不含 API key / token）：
+
+        ```bash
+        qidi doctor --json            # 常规环境
+        qidi doctor --json --offline  # 无网络 / 不想发出任何请求
+        ```
+
+        配置项与排障细节见 [07-troubleshooting.md](https://github.com/qidiai/qidicode/blob/main/crates/codegen/cf-pager/docs/user-guide/07-troubleshooting.md) 与 [08-diagnose.md](https://github.com/qidiai/qidicode/blob/main/crates/codegen/cf-pager/docs/user-guide/08-diagnose.md)。
+
+        > 贴配置时**务必先删掉 API key / token**；安全漏洞请走 [SECURITY.md](https://github.com/qidiai/qidicode/blob/main/SECURITY.md) 的私密渠道。
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标
+      description: 你想达成的效果是什么（接哪个模型 / 服务、开哪个权限或沙箱、配哪个 MCP 服务器）
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: qidi doctor --json 输出
+      description: |
+        运行 `qidi doctor --json`（离线环境用 `qidi doctor --json --offline`）后整段粘贴在这里。输出默认已脱敏；如仍担心，可自行删去路径中的用户名。
+      render: json
+    validations:
+      required: true
+
+  - type: textarea
+    id: tried
+    attributes:
+      label: 已尝试
+      description: 已经试过哪些配置、命令或改动，各自的结果是什么
+      placeholder: |
+        - 改了 ~/.qidi/config.toml 的 ...
+        - 跑了 `qidi doctor --offline`，看到 ...
+    validations:
+      required: true

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "\U0001F512 报告安全漏洞（私密渠道）"
+    url: https://github.com/qidiai/qidicode/security/advisories/new
+    about: 请勿在公开 Issue 中提交安全漏洞。优先走 GitHub Security Advisory，或发邮件到 security@qidi.ai；详见 SECURITY.md。

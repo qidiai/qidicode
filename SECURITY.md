@@ -9,7 +9,7 @@ QIDI Code 是基于 grok-build 改造的 Rust AI 编码助手。我们非常重�
 请通过以下任一渠道私下报告:
 
 - **GitHub Security Advisory**(首选):
-  https://github.com/qidi-ai/qidicode/security/advisories/new
+  https://github.com/qidiai/qidicode/security/advisories/new
 - **邮箱**:security@qidi.ai
 
 报告时请尽量包含:

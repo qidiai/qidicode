@@ -1,0 +1,47 @@
+name: "\u2728 功能建议"
+description: 提出一个新功能或改进建议。
+title: "[Feature]: "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提建议！说清「场景」比说清「实现」更有帮助。
+
+        > 安全漏洞请走 [SECURITY.md](https://github.com/qidiai/qidicode/blob/main/SECURITY.md) 的私密渠道，不要发公开 Issue。
+
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 场景
+      description: 你在什么任务、什么项目、什么规模下遇到这个需求？现在的替代做法是什么？
+    validations:
+      required: true
+
+  - type: textarea
+    id: current
+    attributes:
+      label: 现状
+      description: 现在为什么不够用？有哪些痛点或额外成本？
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望
+      description: 你希望它怎么工作（命令、行为、输出形态都可以写）
+    validations:
+      required: true
+
+  - type: dropdown
+    id: willing-pr
+    attributes:
+      label: 是否愿意提 PR
+      description: 只是了解意愿，不影响是否采纳
+      options:
+        - 愿意，我可以提 PR
+        - 可以尝试，但需要指引
+        - 暂时没时间，仅供参考
+    validations:
+      required: false

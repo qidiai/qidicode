@@ -160,3 +160,18 @@ QIDI Code 基于 grok-build 开源项目改造，感谢原始项目的贡献者�
 - `qidi doctor [--json] [--offline] [--check-network]` — 输出脱敏诊断快照；默认不联网，`--offline` 禁止任何网络请求，`--check-network` 只发一次最小连通性探测（不消耗模型 tokens）。
 - 12 条常见故障：[07-troubleshooting.md](crates/codegen/cf-pager/docs/user-guide/07-troubleshooting.md)
 - `qidi doctor` 用法与 issue 贴法：[08-diagnose.md](crates/codegen/cf-pager/docs/user-guide/08-diagnose.md)
+
+## 💬 反馈与支持
+
+报 bug 之前请先跑一条诊断命令收集脱敏快照（**默认已脱敏**，不会带出 API key / token）：
+
+```bash
+qidi doctor --offline   # 禁止任何网络请求；常规环境也可用 qidi doctor --json
+```
+
+- 🐛 [报 Bug](https://github.com/qidiai/qidicode/issues/new?template=bug.yml) — 必填 `qidi doctor --json` 输出
+- ✨ [功能建议](https://github.com/qidiai/qidicode/issues/new?template=feature.yml) — 场景 / 现状 / 期望
+- 🛠 [配置求助](https://github.com/qidiai/qidicode/issues/new?template=config-help.yml) — 目标 / 诊断输出 / 已尝试
+- 🔒 安全漏洞**不要**发公开 Issue：走 [SECURITY.md](SECURITY.md) 的私密渠道，或直接提交 [GitHub Security Advisory](https://github.com/qidiai/qidicode/security/advisories/new)
+
+报告前请先看 [07-troubleshooting.md](crates/codegen/cf-pager/docs/user-guide/07-troubleshooting.md)；粘贴配置或日志时请自行删除 API key / token。

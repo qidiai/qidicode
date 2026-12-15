@@ -1,0 +1,93 @@
+name: "\U0001F41B 报 Bug"
+description: 提交一个问题报告。请先运行 qidi doctor 收集脱敏诊断信息，能大幅减少往返。
+title: "[Bug]: "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量填满必填项。
+
+        提交前先跑一条命令收集诊断快照（**默认已脱敏**，不含 API key / token）：
+
+        ```bash
+        qidi doctor --json            # 常规环境
+        qidi doctor --json --offline  # 无网络 / 不想发出任何请求
+        ```
+
+        常见故障请先看 [07-troubleshooting.md](https://github.com/qidiai/qidicode/blob/main/crates/codegen/cf-pager/docs/user-guide/07-troubleshooting.md) 与 [08-diagnose.md](https://github.com/qidiai/qidicode/blob/main/crates/codegen/cf-pager/docs/user-guide/08-diagnose.md)。
+
+        > 安全漏洞**不要**发在这里，请走 [SECURITY.md](https://github.com/qidiai/qidicode/blob/main/SECURITY.md) 的私密渠道。
+
+  - type: input
+    id: version
+    attributes:
+      label: QIDI 版本
+      description: 运行 `qidi --version` 后粘贴完整输出
+      placeholder: "qidi 0.x.y (<commit> <date>)"
+    validations:
+      required: true
+
+  - type: input
+    id: os-terminal
+    attributes:
+      label: OS + 终端
+      description: 操作系统版本、shell / 终端（如 Windows 11 + Git Bash、macOS 15 + iTerm2、Ubuntu 24.04 + tmux）
+      placeholder: "Windows 11 23H2 + Windows Terminal (PowerShell 7.4)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: qidi doctor --json 输出
+      description: |
+        运行 `qidi doctor --json`（离线环境用 `qidi doctor --json --offline`）后整段粘贴在这里。输出默认已脱敏，不会带出密钥；如仍担心，可自行删去路径中的用户名。
+      render: json
+      placeholder: |
+        {
+          "version": "...",
+          ...
+        }
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从启动到出问题的最小步骤，一条一行
+      placeholder: |
+        1. 在 <目录> 运行 `qidi`
+        2. 输入 ...
+        3. 看到 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: 期望 vs 实际
+      description: 你期望发生什么，实际发生了什么（含完整报错文本）
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志片段（可选）
+      description: 只贴与问题相关的若干行，**不要**贴整个日志文件；路径见 `qidi doctor --json` 输出中的日志目录字段
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: precheck
+    attributes:
+      label: 提交前确认
+      description: 两项都需要勾选
+      options:
+        - label: 我已确认上面的内容不含 API key、token 或其它凭据
+          required: true
+        - label: 我已阅读排障文档（07-troubleshooting.md），问题仍然存在
+          required: true
