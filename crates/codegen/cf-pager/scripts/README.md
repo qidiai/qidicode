@@ -44,38 +44,33 @@ persistence).
 
 ## Environment variable naming domains
 
-> **Migration status (enterprise):** the legacy `GROK_*` / `~/.grok`
-> environment and runtime-home entries below are retained for the
-> enterprise scripts and are still pending migration to the public
-> `QIDI_*` / `~/.qidi` contract. They are not part of the public
-> installation flow above.
+> **Migration status (enterprise):** complete. Both enterprise
+> scripts now install `qidi` from GitHub Releases into `~/.qidi/bin`
+> and speak the same `QIDI_*` / `~/.qidi` contract as the public
+> installers. Enterprise deployment config uses
+> `QIDI_DEPLOYMENT_KEY` (optional; when unset the binary installs but
+> managed config is not applied).
 
-The installer scripts and the installed CLI speak two disjoint
-environment-variable domains. **Do not mix them**: an installer
-ignores runtime variables and the CLI ignores installer
-variables. The few crossings listed below are deliberate,
-retained contract points.
+The installer scripts speak the `QIDI_*` environment-variable
+domain. **Do not mix installer and runtime variables.**
 
 | Domain | Prefix | Read by | Variables |
 |---|---|---|---|
-| Installer | `QIDI_*` | install scripts only | `QIDI_BIN_DIR` (install-location override), `QIDI_CHANNEL` (stable\|alpha, install.sh/install.ps1 only), `QIDI_PROXY_URL` (deployment-config proxy override) |
-| Runtime | `GROK_*` | the installed CLI | `GROK_DEPLOYMENT_KEY` (enterprise auth), `GROK_VERSION` (ps1 `-Version` alternative), plus the CLI's own runtime env |
+| Installer | `QIDI_*` | install scripts only | `QIDI_BIN_DIR` (install-location override), `QIDI_CHANNEL` (stable\|alpha), `QIDI_PROXY_URL` (deployment-config proxy override), `QIDI_DEPLOYMENT_KEY` (enterprise deployment-key auth) |
+| Runtime | `QIDI_*` | the installed CLI | `QIDI_DEPLOYMENT_KEY` (enterprise auth), plus the CLI's own runtime env |
 
-### Retained contract points (crossings)
+### Enterprise deployment config
 
-- **`GROK_DEPLOYMENT_KEY`** — consumed by the *enterprise
-  installers* for deployment-key auth. The runtime contract name
-  is kept so existing deployment scripts keep working.
-- **`GROK_VERSION`** — consumed by `install.ps1` /
-  `install-enterprise.ps1` as an alternative to the `-Version`
-  parameter. The runtime contract name is kept.
-- **`~/.grok`** — the runtime home directory (`auth.json`,
-  `config.toml`, `downloads/`, `completions/`). `QIDI_BIN_DIR`
-  overrides only the *binary* location; the runtime home stays
-  `~/.grok`.
-
-Old installer-side names (`GROK_BIN_DIR` and friends) are **not**
-read by any installer — setting them has no effect.
+When `QIDI_DEPLOYMENT_KEY` is set, `install-enterprise.sh` /
+`install-enterprise.ps1` request
+`${QIDI_PROXY_URL:-https://api.qidiai.ltd/v1}/deployment/config`
+with Bearer auth and write the returned `managed_config` /
+`requirements` to `~/.qidi/managed_config.toml` and
+`~/.qidi/requirements.toml`. The key is never printed; the Unix
+installer passes it via a mode-600 temp header file that is
+cleared and removed after the request. Without a key the install
+still completes from GitHub Releases, with an explicit note that
+enterprise configuration was not applied.
 
 ## Version gate and atomic promote
 

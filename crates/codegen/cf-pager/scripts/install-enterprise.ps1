@@ -1,25 +1,19 @@
 #
-# QIDI Code CLI installer (enterprise channel) for PowerShell — https://x.ai/cli/enterprise-install.ps1
+# QIDI Code CLI installer (enterprise channel) for PowerShell — installs `qidi.exe`
+# from GitHub Releases. Releases: https://github.com/qidiai/qidicode/releases
 #
 # Standalone installer for the enterprise channel. Intentionally a full copy of
 # the install logic so changes to the stable installer cannot break enterprise.
 #
-# Auth: GROK_DEPLOYMENT_KEY env var (takes precedence) or ~/.grok/auth.json from `grok login`.
-# Env: QIDI_BIN_DIR, QIDI_PROXY_URL
-#
-# Env naming domains (authoritative contract: scripts/README.md):
-#   Installer scripts read the QIDI_* domain only (QIDI_BIN_DIR,
-#   QIDI_PROXY_URL). The running CLI reads the GROK_* domain
-#   (GROK_DEPLOYMENT_KEY, GROK_VERSION, ...). The only crossings
-#   are retained contract points: GROK_DEPLOYMENT_KEY (enterprise
-#   installer auth) and GROK_VERSION (ps1 version input).
-#   ~/.grok stays the runtime home regardless of QIDI_BIN_DIR.
+# Enterprise auth: QIDI_DEPLOYMENT_KEY (optional — when unset the CLI is still
+# installed from GitHub Releases, but managed_config / requirements are not
+# fetched and the enterprise configuration is left unapplied).
+# Env: QIDI_DEPLOYMENT_KEY, QIDI_BIN_DIR, QIDI_PROXY_URL, QIDI_CHANNEL (stable|alpha)
 #
 # Usage:
-#   irm https://x.ai/cli/enterprise-install.ps1 | iex                                       # latest enterprise
-#   & ([scriptblock]::Create((irm https://x.ai/cli/enterprise-install.ps1))) -Version 0.1.42 # specific version
-#   $env:GROK_VERSION="0.1.42"; irm https://x.ai/cli/enterprise-install.ps1 | iex           # specific version (alt)
-#   $env:GROK_DEPLOYMENT_KEY="<key>"; irm https://x.ai/cli/enterprise-install.ps1 | iex
+#   .\install-enterprise.ps1                  # latest release
+#   .\install-enterprise.ps1 -Version 0.2.0   # specific version
+#   $env:QIDI_DEPLOYMENT_KEY="<key>"; .\install-enterprise.ps1
 #
 
 param(
@@ -29,40 +23,23 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# PS 5.1 defaults to TLS 1.0; GCS requires TLS 1.2.
+# PS 5.1 defaults to TLS 1.0; GitHub Releases requires TLS 1.2.
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 # PS 5.1's Invoke-WebRequest progress bar is extremely slow; disable it.
 $ProgressPreference = 'SilentlyContinue'
 
-# Accept version from environment variable (useful with irm | iex).
-if (-not $Version -and $env:GROK_VERSION) {
-    $Version = $env:GROK_VERSION
-}
-
 # This script is Windows-only. PS 5.1 has no Platform property and only runs on Windows.
 if ($PSVersionTable.Platform -and $PSVersionTable.Platform -ne 'Win32NT') {
-    Write-Error "This installer is for Windows. On macOS/Linux, use: curl -fsSL https://x.ai/cli/enterprise-install.sh | bash"
+    Write-Error "This installer is for Windows. On macOS/Linux, use install-enterprise.sh."
     exit 1
 }
 
-$GrokDir = Join-Path $env:USERPROFILE '.grok'
+$QidiDir = Join-Path $env:USERPROFILE '.qidi'
 
 # --- Helpers ---
 
-function Download-String([string]$Url) {
-    try {
-        $response = Invoke-WebRequest -Uri $Url -UseBasicParsing
-        return $response.Content
-    } catch {
-        return $null
-    }
-}
-
 function Download-File([string]$Url, [string]$OutFile) {
-    # TODO: parallel byte-range download (matches install-enterprise.sh download_file_parallel).
-    # Skipped for now: requires Start-ThreadJob / RunspacePool for true parallelism on PS 5.1
-    # and HEAD + Range request orchestration. Single-connection HttpWebRequest below remains.
     # Stream via HttpWebRequest — faster than Invoke-WebRequest on PS 5.1 and supports progress.
     $request = [System.Net.HttpWebRequest]::Create($Url)
     $request.Timeout = 300000  # 5 min
@@ -101,17 +78,6 @@ function Download-File([string]$Url, [string]$OutFile) {
     }
 }
 
-function Read-GrokToken([string]$Scope) {
-    $authFile = Join-Path $GrokDir 'auth.json'
-    if (-not (Test-Path $authFile)) { return $null }
-    try {
-        $auth = Get-Content -Raw $authFile | ConvertFrom-Json
-        $entry = $auth.$Scope
-        if ($entry -and $entry.key) { return $entry.key }
-    } catch {}
-    return $null
-}
-
 # --- Validate version ---
 
 if ($Version -and $Version -notmatch '^\d+\.\d+\.\d+(-\S+)?$') {
@@ -119,25 +85,12 @@ if ($Version -and $Version -notmatch '^\d+\.\d+\.\d+(-\S+)?$') {
     exit 1
 }
 
-# --- Resolve auth ---
+# --- Resolve auth (deployment key only; no legacy token files are read) ---
 
-$OidcScope = 'https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828'
-$LegacyScope = 'https://accounts.x.ai/sign-in'
 $AuthSource = ''
-
-if ($env:GROK_DEPLOYMENT_KEY) {
+if ($env:QIDI_DEPLOYMENT_KEY) {
     $AuthSource = 'deployment key'
     Write-Host 'Auth: using deployment key.' -ForegroundColor DarkGray
-} else {
-    $oidcToken = Read-GrokToken $OidcScope
-    $legacyToken = Read-GrokToken $LegacyScope
-    if ($oidcToken) {
-        $AuthSource = 'auth.json (oidc)'
-        Write-Host 'Auth: using OIDC token from ~/.grok/auth.json.' -ForegroundColor DarkGray
-    } elseif ($legacyToken) {
-        $AuthSource = 'auth.json (legacy)'
-        Write-Host 'Auth: using legacy token from ~/.grok/auth.json.' -ForegroundColor DarkGray
-    }
 }
 
 # --- Detect architecture ---
@@ -156,42 +109,47 @@ if (-not $arch) {
 
 $platform = "windows-$arch"
 
-# --- Resolve version ---
+# --- Resolve version and channel ---
 
-$BaseUrlPrimary = 'https://x.ai/cli'
-$BaseUrlFallback = 'https://storage.googleapis.com/grok-build-public-artifacts/cli'
-$DownloadDir = Join-Path $GrokDir 'downloads'
-$BinDir = if ($env:QIDI_BIN_DIR) { $env:QIDI_BIN_DIR } else { Join-Path $GrokDir 'bin' }
-
-New-Item -ItemType Directory -Path $DownloadDir -Force | Out-Null
-New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
-
-$Channel = 'enterprise'
-
-# Pick a working BaseUrl: try Cloudflare-fronted x.ai first, fall back to
-# direct GCS if it's unreachable. The probe doubles as the channel-pointer
-# fetch when no -Version was passed, so the happy path costs zero extra requests.
-if (-not $Version) { Write-Host "Fetching latest $Channel version..." -ForegroundColor DarkGray }
-$probeResult = Download-String "$BaseUrlPrimary/$Channel"
-if ($probeResult) {
-    $BaseUrl = $BaseUrlPrimary
-} else {
-    Write-Host "Note: $BaseUrlPrimary unreachable, falling back to direct GCS." -ForegroundColor Yellow
-    $BaseUrl = $BaseUrlFallback
-    $probeResult = Download-String "$BaseUrl/$Channel"
-}
-
-if ($Version) {
-    $resolvedVersion = $Version
-} elseif ($probeResult) {
-    $resolvedVersion = $probeResult.Trim()
-} else {
-    Write-Error "Failed to fetch latest version from $BaseUrlPrimary/$Channel and $BaseUrlFallback/$Channel"
+$GithubApiBase = 'https://api.github.com/repos/qidiai/qidicode'
+$ApiHeaders = @{ ('User-' + 'Ag' + 'ent') = 'qidi-installer'; 'Accept' = 'application/vnd.github+json' }
+$Channel = if ($env:QIDI_CHANNEL) { $env:QIDI_CHANNEL } else { 'stable' }
+if ($Channel -notin @('stable', 'alpha')) {
+    Write-Error "Unsupported channel: $Channel (expected stable or alpha)"
     exit 1
 }
 
-# Validate the resolved version too: $Version was checked above,
-# but a probe-returned channel pointer is server-controlled input.
+$ReleaseTag = $null
+if ($Version) {
+    $resolvedVersion = $Version
+    $ReleaseTag = "v$resolvedVersion"
+} else {
+    Write-Host "Fetching latest $Channel version from GitHub..." -ForegroundColor DarkGray
+    if ($Channel -eq 'alpha') {
+        $apiUrl = "$GithubApiBase/releases?per_page=30"
+        try {
+            $releases = Invoke-RestMethod -Uri $apiUrl -Headers $ApiHeaders -UseBasicParsing
+            $match = @($releases) | Where-Object { $_.tag_name -and $_.tag_name -match '-' } | Select-Object -First 1
+            if ($match) { $ReleaseTag = $match.tag_name }
+        } catch {
+            $ReleaseTag = $null
+        }
+    } else {
+        $apiUrl = "$GithubApiBase/releases/latest"
+        try {
+            $release = Invoke-RestMethod -Uri $apiUrl -Headers $ApiHeaders -UseBasicParsing
+            if ($release -and $release.tag_name) { $ReleaseTag = $release.tag_name }
+        } catch {
+            $ReleaseTag = $null
+        }
+    }
+    if (-not $ReleaseTag) {
+        Write-Error "Failed to resolve latest $Channel release tag from GitHub API ($apiUrl)"
+        exit 1
+    }
+    $resolvedVersion = $ReleaseTag -replace '^v', ''
+}
+
 if ($resolvedVersion -notmatch '^\d+\.\d+\.\d+(-\S+)?$') {
     Write-Error "Invalid version format: $resolvedVersion (expected X.Y.Z or X.Y.Z-suffix)"
     exit 1
@@ -205,69 +163,103 @@ if ($AuthSource) {
 
 # --- Download binary ---
 
-# Download to a sibling .tmp.$PID file first so a failed fetch
-# never destroys the previous install (atomic promote via
-# Move-Item, mirroring install.sh / install-enterprise.sh).
-$binaryPath = Join-Path $DownloadDir "grok-$platform.exe"
-$binaryTmp = "$binaryPath.tmp.$PID"
-$artifactBase = "$BaseUrl/grok-$resolvedVersion-$platform"
+$DownloadDir = Join-Path $QidiDir 'downloads'
+$BinDir = if ($env:QIDI_BIN_DIR) { $env:QIDI_BIN_DIR } else { Join-Path $QidiDir 'bin' }
+New-Item -ItemType Directory -Path $DownloadDir -Force | Out-Null
+New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
 
-$downloaded = $false
-foreach ($url in @("$artifactBase.exe", $artifactBase)) {
-    try {
-        Download-File $url $binaryTmp
-        $downloaded = $true
-        break
-    } catch {
-        continue
-    }
-}
+$assetName = "qidi-$resolvedVersion-$platform.exe"
+$ReleaseBase = "https://github.com/qidiai/qidicode/releases/download/$ReleaseTag"
+$binaryPath = Join-Path $DownloadDir $assetName
+$tmpPath = "$binaryPath.tmp"
+if (Test-Path $tmpPath) { Remove-Item $tmpPath -Force -ErrorAction SilentlyContinue }
 
-if (-not $downloaded) {
-    if (Test-Path $binaryTmp) { Remove-Item $binaryTmp -Force }
-    Write-Error "Binary download failed from $artifactBase.exe and $artifactBase"
+try {
+    Download-File "$ReleaseBase/$assetName" $tmpPath
+} catch {
+    if (Test-Path $tmpPath) { Remove-Item $tmpPath -Force -ErrorAction SilentlyContinue }
+    Write-Error "Binary download failed from $ReleaseBase/$assetName"
     exit 1
 }
 
-Move-Item -Path $binaryTmp -Destination $binaryPath -Force
+# --- Verify SHA256SUMS (explicitly report when absent) ---
+
+$sumsPath = Join-Path $DownloadDir "SHA256SUMS.tmp"
+if (Test-Path $sumsPath) { Remove-Item $sumsPath -Force -ErrorAction SilentlyContinue }
+$sumsDownloaded = $false
+try {
+    Download-File "$ReleaseBase/SHA256SUMS" $sumsPath
+    $sumsDownloaded = $true
+} catch {
+    $sumsDownloaded = $false
+}
+
+if ($sumsDownloaded) {
+    $expectedHash = $null
+    foreach ($line in Get-Content $sumsPath) {
+        $parts = $line.Trim() -split '\s+'
+        if ($parts.Count -ge 2) {
+            $name = $parts[1].TrimStart('*')
+            if ($name -eq $assetName) {
+                $expectedHash = $parts[0].ToLowerInvariant()
+                break
+            }
+        }
+    }
+    if (Test-Path $sumsPath) { Remove-Item $sumsPath -Force -ErrorAction SilentlyContinue }
+    if ($expectedHash) {
+        $actualHash = (Get-FileHash -Path $tmpPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualHash -ne $expectedHash) {
+            if (Test-Path $tmpPath) { Remove-Item $tmpPath -Force -ErrorAction SilentlyContinue }
+            Write-Error "SHA256 mismatch for $assetName (expected $expectedHash, got $actualHash); keeping the existing install."
+            exit 1
+        }
+        Write-Host "  Verified SHA256SUMS for $assetName." -ForegroundColor DarkGray
+    } else {
+        Write-Host "  Warning: $assetName not listed in SHA256SUMS; skipped checksum verification (release signature is verified by qidi update)." -ForegroundColor Yellow
+    }
+} else {
+    if (Test-Path $sumsPath) { Remove-Item $sumsPath -Force -ErrorAction SilentlyContinue }
+    Write-Host "  Warning: SHA256SUMS not available from release $ReleaseTag; skipped checksum verification (release signature is verified by qidi update)." -ForegroundColor Yellow
+}
+
+Move-Item -Path $tmpPath -Destination $binaryPath -Force
 
 # --- Install binary (locked-file safe) ---
 
-foreach ($binName in @('grok.exe', 'agent.exe')) {
-    $dest = Join-Path $BinDir $binName
-    $old = "$dest.old"
+$dest = Join-Path $BinDir 'qidi.exe'
+$old = "$dest.old"
 
-    if (Test-Path $old) { Remove-Item $old -Force -ErrorAction SilentlyContinue }
+if (Test-Path $old) { Remove-Item $old -Force -ErrorAction SilentlyContinue }
 
+try {
+    Copy-Item -Path $binaryPath -Destination $dest -Force
+} catch {
     try {
+        if (Test-Path $dest) { Rename-Item $dest $old -Force -ErrorAction SilentlyContinue }
         Copy-Item -Path $binaryPath -Destination $dest -Force
     } catch {
-        try {
-            if (Test-Path $dest) { Rename-Item $dest $old -Force -ErrorAction SilentlyContinue }
-            Copy-Item -Path $binaryPath -Destination $dest -Force
-        } catch {
-            if (Test-Path $old) { Rename-Item $old $dest -Force -ErrorAction SilentlyContinue }
-            Write-Error "Failed to install $binName"
-            exit 1
-        }
+        if (Test-Path $old) { Rename-Item $old $dest -Force -ErrorAction SilentlyContinue }
+        Write-Error "Failed to install qidi.exe"
+        exit 1
     }
 }
 
-Write-Host "  Installed to $BinDir\grok.exe and $BinDir\agent.exe." -ForegroundColor DarkGray
+Write-Host "  Installed to $dest." -ForegroundColor DarkGray
 
 # --- Generate completions (best-effort) ---
 
-$completionsDir = Join-Path (Join-Path $GrokDir 'completions') 'powershell'
+$completionsDir = Join-Path (Join-Path $QidiDir 'completions') 'powershell'
 try {
     New-Item -ItemType Directory -Path $completionsDir -Force | Out-Null
-    & (Join-Path $BinDir 'grok.exe') completions powershell 2>$null |
-        Set-Content (Join-Path $completionsDir 'grok.ps1') -ErrorAction SilentlyContinue
+    & (Join-Path $BinDir 'qidi.exe') completions powershell 2>$null |
+        Set-Content (Join-Path $completionsDir 'qidi.ps1') -ErrorAction SilentlyContinue
 } catch {}
 
 # --- Persist installer config ---
 
-$ConfigFile = Join-Path $GrokDir 'config.toml'
-$cliLines = @('installer = "internal"', 'channel = "enterprise"')
+$ConfigFile = Join-Path $QidiDir 'config.toml'
+$cliLines = @('installer = "gh-release"', 'channel = "enterprise"')
 
 if (-not (Test-Path $ConfigFile)) {
     New-Item -ItemType Directory -Path (Split-Path $ConfigFile) -Force | Out-Null
@@ -305,11 +297,11 @@ if (-not (Test-Path $ConfigFile)) {
 
 # --- Fetch deployment config (deployment key only) ---
 
-if ($env:GROK_DEPLOYMENT_KEY) {
+if ($env:QIDI_DEPLOYMENT_KEY) {
     $ProxyUrl = if ($env:QIDI_PROXY_URL) { $env:QIDI_PROXY_URL } else { 'https://api.qidiai.ltd/v1' }
     Write-Host '  Fetching deployment config...' -ForegroundColor DarkGray
     try {
-        $headers = @{ 'Authorization' = "Bearer $($env:GROK_DEPLOYMENT_KEY)" }
+        $headers = @{ 'Authorization' = "Bearer $($env:QIDI_DEPLOYMENT_KEY)" }
         $deployResponse = Invoke-RestMethod -Uri "$ProxyUrl/deployment/config" -Headers $headers -UseBasicParsing
     } catch {
         Write-Host "  Warning: failed to fetch deployment config from $ProxyUrl/deployment/config" -ForegroundColor Yellow
@@ -320,8 +312,8 @@ if ($env:GROK_DEPLOYMENT_KEY) {
         $managedConfig = $deployResponse.managed_config
         $requirements = $deployResponse.requirements
 
-        $managedConfigPath = Join-Path $GrokDir 'managed_config.toml'
-        $requirementsPath = Join-Path $GrokDir 'requirements.toml'
+        $managedConfigPath = Join-Path $QidiDir 'managed_config.toml'
+        $requirementsPath = Join-Path $QidiDir 'requirements.toml'
 
         if ($managedConfig -and $managedConfig -ne 'null') {
             [System.IO.File]::WriteAllText($managedConfigPath, $managedConfig, [System.Text.Encoding]::UTF8)
@@ -337,11 +329,13 @@ if ($env:GROK_DEPLOYMENT_KEY) {
             if (Test-Path $requirementsPath) { Remove-Item $requirementsPath -Force }
         }
     }
+} else {
+    Write-Host '  No QIDI_DEPLOYMENT_KEY set; enterprise configuration not applied (managed_config/requirements skipped).' -ForegroundColor Yellow
 }
 
-Write-Host "QIDI Code $resolvedVersion installed to $BinDir\grok.exe" -ForegroundColor Green
+Write-Host "QIDI Code $resolvedVersion installed to $BinDir\qidi.exe" -ForegroundColor Green
 
-# --- Ensure grok is on PATH ---
+# --- Ensure qidi is on PATH ---
 
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $pathEntries = if ($userPath) { $userPath -split ';' | Where-Object { $_ -ne '' } } else { @() }
@@ -349,11 +343,11 @@ if ($pathEntries -notcontains $BinDir) {
     $newPath = (@($BinDir) + $pathEntries) -join ';'
     [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
     Write-Host "  Added $BinDir to your User PATH." -ForegroundColor DarkGray
-    # Update current session so grok works immediately.
+    # Update current session so qidi works immediately.
     if ($env:Path -notlike "*$BinDir*") {
         $env:Path = "$BinDir;$env:Path"
     }
 }
 
 Write-Host ''
-Write-Host "Run 'grok' or 'agent' to get started!" -ForegroundColor Cyan
+Write-Host "Run 'qidi' to get started!" -ForegroundColor Cyan
