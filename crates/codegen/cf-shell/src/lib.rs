@@ -15,6 +15,7 @@ pub mod extensions;
 pub use cf_workspace::foreign_sessions;
 pub mod heap_profile;
 pub use cf_http as http;
+pub mod doctor;
 pub mod inspect;
 pub mod instrumentation;
 pub mod leader;

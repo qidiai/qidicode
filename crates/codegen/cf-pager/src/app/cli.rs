@@ -15,6 +15,18 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Diagnose local setup and print a redacted diagnostic snapshot
+    Doctor {
+        /// Emit stable machine-readable JSON output.
+        #[arg(long)]
+        json: bool,
+        /// Do not make any network requests.
+        #[arg(long)]
+        offline: bool,
+        /// Send one minimal connectivity probe (no tokens consumed).
+        #[arg(long)]
+        check_network: bool,
+    },
     /// Sign out and clear cached credentials
     Logout,
     /// Sign in to QIDI Code
@@ -917,10 +929,7 @@ impl PagerArgs {
         let cwd = cwd_str.as_deref();
         match self.resume_target() {
             ResumeTarget::SessionId(id) => {
-                cf_shell::session::persistence::resumed_session_sandbox_profile(
-                    Some(&id),
-                    cwd,
-                )
+                cf_shell::session::persistence::resumed_session_sandbox_profile(Some(&id), cwd)
             }
             ResumeTarget::MostRecentForCwd => {
                 cf_shell::session::persistence::resumed_session_sandbox_profile(None, cwd)

@@ -292,7 +292,7 @@ pub async fn inspect(cwd: &Path, json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn build_report(cwd: &Path) -> InspectReport {
+pub(crate) async fn build_report(cwd: &Path) -> InspectReport {
     let effective_config_result = crate::config::load_effective_config();
     let effective_config = effective_config_result
         .as_ref()
@@ -772,10 +772,7 @@ async fn list_skills(
 /// `ConfigSource` and reject unknown tags, so runtime stamping must wait
 /// until clients without these variants have aged out. Until then this
 /// mapping is the single owner of the scope→source translation.
-fn skill_entry_source(
-    s: &cf_agent::prompt::skills::SkillInfo,
-    grok_home: &Path,
-) -> ConfigSource {
+fn skill_entry_source(s: &cf_agent::prompt::skills::SkillInfo, grok_home: &Path) -> ConfigSource {
     use cf_tools::implementations::skills::types::SkillScope;
 
     if let Some(source) = s.config_source.clone() {
@@ -800,10 +797,7 @@ fn skill_entry_source(
     }
 }
 
-fn list_agents(
-    cwd: &Path,
-    plugin_registry: &cf_agent::plugins::PluginRegistry,
-) -> Vec<AgentEntry> {
+fn list_agents(cwd: &Path, plugin_registry: &cf_agent::plugins::PluginRegistry) -> Vec<AgentEntry> {
     let agents = cf_agent::discovery::all_subagents_with_plugins(
         cwd,
         &HashMap::new(),

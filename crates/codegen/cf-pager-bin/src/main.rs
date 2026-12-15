@@ -1735,6 +1735,27 @@ async fn async_main() -> Result<()> {
                 cf_shell::inspect::inspect(&cwd, json).await?;
                 return Ok(());
             }
+            Command::Doctor {
+                json,
+                offline,
+                check_network,
+            } => {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let code = cf_shell::doctor::run_command(
+                    &cwd,
+                    cf_shell::doctor::DoctorOptions {
+                        json,
+                        offline,
+                        check_network,
+                    },
+                    env!("VERSION_WITH_COMMIT"),
+                )
+                .await?;
+                if code != 0 {
+                    std::process::exit(code);
+                }
+                return Ok(());
+            }
             Command::Setup { json } => {
                 init_tracing_simple("cli");
                 let _otel_guard = cf_telemetry::otel_layer::otel_guard();

@@ -194,3 +194,7 @@ Apache-2.0
 ## 🙏 致谢
 
 QIDI Code 基于 grok-build 开源项目改造，感谢原始项目的贡献者。
+
+## 诊断
+
+- `qidi doctor [--json] [--offline] [--check-network]` — 输出脱敏诊断快照；`--offline` 禁止任何网络请求，`--check-network` 才发送一次最小连通性探测（不消耗 tokens）。
