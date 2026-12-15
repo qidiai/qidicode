@@ -1,0 +1,49 @@
+# 产品化执行状态
+
+最后更新：2026-12-15
+当前 HEAD：`aa18fddf`（release workflow + 0.2.0 版本 bump）
+
+## 已完成并提交
+
+| 项 | 提交 | 说明 |
+|---|---|---|
+| 更新签名公钥 | `c66d189b` | `cf-update/trusted_pubkey.bin` 为真实 Ed25519 公钥；测试 seam 仅 debug 生效 |
+| managed 入口 | `e6a17344` | `~/.qidi/bin/qidi` 单入口；不再创建 `grok`/`agent` |
+| public 安装脚本 | `b90b1948` | `install.sh`/`install.ps1` 改 GitHub Releases + `.qidi` + qidi-only |
+| updater GitHub HTTP | `2fdcad34` | GitHub API 版本发现、HTTP 下载、Ed25519 `.sig` 校验；x.ai/GCS 生产常量清零 |
+| release 流水线 | `aa18fddf` | `.github/workflows/release.yml`；`cf-pager`/`cf-pager-bin` 升到 `0.2.0` |
+
+## 已验证
+
+- `cf-update --lib`：134 passed / 0 failed
+- `test_subprocess`：12 passed / 0 failed
+- `test_network`：21 passed / 0 failed
+- Windows `test_install_internal`：2 passed / 0 failed
+- `test_install_sh`：Windows 编译通过，4 项 Unix blitz ignored
+- release YAML：PyYAML 解析通过
+- `cargo metadata`：`cf-pager`/`cf-pager-bin` 均为 `0.2.0`
+- 临时 Ed25519 key 用 OpenSSL 3.5.5 签名：输出 64 字节
+- Unrelated dirty files kept; no `git checkout .`
+
+## 尚未完成 / 未验证
+
+1. GitHub secret `QIDI_UPDATE_SIGNING_KEY` 尚未设置；需填入 `G:\qidi-release-secrets\qidi-ed25519-private.pem` 的 PEM 内容。
+2. 尚未打 tag `v0.2.0`、未跑真实 Release、未验证 `qidi update` 真实升级/回滚。
+3. Unix-only 集成测试未在本机运行，需 Ubuntu CI。
+4. `install-enterprise.sh` / `install-enterprise.ps1` 尚未迁移，仍含 `.grok`/`grok`/`x.ai`。
+5. T-03 `qidi doctor`、T-04 用户文档、T-05 Issue 表单、T-06 信任闭环尚未实施。
+6. 当前 `target/release/qidi.exe` 仍是旧构建 `0.1.220-alpha.4`；需重新构建或用 release workflow 产出。
+
+## 任务书纠偏
+
+- **T-02**：`install.ps1` / `install-enterprise.ps1` 早就存在；public 两个已迁移，enterprise 两脚本后置，不要再“新建 install.ps1”。
+- **T-04**：本任务书中的 `docs/user-guide/` 指 `crates/codegen/cf-pager/docs/user-guide/`；直接写根目录不会被 `cf-pager/src/docs.rs` 的 `include_str!` 打包到 `~/.qidi/docs`。
+- **T-06 6.6**：项目级代码（`project_config.rs` / `compat.rs` / `hooks.rs`）已经只扫 `.qidi`，不再扫 `.grok`；真实 `.grok` 残留是 enterprise 安装脚本等，6.6 应重写为安装迁移。
+- **README 快照**：`.github/workflows/` 当前只有 `ci.yml`，没有 `android-apk.yml`。
+
+## 下一步顺序
+
+1. 设置 `QIDI_UPDATE_SIGNING_KEY`（PEM），审查 release workflow 首次运行。
+2. 迁移两个 enterprise 脚本并补测试。
+3. 打 `v0.2.0` tag，验证 Windows 安装、GitHub 下载、`.sig` 校验和 `qidi update` 升级/回滚。
+4. T-03 doctor → T-04 用户文档（正确路径）→ T-05 Issue 表单 → T-06 信任闭环。
