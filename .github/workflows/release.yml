@@ -1,0 +1,230 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  PROTOC: ${{ github.workspace }}/bin/bin/protoc.exe
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+            binary: target/release/qidi
+          - os: windows-latest
+            platform: windows-x86_64
+            binary: target/release/qidi.exe
+          - os: macos-15
+            platform: macos-aarch64
+            binary: target/release/qidi
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/registry
+          key: ${{ runner.os }}-release-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Cache cargo index
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/git
+          key: ${{ runner.os }}-release-cargo-index-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Cache target
+        uses: actions/cache@v4
+        with:
+          path: target
+          key: ${{ runner.os }}-release-cargo-target-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Validate tag version matches Cargo manifests
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version_from_manifest() {
+            sed -n 's/^version = "\(.*\)"$/\1/p' "$1" | head -n 1
+          }
+          pager_version="$(version_from_manifest crates/codegen/cf-pager/Cargo.toml)"
+          bin_version="$(version_from_manifest crates/codegen/cf-pager-bin/Cargo.toml)"
+          if [ -z "$bin_version" ] || [ "$pager_version" != "$bin_version" ]; then
+            echo "::error::Cargo version mismatch: cf-pager=$pager_version cf-pager-bin=$bin_version"
+            exit 1
+          fi
+          case "$TAG" in
+            v*) tag_version="${TAG#v}" ;;
+            *) echo "::error::Tag '$TAG' does not start with v"; exit 1 ;;
+          esac
+          if [ "$tag_version" != "$bin_version" ]; then
+            echo "::error::Tag version '$tag_version' does not match Cargo version '$bin_version'"
+            exit 1
+          fi
+          asset_name="qidi-${bin_version}-${{ matrix.platform }}"
+          case "${{ matrix.platform }}" in
+            windows-*) asset_name="${asset_name}.exe" ;;
+          esac
+          echo "VERSION=$bin_version" >> "$GITHUB_ENV"
+          echo "ASSET_NAME=$asset_name" >> "$GITHUB_ENV"
+
+      - name: Build release binary
+        run: cargo build --release -p cf-pager-bin --bin qidi -j 4
+
+      - name: Stage release binary in dist/
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp "${{ matrix.binary }}" "dist/${ASSET_NAME}"
+          if [ "${RUNNER_OS}" != "Windows" ]; then
+            chmod +x "dist/${ASSET_NAME}"
+          fi
+          ls -l dist
+
+      - name: Prepare OpenSSL 3 for signing (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! brew --prefix openssl@3 >/dev/null 2>&1; then
+            brew install openssl@3
+          fi
+          openssl_bin="$(brew --prefix openssl@3)/bin/openssl"
+          "$openssl_bin" version
+          echo "OPENSSL_BIN=$openssl_bin" >> "$GITHUB_ENV"
+
+      - name: Prepare OpenSSL for signing (Linux / Windows)
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v openssl
+          openssl version
+          echo "OPENSSL_BIN=openssl" >> "$GITHUB_ENV"
+
+      - name: Sign release asset (Ed25519 detached signature)
+        shell: bash
+        env:
+          QIDI_UPDATE_SIGNING_KEY: ${{ secrets.QIDI_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${QIDI_UPDATE_SIGNING_KEY:-}" ]; then
+            echo "::error::QIDI_UPDATE_SIGNING_KEY secret is not set"
+            exit 1
+          fi
+          key_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/qidi-signing-key.XXXXXX")"
+          trap 'rm -rf "$key_dir"' EXIT
+          key_file="${key_dir}/key.pem"
+          printf '%s' "$QIDI_UPDATE_SIGNING_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          asset="dist/${ASSET_NAME}"
+          sig="${asset}.sig"
+          "${OPENSSL_BIN:-openssl}" pkeyutl -sign -rawin -inkey "$key_file" -in "$asset" -out "$sig"
+          sig_size="$(wc -c < "$sig" | tr -d '[:space:]')"
+          if [ "$sig_size" -ne 64 ]; then
+            echo "::error::Expected raw 64-byte Ed25519 signature, got ${sig_size} bytes"
+            exit 1
+          fi
+          echo "Signed ${ASSET_NAME} (${sig_size}-byte .sig)"
+          ls -l dist
+
+      - name: Upload staged release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.platform }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: dist-*
+          merge-multiple: true
+
+      - name: Validate version and generate SHA256SUMS
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version_from_manifest() {
+            sed -n 's/^version = "\(.*\)"$/\1/p' "$1" | head -n 1
+          }
+          pager_version="$(version_from_manifest crates/codegen/cf-pager/Cargo.toml)"
+          bin_version="$(version_from_manifest crates/codegen/cf-pager-bin/Cargo.toml)"
+          if [ -z "$bin_version" ] || [ "$pager_version" != "$bin_version" ]; then
+            echo "::error::Cargo version mismatch: cf-pager=$pager_version cf-pager-bin=$bin_version"
+            exit 1
+          fi
+          case "$TAG" in
+            v*) tag_version="${TAG#v}" ;;
+            *) echo "::error::Tag '$TAG' does not start with v"; exit 1 ;;
+          esac
+          if [ "$tag_version" != "$bin_version" ]; then
+            echo "::error::Tag version '$tag_version' does not match Cargo version '$bin_version'"
+            exit 1
+          fi
+          cd dist
+          shopt -s nullglob
+          assets=()
+          for f in qidi-*; do
+            case "$f" in
+              *.sig) ;;
+              *) assets+=("$f") ;;
+            esac
+          done
+          if [ "${#assets[@]}" -ne 3 ]; then
+            echo "::error::Expected 3 qidi-* binaries, found ${#assets[@]}"
+            printf '%s\n' "${assets[@]}"
+            exit 1
+          fi
+          for f in "${assets[@]}"; do
+            if [ ! -f "${f}.sig" ]; then
+              echo "::error::Missing signature sidecar ${f}.sig"
+              exit 1
+            fi
+            sig_size="$(wc -c < "${f}.sig" | tr -d '[:space:]')"
+            if [ "$sig_size" -ne 64 ]; then
+              echo "::error::Expected raw 64-byte signature for ${f}, got ${sig_size} bytes"
+              exit 1
+            fi
+          done
+          sha256sum "${assets[@]}" > SHA256SUMS
+          echo "=== SHA256SUMS ==="
+          cat SHA256SUMS
+          echo "=== dist ==="
+          ls -l
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "VERSION=$bin_version" >> "$GITHUB_ENV"
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" dist/* --title "QIDI Code ${VERSION}" --generate-notes

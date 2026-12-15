@@ -1,5 +1,34 @@
 # Installer scripts
 
+## Public installation (GitHub Releases)
+
+Public releases are published on GitHub Releases:
+<https://github.com/qidiai/qidicode/releases>
+
+Release assets are named `qidi-<version>-<platform>` (`qidi-<version>-linux-x86_64`,
+`qidi-<version>-windows-x86_64.exe`, `qidi-<version>-macos-aarch64`), each with a raw
+64-byte Ed25519 detached signature asset `<asset>.sig`, plus a release `SHA256SUMS`
+covering all `qidi-*` binaries.
+
+Run the installer from this directory (it resolves the release and downloads assets
+from GitHub Releases):
+
+- Linux / macOS / Git Bash:
+  `curl -fsSL https://raw.githubusercontent.com/qidiai/qidicode/main/crates/codegen/cf-pager/scripts/install.sh | bash`
+- Windows PowerShell:
+  `irm https://raw.githubusercontent.com/qidiai/qidicode/main/crates/codegen/cf-pager/scripts/install.ps1 | iex`
+
+An explicit version can be passed (`bash install.sh 0.2.0`, `.\install.ps1 -Version 0.2.0`).
+The installer places the binary in `~/.qidi/bin` (Windows: `%USERPROFILE%\.qidi\bin`)
+and installs the `qidi` command only. `QIDI_BIN_DIR` overrides the binary directory.
+
+Integrity: when the release publishes `SHA256SUMS`, the installer verifies the
+downloaded asset against it before promoting the binary. Ed25519 signatures
+(`<asset>.sig`) are verified by `qidi update` using the trusted public key compiled
+into the CLI; a missing or invalid signature makes `qidi update` refuse the replacement.
+
+## Installer scripts
+
 | Script | Channel | Platforms |
 |---|---|---|
 | `install.sh` | stable / alpha | POSIX bash; Git for Windows / MSYS2 bash |
@@ -14,6 +43,12 @@ touching shared logic (version gate, download/promote, config
 persistence).
 
 ## Environment variable naming domains
+
+> **Migration status (enterprise):** the legacy `GROK_*` / `~/.grok`
+> environment and runtime-home entries below are retained for the
+> enterprise scripts and are still pending migration to the public
+> `QIDI_*` / `~/.qidi` contract. They are not part of the public
+> installation flow above.
 
 The installer scripts and the installed CLI speak two disjoint
 environment-variable domains. **Do not mix them**: an installer
