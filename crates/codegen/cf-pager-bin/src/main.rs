@@ -8,7 +8,12 @@
 #[cfg(all(feature = "jemalloc", unix, not(target_os = "android")))]
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
-#[cfg(all(feature = "jemalloc", feature = "release-dist", unix, not(target_os = "android")))]
+#[cfg(all(
+    feature = "jemalloc",
+    feature = "release-dist",
+    unix,
+    not(target_os = "android")
+))]
 mod jemalloc_malloc_conf {
     /// jemalloc looks up `extern const char *malloc_conf` — a thin pointer,
     /// not a Rust `&[u8]` fat pointer.
@@ -26,9 +31,6 @@ mod jemalloc_malloc_conf {
     static MALLOC_CONF: MallocConfPtr = MallocConfPtr(CONF.as_ptr());
 }
 use anyhow::Result;
-use std::env;
-use std::net::SocketAddr;
-use tokio_util::sync::CancellationToken;
 use cf_pager::app::{
     AgentCmd, Command, HeadlessArgs, LeaderTargetArgs, PagerArgs, join_early_prefetch,
     resolve_use_leader,
@@ -45,6 +47,9 @@ use cf_shell::leader::{
     ControlPayload, LeaderClient, LeaderEnvUrls, connect_or_spawn, socket_path_for_ws_url,
 };
 use cf_update::{UpdateConfig, auto_update, enforce_minimum_version_or_exit};
+use std::env;
+use std::net::SocketAddr;
+use tokio_util::sync::CancellationToken;
 /// Apply headless args to an existing config, only overriding values that are
 /// explicitly set. This allows environment defaults to be preserved when
 /// specific args are not provided.
@@ -57,10 +62,7 @@ fn apply_headless_args_to_config(args: &HeadlessArgs, config: &mut AgentConfig) 
     }
 }
 /// Apply global endpoint CLI args to an existing config.
-fn apply_agent_endpoint_args(
-    agent_args: &cf_pager::app::AgentArgs,
-    config: &mut AgentConfig,
-) {
+fn apply_agent_endpoint_args(agent_args: &cf_pager::app::AgentArgs, config: &mut AgentConfig) {
     if let Some(v) = &agent_args.cli_chat_proxy_base_url {
         config.endpoints.cli_chat_proxy_base_url = Some(v.clone());
     }
@@ -103,8 +105,8 @@ fn print_serve_startup_info(bind_addr: SocketAddr, secret: &str) {
 const HEADLESS_ENTRYPOINT: &str = "headless";
 /// Initialize simple tracing for non-TUI agent modes.
 fn init_tracing_simple(app_entrypoint: &'static str) {
-    use tracing_subscriber::{EnvFilter, Layer as _, fmt, layer::SubscriberExt as _};
     use cf_telemetry::debug_log::RMCP_SSE_NOISE_TARGET;
+    use tracing_subscriber::{EnvFilter, Layer as _, fmt, layer::SubscriberExt as _};
     let default_filter = if app_entrypoint == HEADLESS_ENTRYPOINT {
         "off"
     } else {
@@ -137,15 +139,13 @@ fn init_tracing_simple(app_entrypoint: &'static str) {
             cf_shell::auth::credential_provider::build_default_otel_layer_config(),
         ));
     cf_telemetry::debug_log::install_firehose(registry, app_entrypoint);
-    cf_telemetry::external::init(
-        cf_shell::agent::config::resolve_external_otel_config(
-            cf_telemetry::external::config::ExternalClientInfo {
-                service_version: env!("VERSION_WITH_COMMIT").to_owned(),
-                client_version: cf_version::VERSION.to_owned(),
-                app_entrypoint: app_entrypoint.to_owned(),
-            },
-        ),
-    );
+    cf_telemetry::external::init(cf_shell::agent::config::resolve_external_otel_config(
+        cf_telemetry::external::config::ExternalClientInfo {
+            service_version: env!("VERSION_WITH_COMMIT").to_owned(),
+            client_version: cf_version::VERSION.to_owned(),
+            app_entrypoint: app_entrypoint.to_owned(),
+        },
+    ));
     // F2b: probe ripgrep once at startup. Its absence makes the built-in
     // grep return no matches, which reads as "nothing found" unless we say
     // otherwise up front.
@@ -996,12 +996,12 @@ async fn run_agent_command(
         if !agent_args.plugin_dirs.is_empty() {
             eprintln!("{PLUGIN_DIR_LEADER_WARNING}");
         }
-        use std::sync::Arc;
-        use tokio::io::AsyncWriteExt;
-        use tokio::sync::Mutex as TokioMutex;
         use cf_shell::leader::{
             ClientCapabilities, ClientMode, LeaderReconnector, ReconnectPolicy, connect_or_spawn,
         };
+        use std::sync::Arc;
+        use tokio::io::AsyncWriteExt;
+        use tokio::sync::Mutex as TokioMutex;
         let mode = match &agent_args.mode {
             Some(AgentCmd::Stdio) => ClientMode::Stdio,
             Some(AgentCmd::Headless(_)) | None => ClientMode::Headless,
@@ -1219,8 +1219,7 @@ async fn run_agent_command(
                             match auto_update::ensure_latest_on_disk(&uc).await {
                                 Ok(outcome) => {
                                     if let Some(v) = &outcome.installed {
-                                        if let Err(e) = cf_shell::managed_config::sync().await
-                                        {
+                                        if let Err(e) = cf_shell::managed_config::sync().await {
                                             tracing::warn!(
                                                 "Leader auto-update: managed config refresh failed: {e}"
                                             );
@@ -1479,8 +1478,7 @@ fn install_heap_profile_hooks() {
 /// directly. A missing or unreadable directory counts as zero — fresh installs
 /// have no `~/.qidi/evolution/`, which is normal and not an error.
 fn count_stale_proposals(proposals_dir: &std::path::Path) -> usize {
-    const STALE_AFTER: std::time::Duration =
-        std::time::Duration::from_secs(7 * 24 * 60 * 60);
+    const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
 
     let Ok(entries) = std::fs::read_dir(proposals_dir) else {
         // Missing or unreadable directory: nothing to count, not an error.
@@ -1554,9 +1552,7 @@ fn real_main() -> i32 {
     if let Some(code) = cf_pager::app::mermaid_worker::maybe_run_render_subprocess() {
         std::process::exit(code);
     }
-    cf_pager::memory_trace::start(
-        cf_shell::util::grok_home::grok_home().join("memtrace"),
-    );
+    cf_pager::memory_trace::start(cf_shell::util::grok_home::grok_home().join("memtrace"));
     raise_fd_limit();
     if let Err(e) = cf_config::validate_requirements() {
         eprintln!("Couldn't start QIDI Code: {e}");
@@ -1679,11 +1675,7 @@ async fn async_main() -> Result<()> {
             std::process::exit(1);
         }
     };
-    cf_shell::config::apply_sandbox(
-        None,
-        sandbox_profile_arg.as_deref(),
-        args.cwd.as_deref(),
-    );
+    cf_shell::config::apply_sandbox(None, sandbox_profile_arg.as_deref(), args.cwd.as_deref());
     flag_dashboard_at_startup_if_requested(&mut args)?;
     let is_interactive = args.command.is_none()
         && args.single.is_none()
@@ -2345,9 +2337,7 @@ mod tests {
     #[serial_test::serial(jemalloc_heap_profile)]
     fn install_heap_profile_hooks_wires_shell_apis() {
         install_heap_profile_hooks();
-        assert_stats_sane(
-            cf_shell::heap_profile::stats().expect("shell stats after install"),
-        );
+        assert_stats_sane(cf_shell::heap_profile::stats().expect("shell stats after install"));
         if !require_opt_prof() {
             assert!(!cf_shell::heap_profile::prof_available());
             return;

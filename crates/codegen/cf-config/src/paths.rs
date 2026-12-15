@@ -112,19 +112,13 @@ pub fn user_grok_home() -> Option<PathBuf> {
 }
 
 /// Canonical QIDI Code application path: `$QIDI_HOME/bin/qidi` (Unix) or
-/// `qidi.exe` (Windows). Falls back to `grok`/`grok.exe` if the qidi binary
-/// doesn't exist yet (transition period).
+/// `qidi.exe` (Windows). This is the *only* managed entry point — the legacy
+/// `grok`/`grok.exe` fallback was removed, so callers never resolve to a
+/// binary this code base no longer maintains. The function name is kept for
+/// API stability (renaming it is a separate, repo-wide change).
 pub fn grok_application() -> PathBuf {
     let qidi_name = if cfg!(windows) { "qidi.exe" } else { "qidi" };
-    let grok_name = if cfg!(windows) { "grok.exe" } else { "grok" };
-    let bin_dir = grok_home().join("bin");
-    // Prefer qidi binary, fall back to grok for transition.
-    let qidi_path = bin_dir.join(qidi_name);
-    if qidi_path.exists() {
-        qidi_path
-    } else {
-        bin_dir.join(grok_name)
-    }
+    grok_home().join("bin").join(qidi_name)
 }
 
 /// System-wide config directory: `/etc/qidi/` on Unix, `None` on Windows.
@@ -145,10 +139,7 @@ pub fn system_config_dir() -> Option<PathBuf> {
 /// Testable core of [`system_config_dir`]: prefer `qidi` when it exists, else
 /// `legacy` when it exists, else `None`. Existing directories are returned
 /// verbatim (no canonicalization) — the callers only join file names onto them.
-fn system_config_dir_from(
-    qidi: &std::path::Path,
-    legacy: &std::path::Path,
-) -> Option<PathBuf> {
+fn system_config_dir_from(qidi: &std::path::Path, legacy: &std::path::Path) -> Option<PathBuf> {
     if qidi.exists() {
         return Some(qidi.to_path_buf());
     }
@@ -409,11 +400,33 @@ mod tests {
     #[test]
     fn resolve_grok_home_uses_qidi_home_and_defaults_to_dot_qidi() {
         let custom = std::env::temp_dir().join("qidi-home-override-probe");
-        assert_eq!(resolve_grok_home(Some(custom.display().to_string())), custom);
+        assert_eq!(
+            resolve_grok_home(Some(custom.display().to_string())),
+            custom
+        );
 
         let default = resolve_grok_home(None);
         assert_eq!(default, default_grok_home());
         assert!(default.ends_with(".qidi"));
+    }
+
+    /// `qidi` is the only managed entry point: the application path must name
+    /// the `qidi` binary under `<home>/bin` and never fall back to `grok`.
+    #[test]
+    fn grok_application_names_qidi_only() {
+        let app = grok_application();
+        let bin_dir = grok_home().join("bin");
+        let expected_name = if cfg!(windows) { "qidi.exe" } else { "qidi" };
+        assert_eq!(
+            app.file_name().and_then(|n| n.to_str()),
+            Some(expected_name)
+        );
+        assert_eq!(app.parent(), Some(bin_dir.as_path()));
+        let name = app.file_name().unwrap().to_string_lossy();
+        assert!(
+            !name.starts_with("grok"),
+            "must not resolve to grok: {name}"
+        );
     }
 
     #[test]

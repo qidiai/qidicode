@@ -1158,7 +1158,7 @@ pub async fn install_internal_from_base(
 }
 
 /// A downloaded and smoke-tested binary in `~/.qidi/downloads/`, not yet
-/// activated as the managed `grok`/`agent`.
+/// activated as the managed `qidi`.
 struct VerifiedDownload {
     version: String,
     binary_path: std::path::PathBuf,
@@ -1191,10 +1191,10 @@ async fn download_verified_from_base(
     let download_dir = grok_home.join("downloads");
     tokio::fs::create_dir_all(&download_dir).await?;
 
-    let binary_name = format!("grok-{}-{}", version, platform);
+    let binary_name = format!("qidi-{}-{}", version, platform);
     let binary_path = download_dir.join(&binary_name);
 
-    eprintln!("  Downloading grok v{} ({})...", version, platform);
+    eprintln!("  Downloading qidi v{} ({})...", version, platform);
 
     // Published already +x (see `publish_downloaded_artifact`).
     download_cli_artifact_from_gcs(gcs_base_url, &binary_name, &binary_path, true).await?;
@@ -1288,7 +1288,7 @@ async fn activate_verified_download(download: &VerifiedDownload) -> Result<()> {
     let bin_dir = grok_home.join("bin");
     tokio::fs::create_dir_all(&bin_dir).await?;
 
-    // Atomic swap of ~/.qidi/bin/{grok,agent} -> downloaded binary.
+    // Atomic swap of ~/.qidi/bin/qidi -> downloaded binary.
     let link_path = swap_managed_bin_links(&download.binary_path, &bin_dir).await?;
 
     remove_stale_pager(&bin_dir).await;
@@ -1296,7 +1296,7 @@ async fn activate_verified_download(download: &VerifiedDownload) -> Result<()> {
     eprintln!();
 
     // Clean up old versioned binaries (keeps current + 1 previous).
-    cleanup_old_downloads(&download_dir, "grok", &download.version).await;
+    cleanup_old_downloads(&download_dir, "qidi", &download.version).await;
     cleanup_old_downloads(&download_dir, "grok-pager", &download.version).await;
 
     // Persist installer to config.toml so future runs auto-detect internal.
@@ -1381,102 +1381,73 @@ fn relative_symlink_target(target: &std::path::Path, link: &std::path::Path) -> 
     target.to_path_buf()
 }
 
-/// Swap `~/.qidi/bin/{grok,agent}` to point at `binary_path`. Returns the
-/// `grok` link path (for [`regenerate_completions`]).
+/// Swap `~/.qidi/bin/qidi` to point at `binary_path`. Returns the `qidi`
+/// link path (for [`regenerate_completions`]).
 ///
-/// `grok` and `agent` are first-class entry points that the bootstrap
-/// installers (`install.sh`, `install.ps1`, `install-enterprise.sh`)
-/// maintain in lockstep, and so must the updater — otherwise `qidi update`
-/// leaves `agent` pinned at the previous version.
+/// `qidi` is the **single** managed entry point maintained by the bootstrap
+/// installers and by this updater; the legacy `grok`/`agent` links are no
+/// longer created, updated or rolled back.
 ///
 /// Unix: atomic symlink swap with relative target (survives Docker
 /// bind-mounts of `~/.qidi/`). Windows: [`windows_replace_exe`].
 ///
-/// **All-or-nothing.** Each link's prior state is captured (Unix: prior
+/// **All-or-nothing.** The link's prior state is captured (Unix: prior
 /// symlink target; Windows: `.rollback.bak`; or `Absent` marker via
-/// `symlink_metadata`) before the swap, and any earlier successful swaps
-/// are rolled back if a later one fails — including *removing* a link that
-/// didn't exist before. Restore failures go to `tracing::warn!`; the swap
-/// error itself propagates unwrapped so the caller's `reinstall_hint` wrap
-/// stays the user-visible message.
+/// `symlink_metadata`) before the swap, and restored if the swap fails —
+/// including *removing* a link that didn't exist before. Restore failures go
+/// to `tracing::warn!`; the swap error itself propagates unwrapped so the
+/// caller's `reinstall_hint` wrap stays the user-visible message.
 async fn swap_managed_bin_links(
     binary_path: &std::path::Path,
     bin_dir: &std::path::Path,
 ) -> Result<std::path::PathBuf> {
-    let grok_name = if cfg!(windows) { "grok.exe" } else { "grok" };
-    let agent_name = if cfg!(windows) { "agent.exe" } else { "agent" };
-    let grok_link = bin_dir.join(grok_name);
-    let agent_link = bin_dir.join(agent_name);
-    let link_paths: [std::path::PathBuf; 2] = [grok_link.clone(), agent_link];
+    let link_name = if cfg!(windows) { "qidi.exe" } else { "qidi" };
+    let link_path = bin_dir.join(link_name);
 
-    // Capture every link up-front so a 2nd-link capture failure can't
-    // strand the 1st mid-swap.
-    let mut captured: Vec<LinkRollback> = Vec::with_capacity(link_paths.len());
-    for path in &link_paths {
-        match LinkRollback::capture(path).await {
-            Ok(rb) => captured.push(rb),
-            Err(e) => {
-                // Nothing swapped yet; drop any Windows .rollback.bak files.
-                for prior in &captured {
-                    prior.cleanup().await;
-                }
-                return Err(e)
-                    .with_context(|| format!("capturing rollback state for {}", path.display()));
-            }
+    // Capture prior state before touching the link so a failed swap can be
+    // undone (or, for a fresh install, the half-created link removed).
+    let rollback = LinkRollback::capture(&link_path)
+        .await
+        .with_context(|| format!("capturing rollback state for {}", link_path.display()))?;
+
+    #[cfg(unix)]
+    let swap_result = {
+        let rel_target = relative_symlink_target(binary_path, &link_path);
+        atomic_symlink_swap(&rel_target, &link_path).await
+    };
+    #[cfg(windows)]
+    let swap_result = windows_replace_exe(binary_path, &link_path).await;
+    #[cfg(not(any(unix, windows)))]
+    let swap_result: Result<()> = {
+        // No managed bin layout on this target; no-op.
+        let _ = (binary_path, &link_path);
+        Ok(())
+    };
+
+    match swap_result {
+        Ok(()) => {
+            rollback.cleanup().await;
+            Ok(link_path)
         }
-    }
-
-    let mut completed: Vec<&LinkRollback> = Vec::with_capacity(captured.len());
-    for (i, (link_path, rollback)) in link_paths.iter().zip(captured.iter()).enumerate() {
-        #[cfg(unix)]
-        let swap_result = {
-            let rel_target = relative_symlink_target(binary_path, link_path);
-            atomic_symlink_swap(&rel_target, link_path).await
-        };
-        #[cfg(windows)]
-        let swap_result = windows_replace_exe(binary_path, link_path).await;
-        #[cfg(not(any(unix, windows)))]
-        let swap_result: Result<()> = {
-            // No managed bin layout on this target; no-op.
-            let _ = (binary_path, link_path);
-            Ok(())
-        };
-
-        match swap_result {
-            Ok(()) => completed.push(rollback),
-            Err(e) => {
-                // Restore each successful swap in reverse. On restore
-                // failure keep the .rollback.bak as a recovery artifact
-                // (Windows only) and warn!; the swap error propagates so
-                // `reinstall_hint` is the user-visible message.
-                for prior in completed.iter().rev() {
-                    if let Err(restore_err) = prior.restore().await {
-                        let backup_note = prior.backup_path().map_or(String::new(), |p| {
-                            format!(" (prior binary preserved at {})", p.display())
-                        });
-                        tracing::warn!(
-                            "failed to roll back managed bin link {}: {restore_err:#}{backup_note}",
-                            prior.link_path().display(),
-                        );
-                        continue;
-                    }
-                    prior.cleanup().await;
-                }
-                // Failed swap had no active state to restore; drop its backup.
+        Err(e) => {
+            // Restore the prior state. On restore failure keep the
+            // .rollback.bak as a recovery artifact (Windows only) and warn!;
+            // the swap error propagates so `reinstall_hint` is the
+            // user-visible message.
+            if let Err(restore_err) = rollback.restore().await {
+                let backup_note = rollback.backup_path().map_or(String::new(), |p| {
+                    format!(" (prior binary preserved at {})", p.display())
+                });
+                tracing::warn!(
+                    "failed to roll back managed bin link {}: {restore_err:#}{backup_note}",
+                    rollback.link_path().display(),
+                );
+            } else {
                 rollback.cleanup().await;
-                // Drop backups for never-attempted later captures (Windows orphans).
-                for later in &captured[i + 1..] {
-                    later.cleanup().await;
-                }
-                return Err(e);
             }
+            Err(e)
         }
     }
-
-    for cap in &captured {
-        cap.cleanup().await;
-    }
-    Ok(grok_link)
 }
 
 /// Snapshot of a managed-bin link's prior state for rollback in
@@ -1962,7 +1933,7 @@ async fn gh_release_download(tag: &str, pattern: &str, dest: &std::path::Path) -
     Ok(())
 }
 
-/// Download and install grok from GitHub Releases (xai-org-shared/cf-tools).
+/// Download and install qidi from GitHub Releases (xai-org-shared/cf-tools).
 ///
 /// Uses `gh release download` to fetch the binary matching the current platform.
 /// This works anywhere the `gh` CLI is authenticated, without needing npm or
@@ -1982,12 +1953,12 @@ async fn install_gh_release(target: Option<&str>) -> Result<()> {
     tokio::fs::create_dir_all(&download_dir).await?;
     tokio::fs::create_dir_all(&bin_dir).await?;
 
-    let binary_name = format!("grok-{}-{}", version, platform);
+    let binary_name = format!("qidi-{}-{}", version, platform);
     let binary_path = download_dir.join(&binary_name);
     let tag = format!("v{}", version);
 
     eprintln!(
-        "  Downloading grok v{} ({}) from GitHub Releases...",
+        "  Downloading qidi v{} ({}) from GitHub Releases...",
         version, platform
     );
 
@@ -2000,7 +1971,7 @@ async fn install_gh_release(target: Option<&str>) -> Result<()> {
         tokio::fs::set_permissions(&binary_path, std::fs::Permissions::from_mode(0o755)).await?;
     }
 
-    // Atomic swap of ~/.qidi/bin/{grok,agent} -> downloaded binary.
+    // Atomic swap of ~/.qidi/bin/qidi -> downloaded binary.
     swap_managed_bin_links(&binary_path, &bin_dir).await?;
 
     // Update grok-latest -> versioned binary so any existing symlinks that route
@@ -2015,11 +1986,12 @@ async fn install_gh_release(target: Option<&str>) -> Result<()> {
         }
     }
 
-    // Also update /usr/local/bin/{grok,agent} if either points directly into
+    // Also update /usr/local/bin/{qidi,grok} if either points directly into
     // ~/.qidi/downloads/ (legacy layout — skips the grok-latest indirection).
-    // Permission errors ignored.
+    // `grok` stays here only so an existing system link keeps resolving; no
+    // new `agent` entry is created or refreshed. Permission errors ignored.
     #[cfg(unix)]
-    for name in ["grok", "agent"] {
+    for name in ["qidi", "grok"] {
         let system_link = std::path::PathBuf::from(format!("/usr/local/bin/{name}"));
         if let Ok(existing_target) = tokio::fs::read_link(&system_link).await {
             let target_str = existing_target.to_string_lossy();
@@ -2035,7 +2007,7 @@ async fn install_gh_release(target: Option<&str>) -> Result<()> {
     eprintln!();
 
     // Clean up old versioned binaries (keeps current + 1 previous).
-    cleanup_old_downloads(&download_dir, "grok", &version).await;
+    cleanup_old_downloads(&download_dir, "qidi", &version).await;
     cleanup_old_downloads(&download_dir, "grok-pager", &version).await;
 
     // Persist installer to config.toml so future runs auto-detect gh-release.

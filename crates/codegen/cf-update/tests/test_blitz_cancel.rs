@@ -2,7 +2,7 @@
 //! truncation / corruption / cancel at every point, and after every iteration
 //! assert the single invariant that makes the brick impossible:
 //!
-//! > `~/.qidi/bin/grok` resolves to a binary that passes the smoke-test, OR it
+//! > `~/.qidi/bin/qidi` resolves to a binary that passes the smoke-test, OR it
 //! > is still the previous-good binary. It is never a broken/partial binary,
 //! > and a `.tmp` never masquerades as the active binary.
 //!
@@ -53,20 +53,18 @@ fn seed_previous_good(home: &Path, version: &str, platform: &str) -> PathBuf {
     std::fs::create_dir_all(&downloads).unwrap();
     std::fs::create_dir_all(&bin).unwrap();
 
-    let prev = downloads.join(format!("grok-{version}-{platform}"));
+    let prev = downloads.join(format!("qidi-{version}-{platform}"));
     std::fs::write(&prev, small_good_artifact()).unwrap();
     std::fs::set_permissions(&prev, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let rel = format!("../downloads/grok-{version}-{platform}");
-    for name in ["grok", "agent"] {
-        let link = bin.join(name);
-        let _ = std::fs::remove_file(&link);
-        std::os::unix::fs::symlink(&rel, &link).unwrap();
-    }
+    let rel = format!("../downloads/qidi-{version}-{platform}");
+    let link = bin.join("qidi");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&rel, &link).unwrap();
     dunce::canonicalize(&prev).unwrap()
 }
 
-/// What the active `grok` should resolve to after an install attempt.
+/// What the active `qidi` should resolve to after an install attempt.
 #[derive(Clone, Copy, PartialEq)]
 enum Expect {
     /// The new version was installed and activated.
@@ -78,11 +76,10 @@ enum Expect {
 /// THE invariant. Re-resolves the on-disk symlink and RE-EXECUTES the resolved
 /// binary; never inspects a harness-held value. Guarantees the active managed
 /// link is always runnable and is never a `.tmp` or a partial file. Applied
-/// to both `grok` and `agent` — `swap_managed_bin_links` moves them together.
+/// `qidi` is the single managed entry point maintained by
+/// `swap_managed_bin_links`.
 fn assert_invariant(home: &Path, prev_good: &Path, new_binary: &Path, expect: Expect) {
-    for name in ["grok", "agent"] {
-        assert_link_invariant(home, name, prev_good, new_binary, expect);
-    }
+    assert_link_invariant(home, "qidi", prev_good, new_binary, expect);
 }
 
 fn assert_link_invariant(
@@ -149,7 +146,7 @@ async fn run_one(
     let prev_good = seed_previous_good(home, "0.1.100", &platform);
     let new_binary = home
         .join("downloads")
-        .join(format!("grok-{version}-{platform}"));
+        .join(format!("qidi-{version}-{platform}"));
     let cfg = make_update_config("stable");
 
     server.set_mode(mode);
@@ -293,7 +290,7 @@ async fn smoke_test_rejects_garbage_and_keeps_previous_good() {
 
     let new_binary = home
         .join("downloads")
-        .join(format!("grok-0.1.181-{platform}"));
+        .join(format!("qidi-0.1.181-{platform}"));
     assert_invariant(home, &prev_good, &new_binary, Expect::PreviousGood);
 
     // A subsequent clean serve must succeed.
@@ -336,7 +333,7 @@ async fn blitz_untrusted_signature_never_activates() {
 
     let new_binary = home
         .join("downloads")
-        .join(format!("grok-0.1.181-{platform}"));
+        .join(format!("qidi-0.1.181-{platform}"));
     assert_invariant(home, &prev_good, &new_binary, Expect::PreviousGood);
 
     // Clearing the bad-sig flag must let a correctly signed artifact through —

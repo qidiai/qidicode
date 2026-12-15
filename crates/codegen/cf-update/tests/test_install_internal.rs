@@ -66,7 +66,7 @@ async fn mount_gcs(version: &str, platform: &str) -> MockServer {
 
     // Main grok binary download.
     Mock::given(method("GET"))
-        .and(path(format!("/grok-{version}-{platform}")))
+        .and(path(format!("/qidi-{version}-{platform}")))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
         .mount(&server)
         .await;
@@ -74,7 +74,7 @@ async fn mount_gcs(version: &str, platform: &str) -> MockServer {
     // Matching Ed25519 signature sidecar (the real trusted key is the
     // release key; the debug-only seam points at the test seed).
     Mock::given(method("GET"))
-        .and(path(format!("/grok-{version}-{platform}.sig")))
+        .and(path(format!("/qidi-{version}-{platform}.sig")))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::mock_artifact_sig()))
         .mount(&server)
         .await;
@@ -103,70 +103,81 @@ async fn install_internal_pinned_version_writes_binary_and_symlink() {
     let home = test_home();
     let downloaded = home
         .join("downloads")
-        .join(format!("grok-0.1.181-{platform}"));
+        .join(format!("qidi-0.1.181-{platform}"));
     assert!(downloaded.exists(), "binary downloaded: {downloaded:?}");
     assert_eq!(std::fs::read(&downloaded).unwrap(), b"#!/bin/sh\nexit 0\n");
 
-    let symlink = home.join("bin").join("grok");
-    assert!(symlink.is_symlink(), "grok symlink created");
+    let symlink = home.join("bin").join("qidi");
+    assert!(symlink.is_symlink(), "qidi symlink created");
     let target = std::fs::read_link(&symlink).unwrap();
     assert_eq!(
         target.file_name().unwrap(),
-        format!("grok-0.1.181-{platform}").as_str()
+        format!("qidi-0.1.181-{platform}").as_str()
     );
 
-    // `grok` and `agent` move together — see `swap_managed_bin_links`.
-    let agent_link = home.join("bin").join("agent");
-    assert!(agent_link.is_symlink(), "agent symlink created");
-    let agent_target = std::fs::read_link(&agent_link).unwrap();
-    assert_eq!(agent_target, target, "agent and grok point at same target");
+    // `qidi` is the single managed entry point: no `agent`/`grok` link is
+    // created any more (see `swap_managed_bin_links`).
+    for legacy in ["agent", "grok"] {
+        let p = home.join("bin").join(legacy);
+        assert!(
+            !p.exists() && !p.is_symlink(),
+            "{legacy} must not be created on a fresh install"
+        );
+    }
 }
 
-/// Regression: pre-existing `agent` symlink from a prior install must be
+/// Regression: a pre-existing `qidi` symlink from a prior install must be
 /// swapped to the new version, not left stale (the original bug).
 #[cfg(unix)]
 #[tokio::test]
 #[serial]
-async fn install_internal_updates_stale_agent_symlink_to_new_version() {
+async fn install_internal_updates_stale_qidi_symlink_to_new_version() {
     let _ = test_home();
     reset_home();
     let platform = host_platform();
     let server = mount_gcs("0.1.181", &platform).await;
     let cfg = make_config("stable");
 
-    // Prior install: both links point at an older versioned binary.
+    // Prior install: the managed `qidi` link points at an older binary.
     let home = test_home();
     let bin_dir = home.join("bin");
     let download_dir = home.join("downloads");
     std::fs::create_dir_all(&bin_dir).unwrap();
     std::fs::create_dir_all(&download_dir).unwrap();
-    let old_binary = download_dir.join(format!("grok-0.1.180-{platform}"));
+    let old_binary = download_dir.join(format!("qidi-0.1.180-{platform}"));
     std::fs::write(&old_binary, b"#!/bin/sh\nexit 0\n").unwrap();
     let rel_old = std::path::Path::new("..")
         .join("downloads")
-        .join(format!("grok-0.1.180-{platform}"));
-    std::os::unix::fs::symlink(&rel_old, bin_dir.join("grok")).unwrap();
-    std::os::unix::fs::symlink(&rel_old, bin_dir.join("agent")).unwrap();
+        .join(format!("qidi-0.1.180-{platform}"));
+    std::os::unix::fs::symlink(&rel_old, bin_dir.join("qidi")).unwrap();
 
     install_internal_from_base(Some("0.1.181"), &cfg, &server.uri())
         .await
         .unwrap();
 
-    let agent_link = bin_dir.join("agent");
-    let agent_target = std::fs::read_link(&agent_link).unwrap();
+    let qidi_link = bin_dir.join("qidi");
+    let qidi_target = std::fs::read_link(&qidi_link).unwrap();
     assert_eq!(
-        agent_target.file_name().unwrap(),
-        format!("grok-0.1.181-{platform}").as_str(),
-        "agent symlink must swap to the new version, not stay on old"
+        qidi_target.file_name().unwrap(),
+        format!("qidi-0.1.181-{platform}").as_str(),
+        "qidi symlink must swap to the new version, not stay on old"
     );
 }
 
-/// Rollback regression: if `agent` swap fails after `grok` succeeded,
-/// `grok` must roll back to its prior target (all-or-nothing).
+/// Rollback regression: when the `qidi` swap fails (sabotaged target), a
+/// pre-existing `qidi` link must be restored to its prior target — the
+/// failed install must never leave the old link pointing at the new binary.
+/// Failed-swap regression: when the `qidi` swap fails, a pre-existing
+/// `qidi` link must still point at the old version (a failed update never
+/// leaves the managed entry point dangling or on a half-installed binary).
+///
+/// Sabotage: make `~/.qidi/bin` read-only so the swap's symlink creation
+/// fails with EACCES after the rollback state was captured.
 #[cfg(unix)]
 #[tokio::test]
 #[serial]
-async fn install_internal_rolls_back_grok_when_agent_swap_fails() {
+async fn install_internal_keeps_prior_qidi_link_when_swap_fails() {
+    use std::os::unix::fs::PermissionsExt;
     let _ = test_home();
     reset_home();
     let platform = host_platform();
@@ -178,39 +189,41 @@ async fn install_internal_rolls_back_grok_when_agent_swap_fails() {
     let download_dir = home.join("downloads");
     std::fs::create_dir_all(&bin_dir).unwrap();
     std::fs::create_dir_all(&download_dir).unwrap();
-    let old_binary = download_dir.join(format!("grok-0.1.180-{platform}"));
-    std::fs::write(&old_binary, b"#!/bin/sh\nexit 0\n").unwrap();
+    let old_binary = download_dir.join(format!("qidi-0.1.180-{platform}"));
+    std::fs::write(
+        &old_binary,
+        b"#!/bin/sh
+exit 0
+",
+    )
+    .unwrap();
     let rel_old = std::path::Path::new("..")
         .join("downloads")
-        .join(format!("grok-0.1.180-{platform}"));
-    std::os::unix::fs::symlink(&rel_old, bin_dir.join("grok")).unwrap();
+        .join(format!("qidi-0.1.180-{platform}"));
+    std::os::unix::fs::symlink(&rel_old, bin_dir.join("qidi")).unwrap();
 
-    // Sabotage the agent swap: non-empty directory → rename fails with EISDIR.
-    let agent_dir = bin_dir.join("agent");
-    std::fs::create_dir(&agent_dir).unwrap();
-    std::fs::write(agent_dir.join("blocker"), b"x").unwrap();
+    // Read-only bin dir: creating the temp symlink fails with EACCES.
+    std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let result = install_internal_from_base(Some("0.1.181"), &cfg, &server.uri()).await;
+    std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let err = install_internal_from_base(Some("0.1.181"), &cfg, &server.uri())
-        .await
-        .expect_err("agent swap must fail when target is a non-empty dir");
-    drop(err);
+    result.expect_err("swap must fail when bin/ is not writable");
 
-    // grok must be rolled back to the prior version.
-    let grok_target = std::fs::read_link(bin_dir.join("grok")).unwrap();
+    let qidi_target = std::fs::read_link(bin_dir.join("qidi")).unwrap();
     assert_eq!(
-        grok_target.file_name().unwrap(),
-        format!("grok-0.1.180-{platform}").as_str(),
-        "grok must be rolled back when agent swap fails"
+        qidi_target.file_name().unwrap(),
+        format!("qidi-0.1.180-{platform}").as_str(),
+        "prior qidi link must be preserved when the swap fails"
     );
 }
 
-/// Absent-prior rollback regression: fresh install (no prior `grok` /
-/// `agent`), sabotaged `agent` swap must *remove* the just-created `grok`
-/// link so we don't leave it on the new binary while `agent` is absent.
+/// Absent-prior regression: a fresh install whose swap fails must not leave a
+/// `qidi` link behind (no dangling/half-written managed entry point).
 #[cfg(unix)]
 #[tokio::test]
 #[serial]
-async fn install_internal_rollback_removes_absent_prior_grok_link() {
+async fn install_internal_leaves_no_qidi_link_when_swap_fails() {
+    use std::os::unix::fs::PermissionsExt;
     let _ = test_home();
     reset_home();
     let platform = host_platform();
@@ -220,25 +233,21 @@ async fn install_internal_rollback_removes_absent_prior_grok_link() {
     let home = test_home();
     let bin_dir = home.join("bin");
     std::fs::create_dir_all(&bin_dir).unwrap();
-
-    // No prior `grok`. Sabotage `agent` swap: non-empty directory → EISDIR.
-    let agent_dir = bin_dir.join("agent");
-    std::fs::create_dir(&agent_dir).unwrap();
-    std::fs::write(agent_dir.join("blocker"), b"x").unwrap();
     assert!(
-        !bin_dir.join("grok").exists() && !bin_dir.join("grok").is_symlink(),
-        "precondition: grok must not exist before install",
+        !bin_dir.join("qidi").exists() && !bin_dir.join("qidi").is_symlink(),
+        "precondition: qidi must not exist before install",
     );
 
-    let err = install_internal_from_base(Some("0.1.181"), &cfg, &server.uri())
-        .await
-        .expect_err("agent swap must fail when target is a non-empty dir");
-    drop(err);
+    std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let result = install_internal_from_base(Some("0.1.181"), &cfg, &server.uri()).await;
+    std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let grok_path = bin_dir.join("grok");
+    result.expect_err("swap must fail when bin/ is not writable");
+
+    let qidi_path = bin_dir.join("qidi");
     assert!(
-        !grok_path.is_symlink() && !grok_path.exists(),
-        "grok must be removed on rollback when there was no prior link",
+        !qidi_path.is_symlink() && !qidi_path.exists(),
+        "no qidi link may survive a failed swap when there was no prior link",
     );
 }
 
@@ -260,7 +269,7 @@ async fn install_internal_chmods_binary_executable() {
     let home = test_home();
     let binary = home
         .join("downloads")
-        .join(format!("grok-0.1.181-{platform}"));
+        .join(format!("qidi-0.1.181-{platform}"));
     let mode = std::fs::metadata(&binary).unwrap().permissions().mode();
     assert!(mode & 0o111 != 0, "binary must be executable, got {mode:o}");
 }
@@ -337,7 +346,7 @@ async fn install_internal_resolves_version_via_channel_pointer_when_no_target() 
     let home = test_home();
     assert!(
         home.join("downloads")
-            .join(format!("grok-0.1.181-{platform}"))
+            .join(format!("qidi-0.1.181-{platform}"))
             .exists(),
         "binary at version from /stable pointer"
     );
@@ -364,12 +373,12 @@ async fn install_internal_alpha_channel_resolves_max_of_alpha_and_stable() {
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/grok-0.1.181-{platform}")))
+        .and(path(format!("/qidi-0.1.181-{platform}")))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/grok-0.1.181-{platform}.sig")))
+        .and(path(format!("/qidi-0.1.181-{platform}.sig")))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::mock_artifact_sig()))
         .mount(&server)
         .await;
@@ -382,7 +391,7 @@ async fn install_internal_alpha_channel_resolves_max_of_alpha_and_stable() {
     let home = test_home();
     assert!(
         home.join("downloads")
-            .join(format!("grok-0.1.181-{platform}"))
+            .join(format!("qidi-0.1.181-{platform}"))
             .exists()
     );
 }
@@ -408,12 +417,12 @@ async fn install_internal_fails_on_grok_binary_404() {
     // Main binary returns 404 — must propagate as error. The matching `.sig`
     // sidecar exists so the only failure under test is the missing binary.
     Mock::given(method("GET"))
-        .and(path(format!("/grok-0.1.181-{platform}")))
+        .and(path(format!("/qidi-0.1.181-{platform}")))
         .respond_with(ResponseTemplate::new(404))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/grok-0.1.181-{platform}.sig")))
+        .and(path(format!("/qidi-0.1.181-{platform}.sig")))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::mock_artifact_sig()))
         .mount(&server)
         .await;
@@ -471,20 +480,20 @@ async fn install_internal_cleans_up_old_versions_keeping_n_minus_one() {
     let home = test_home();
     let downloads = home.join("downloads");
     assert!(
-        downloads.join(format!("grok-0.1.181-{platform}")).exists(),
+        downloads.join(format!("qidi-0.1.181-{platform}")).exists(),
         "current"
     );
     assert!(
-        downloads.join(format!("grok-0.1.180-{platform}")).exists(),
+        downloads.join(format!("qidi-0.1.180-{platform}")).exists(),
         "N-1 retained"
     );
     assert!(
-        !downloads.join(format!("grok-0.1.179-{platform}")).exists(),
+        !downloads.join(format!("qidi-0.1.179-{platform}")).exists(),
         "oldest deleted"
     );
 
     // Symlink updated to latest.
-    let target = std::fs::read_link(home.join("bin").join("grok")).unwrap();
+    let target = std::fs::read_link(home.join("bin").join("qidi")).unwrap();
     assert!(
         target
             .file_name()
@@ -513,7 +522,7 @@ async fn install_internal_idempotent_for_same_version() {
     let first = std::fs::read(
         test_home()
             .join("downloads")
-            .join(format!("grok-0.1.181-{platform}")),
+            .join(format!("qidi-0.1.181-{platform}")),
     )
     .unwrap();
 
@@ -523,12 +532,12 @@ async fn install_internal_idempotent_for_same_version() {
     let second = std::fs::read(
         test_home()
             .join("downloads")
-            .join(format!("grok-0.1.181-{platform}")),
+            .join(format!("qidi-0.1.181-{platform}")),
     )
     .unwrap();
 
     assert_eq!(first, second);
-    let target = std::fs::read_link(test_home().join("bin").join("grok")).unwrap();
+    let target = std::fs::read_link(test_home().join("bin").join("qidi")).unwrap();
     assert!(target.to_string_lossy().contains("0.1.181"));
 }
 
@@ -590,7 +599,7 @@ async fn install_internal_from_bases_falls_back_to_secondary_when_primary_fails(
     assert!(
         test_home()
             .join("downloads")
-            .join(format!("grok-0.1.181-{platform}"))
+            .join(format!("qidi-0.1.181-{platform}"))
             .exists(),
         "fallback should produce a downloaded binary"
     );
@@ -622,7 +631,7 @@ async fn install_internal_from_bases_uses_primary_when_it_works() {
     assert!(
         test_home()
             .join("downloads")
-            .join(format!("grok-0.1.181-{platform}"))
+            .join(format!("qidi-0.1.181-{platform}"))
             .exists()
     );
 }
@@ -661,7 +670,7 @@ async fn install_internal_from_bases_propagates_last_error_when_all_fail() {
 }
 
 /// Regression: a local failure after a successful download (sabotaged
-/// `agent` swap) must fail the install immediately — the fallback base must
+/// `qidi` swap) must fail the install immediately — the fallback base must
 /// never be contacted for a pointless re-download.
 #[cfg(unix)]
 #[tokio::test]
@@ -678,19 +687,19 @@ async fn install_internal_from_bases_does_not_redownload_on_local_swap_failure()
     let home = test_home();
     let bin_dir = home.join("bin");
     std::fs::create_dir_all(&bin_dir).unwrap();
-    // Sabotage activation: agent as a non-empty dir fails the swap's
-    // rollback capture (read_link on a directory) before any rename.
-    let agent_dir = bin_dir.join("agent");
-    std::fs::create_dir(&agent_dir).unwrap();
-    std::fs::write(agent_dir.join("blocker"), b"x").unwrap();
+    // Sabotage activation: read-only bin dir fails the qidi swap with EACCES
+    // before any link is renamed.
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
 
-    install_internal_from_bases(
+    let result = install_internal_from_bases(
         Some("0.1.181"),
         &cfg,
         &[primary.uri().as_str(), fallback.uri().as_str()],
     )
-    .await
-    .expect_err("swap failure must fail the install");
+    .await;
+    std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    result.expect_err("swap failure must fail the install");
 
     let fallback_requests = fallback
         .received_requests()
@@ -719,18 +728,17 @@ async fn install_internal_rejects_untrusted_signature_and_keeps_old_version() {
     reset_home();
     let platform = host_platform();
 
-    // Prior good install: v0.1.180 active for both managed names.
+    // Prior good install: v0.1.180 active as the managed `qidi` entry point.
     let home = test_home();
     let bin_dir = home.join("bin");
     let download_dir = home.join("downloads");
     std::fs::create_dir_all(&bin_dir).unwrap();
     std::fs::create_dir_all(&download_dir).unwrap();
-    let old_name = format!("grok-0.1.180-{platform}");
+    let old_name = format!("qidi-0.1.180-{platform}");
     let old_binary = download_dir.join(&old_name);
     std::fs::write(&old_binary, common::MOCK_ARTIFACT).unwrap();
     let rel_old = std::path::Path::new("..").join("downloads").join(&old_name);
-    std::os::unix::fs::symlink(&rel_old, bin_dir.join("grok")).unwrap();
-    std::os::unix::fs::symlink(&rel_old, bin_dir.join("agent")).unwrap();
+    std::os::unix::fs::symlink(&rel_old, bin_dir.join("qidi")).unwrap();
 
     // Serve v0.1.181 with a `.sig` signed by a key the seam does not trust.
     let server = MockServer::start().await;
@@ -740,12 +748,12 @@ async fn install_internal_rejects_untrusted_signature_and_keeps_old_version() {
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/grok-0.1.181-{platform}")))
+        .and(path(format!("/qidi-0.1.181-{platform}")))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/grok-0.1.181-{platform}.sig")))
+        .and(path(format!("/qidi-0.1.181-{platform}.sig")))
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_bytes(common::sign_with_test_key(b"a different payload")),
@@ -764,11 +772,11 @@ async fn install_internal_rejects_untrusted_signature_and_keeps_old_version() {
     );
 
     // Old version still active; the rejected download was deleted.
-    let target = std::fs::read_link(bin_dir.join("grok")).unwrap();
+    let target = std::fs::read_link(bin_dir.join("qidi")).unwrap();
     assert_eq!(target.file_name().unwrap(), old_name.as_str());
     assert!(
         !download_dir
-            .join(format!("grok-0.1.181-{platform}"))
+            .join(format!("qidi-0.1.181-{platform}"))
             .exists(),
         "rejected binary must be deleted, not left in downloads/"
     );
@@ -791,7 +799,7 @@ async fn install_internal_fails_when_signature_sidecar_missing() {
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/grok-0.1.181-{platform}")))
+        .and(path(format!("/qidi-0.1.181-{platform}")))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
         .mount(&server)
         .await;
@@ -807,7 +815,7 @@ async fn install_internal_fails_when_signature_sidecar_missing() {
         "expected a sidecar download error, got: {msg}"
     );
     assert!(
-        !test_home().join("bin").join("grok").exists(),
+        !test_home().join("bin").join("qidi").exists(),
         "no activation may happen without a verified signature"
     );
 }
@@ -832,9 +840,9 @@ fn test_pubkey_seam_is_active_in_this_binary() {
 // Windows variant of the untrusted-signature regression.
 //
 // Windows has no symlinked prior install to preserve (the managed names are
-// `grok.exe` / `agent.exe` and activation is an exe swap), so this only pins
-// the security invariant: an untrusted signature is rejected and neither
-// managed entry point is activated.
+// `qidi.exe` and activation is an exe swap), so this only pins the security
+// invariant: an untrusted signature is rejected and the managed entry point
+// is not activated.
 // ─────────────────────────────────────────────────────────────────────────────
 #[cfg(windows)]
 #[tokio::test]
@@ -857,12 +865,12 @@ async fn install_internal_rejects_untrusted_signature_and_keeps_old_version() {
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/grok-0.1.181-{platform}")))
+        .and(path(format!("/qidi-0.1.181-{platform}")))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/grok-0.1.181-{platform}.sig")))
+        .and(path(format!("/qidi-0.1.181-{platform}.sig")))
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_bytes(common::sign_with_test_key(b"a different payload")),
@@ -880,8 +888,8 @@ async fn install_internal_rejects_untrusted_signature_and_keeps_old_version() {
         "expected the Ed25519 gate to reject, got: {msg}"
     );
 
-    // No activation of either managed entry point.
-    for name in ["grok.exe", "agent.exe"] {
+    // The managed entry point (and any legacy name) must stay inactive.
+    for name in ["qidi.exe", "grok.exe", "agent.exe"] {
         let p = bin_dir.join(name);
         assert!(
             !p.exists() && !p.is_symlink(),
@@ -890,7 +898,7 @@ async fn install_internal_rejects_untrusted_signature_and_keeps_old_version() {
     }
     assert!(
         !download_dir
-            .join(format!("grok-0.1.181-{platform}"))
+            .join(format!("qidi-0.1.181-{platform}"))
             .exists(),
         "rejected binary must be deleted, not left in downloads/"
     );
