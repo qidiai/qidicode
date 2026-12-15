@@ -1,7 +1,7 @@
-//! End-to-end tests for `install_internal` — the GCS-bucket installer used
+//! End-to-end tests for the legacy `internal` lane (now GitHub Releases HTTP)
 //! when `installer = "internal"` is configured.
 //!
-//! Wires together a wiremock-mocked GCS bucket + an isolated `QIDI_HOME`
+//! Wires together wiremock GitHub API/download routes + an isolated `QIDI_HOME`
 //! tempdir so we can verify the full install pipeline:
 //!   fetch version → download grok binary → chmod → atomic symlink →
 //!   cleanup_old_downloads → persist installer config.
@@ -54,31 +54,40 @@ fn make_config(channel: &str) -> UpdateConfig {
 }
 
 /// Mount GCS endpoints for a given version. Returns the `MockServer`.
+fn asset_name(version: &str, platform: &str) -> String {
+    if cfg!(windows) {
+        format!("qidi-{version}-{platform}.exe")
+    } else {
+        format!("qidi-{version}-{platform}")
+    }
+}
+
+fn download_path(version: &str, platform: &str) -> String {
+    format!(
+        "/qidiai/qidicode/releases/download/v{version}/{}",
+        asset_name(version, platform)
+    )
+}
+
 async fn mount_gcs(version: &str, platform: &str) -> MockServer {
     let server = MockServer::start().await;
-
-    // Channel pointer: stable returns this version.
     Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(version))
+        .and(path("/repos/qidiai/qidicode/releases/latest"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(format!(r#"{{"tag_name":"v{version}"}}"#)),
+        )
         .mount(&server)
         .await;
-
-    // Main grok binary download.
     Mock::given(method("GET"))
-        .and(path(format!("/qidi-{version}-{platform}")))
+        .and(path(download_path(version, platform)))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
         .mount(&server)
         .await;
-
-    // Matching Ed25519 signature sidecar (the real trusted key is the
-    // release key; the debug-only seam points at the test seed).
     Mock::given(method("GET"))
-        .and(path(format!("/qidi-{version}-{platform}.sig")))
+        .and(path(format!("{}.sig", download_path(version, platform))))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::mock_artifact_sig()))
         .mount(&server)
         .await;
-
     server
 }
 
@@ -103,7 +112,7 @@ async fn install_internal_pinned_version_writes_binary_and_symlink() {
     let home = test_home();
     let downloaded = home
         .join("downloads")
-        .join(format!("qidi-0.1.181-{platform}"));
+        .join(asset_name("0.1.181", &platform));
     assert!(downloaded.exists(), "binary downloaded: {downloaded:?}");
     assert_eq!(std::fs::read(&downloaded).unwrap(), b"#!/bin/sh\nexit 0\n");
 
@@ -112,7 +121,7 @@ async fn install_internal_pinned_version_writes_binary_and_symlink() {
     let target = std::fs::read_link(&symlink).unwrap();
     assert_eq!(
         target.file_name().unwrap(),
-        format!("qidi-0.1.181-{platform}").as_str()
+        asset_name("0.1.181", &platform).as_str()
     );
 
     // `qidi` is the single managed entry point: no `agent`/`grok` link is
@@ -144,11 +153,11 @@ async fn install_internal_updates_stale_qidi_symlink_to_new_version() {
     let download_dir = home.join("downloads");
     std::fs::create_dir_all(&bin_dir).unwrap();
     std::fs::create_dir_all(&download_dir).unwrap();
-    let old_binary = download_dir.join(format!("qidi-0.1.180-{platform}"));
+    let old_binary = download_dir.join(asset_name("0.1.180", &platform));
     std::fs::write(&old_binary, b"#!/bin/sh\nexit 0\n").unwrap();
     let rel_old = std::path::Path::new("..")
         .join("downloads")
-        .join(format!("qidi-0.1.180-{platform}"));
+        .join(asset_name("0.1.180", &platform));
     std::os::unix::fs::symlink(&rel_old, bin_dir.join("qidi")).unwrap();
 
     install_internal_from_base(Some("0.1.181"), &cfg, &server.uri())
@@ -159,7 +168,7 @@ async fn install_internal_updates_stale_qidi_symlink_to_new_version() {
     let qidi_target = std::fs::read_link(&qidi_link).unwrap();
     assert_eq!(
         qidi_target.file_name().unwrap(),
-        format!("qidi-0.1.181-{platform}").as_str(),
+        asset_name("0.1.181", &platform).as_str(),
         "qidi symlink must swap to the new version, not stay on old"
     );
 }
@@ -189,7 +198,7 @@ async fn install_internal_keeps_prior_qidi_link_when_swap_fails() {
     let download_dir = home.join("downloads");
     std::fs::create_dir_all(&bin_dir).unwrap();
     std::fs::create_dir_all(&download_dir).unwrap();
-    let old_binary = download_dir.join(format!("qidi-0.1.180-{platform}"));
+    let old_binary = download_dir.join(asset_name("0.1.180", &platform));
     std::fs::write(
         &old_binary,
         b"#!/bin/sh
@@ -199,7 +208,7 @@ exit 0
     .unwrap();
     let rel_old = std::path::Path::new("..")
         .join("downloads")
-        .join(format!("qidi-0.1.180-{platform}"));
+        .join(asset_name("0.1.180", &platform));
     std::os::unix::fs::symlink(&rel_old, bin_dir.join("qidi")).unwrap();
 
     // Read-only bin dir: creating the temp symlink fails with EACCES.
@@ -212,7 +221,7 @@ exit 0
     let qidi_target = std::fs::read_link(bin_dir.join("qidi")).unwrap();
     assert_eq!(
         qidi_target.file_name().unwrap(),
-        format!("qidi-0.1.180-{platform}").as_str(),
+        asset_name("0.1.180", &platform).as_str(),
         "prior qidi link must be preserved when the swap fails"
     );
 }
@@ -269,7 +278,7 @@ async fn install_internal_chmods_binary_executable() {
     let home = test_home();
     let binary = home
         .join("downloads")
-        .join(format!("qidi-0.1.181-{platform}"));
+        .join(asset_name("0.1.181", &platform));
     let mode = std::fs::metadata(&binary).unwrap().permissions().mode();
     assert!(mode & 0o111 != 0, "binary must be executable, got {mode:o}");
 }
@@ -323,7 +332,7 @@ async fn install_internal_persists_installer_config() {
     let home = test_home();
     let cfg_body = std::fs::read_to_string(home.join("config.toml")).unwrap();
     assert!(
-        cfg_body.contains("installer = \"internal\""),
+        cfg_body.contains("installer = \"gh-release\""),
         "config should set installer = internal: {cfg_body}"
     );
 }
@@ -338,7 +347,7 @@ async fn install_internal_resolves_version_via_channel_pointer_when_no_target() 
     let server = mount_gcs("0.1.181", &platform).await;
     let cfg = make_config("stable");
 
-    // No pinned version → must fetch /stable pointer to resolve.
+    // No pinned version → must fetch GitHub releases/latest to resolve.
     install_internal_from_base(None, &cfg, &server.uri())
         .await
         .unwrap();
@@ -346,9 +355,9 @@ async fn install_internal_resolves_version_via_channel_pointer_when_no_target() 
     let home = test_home();
     assert!(
         home.join("downloads")
-            .join(format!("qidi-0.1.181-{platform}"))
+            .join(asset_name("0.1.181", &platform))
             .exists(),
-        "binary at version from /stable pointer"
+        "binary at version from GitHub releases/latest"
     );
 }
 
@@ -363,22 +372,19 @@ async fn install_internal_alpha_channel_resolves_max_of_alpha_and_stable() {
 
     // Stable points to 0.1.181, alpha points to 0.1.180-alpha.5 — stable wins.
     Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
+        .and(path("/repos/qidiai/qidicode/releases"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"[{"tag_name":"v0.1.181","prerelease":false},{"tag_name":"v0.1.180-alpha.5","prerelease":true}]"#,
+        ))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/alpha"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.180-alpha.5"))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path(format!("/qidi-0.1.181-{platform}")))
+        .and(path(download_path("0.1.181", &platform)))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/qidi-0.1.181-{platform}.sig")))
+        .and(path(format!("{}.sig", download_path("0.1.181", &platform))))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::mock_artifact_sig()))
         .mount(&server)
         .await;
@@ -391,7 +397,7 @@ async fn install_internal_alpha_channel_resolves_max_of_alpha_and_stable() {
     let home = test_home();
     assert!(
         home.join("downloads")
-            .join(format!("qidi-0.1.181-{platform}"))
+            .join(asset_name("0.1.181", &platform))
             .exists()
     );
 }
@@ -410,19 +416,19 @@ async fn install_internal_fails_on_grok_binary_404() {
     let server = MockServer::start().await;
 
     Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
+        .and(path("/repos/qidiai/qidicode/releases/latest"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"tag_name":"v0.1.181"}"#))
         .mount(&server)
         .await;
     // Main binary returns 404 — must propagate as error. The matching `.sig`
     // sidecar exists so the only failure under test is the missing binary.
     Mock::given(method("GET"))
-        .and(path(format!("/qidi-0.1.181-{platform}")))
+        .and(path(download_path("0.1.181", &platform)))
         .respond_with(ResponseTemplate::new(404))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/qidi-0.1.181-{platform}.sig")))
+        .and(path(format!("{}.sig", download_path("0.1.181", &platform))))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::mock_artifact_sig()))
         .mount(&server)
         .await;
@@ -480,15 +486,15 @@ async fn install_internal_cleans_up_old_versions_keeping_n_minus_one() {
     let home = test_home();
     let downloads = home.join("downloads");
     assert!(
-        downloads.join(format!("qidi-0.1.181-{platform}")).exists(),
+        downloads.join(asset_name("0.1.181", &platform)).exists(),
         "current"
     );
     assert!(
-        downloads.join(format!("qidi-0.1.180-{platform}")).exists(),
+        downloads.join(asset_name("0.1.180", &platform)).exists(),
         "N-1 retained"
     );
     assert!(
-        !downloads.join(format!("qidi-0.1.179-{platform}")).exists(),
+        !downloads.join(asset_name("0.1.179", &platform)).exists(),
         "oldest deleted"
     );
 
@@ -522,7 +528,7 @@ async fn install_internal_idempotent_for_same_version() {
     let first = std::fs::read(
         test_home()
             .join("downloads")
-            .join(format!("qidi-0.1.181-{platform}")),
+            .join(asset_name("0.1.181", &platform)),
     )
     .unwrap();
 
@@ -532,7 +538,7 @@ async fn install_internal_idempotent_for_same_version() {
     let second = std::fs::read(
         test_home()
             .join("downloads")
-            .join(format!("qidi-0.1.181-{platform}")),
+            .join(asset_name("0.1.181", &platform)),
     )
     .unwrap();
 
@@ -599,7 +605,7 @@ async fn install_internal_from_bases_falls_back_to_secondary_when_primary_fails(
     assert!(
         test_home()
             .join("downloads")
-            .join(format!("qidi-0.1.181-{platform}"))
+            .join(asset_name("0.1.181", &platform))
             .exists(),
         "fallback should produce a downloaded binary"
     );
@@ -631,7 +637,7 @@ async fn install_internal_from_bases_uses_primary_when_it_works() {
     assert!(
         test_home()
             .join("downloads")
-            .join(format!("qidi-0.1.181-{platform}"))
+            .join(asset_name("0.1.181", &platform))
             .exists()
     );
 }
@@ -734,7 +740,7 @@ async fn install_internal_rejects_untrusted_signature_and_keeps_old_version() {
     let download_dir = home.join("downloads");
     std::fs::create_dir_all(&bin_dir).unwrap();
     std::fs::create_dir_all(&download_dir).unwrap();
-    let old_name = format!("qidi-0.1.180-{platform}");
+    let old_name = asset_name("0.1.180", &platform);
     let old_binary = download_dir.join(&old_name);
     std::fs::write(&old_binary, common::MOCK_ARTIFACT).unwrap();
     let rel_old = std::path::Path::new("..").join("downloads").join(&old_name);
@@ -743,17 +749,17 @@ async fn install_internal_rejects_untrusted_signature_and_keeps_old_version() {
     // Serve v0.1.181 with a `.sig` signed by a key the seam does not trust.
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
+        .and(path("/repos/qidiai/qidicode/releases/latest"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"tag_name":"v0.1.181"}"#))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/qidi-0.1.181-{platform}")))
+        .and(path(download_path("0.1.181", &platform)))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/qidi-0.1.181-{platform}.sig")))
+        .and(path(format!("{}.sig", download_path("0.1.181", &platform))))
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_bytes(common::sign_with_test_key(b"a different payload")),
@@ -775,9 +781,7 @@ async fn install_internal_rejects_untrusted_signature_and_keeps_old_version() {
     let target = std::fs::read_link(bin_dir.join("qidi")).unwrap();
     assert_eq!(target.file_name().unwrap(), old_name.as_str());
     assert!(
-        !download_dir
-            .join(format!("qidi-0.1.181-{platform}"))
-            .exists(),
+        !download_dir.join(asset_name("0.1.181", &platform)).exists(),
         "rejected binary must be deleted, not left in downloads/"
     );
 }
@@ -794,12 +798,12 @@ async fn install_internal_fails_when_signature_sidecar_missing() {
     let server = MockServer::start().await;
 
     Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
+        .and(path("/repos/qidiai/qidicode/releases/latest"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"tag_name":"v0.1.181"}"#))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/qidi-0.1.181-{platform}")))
+        .and(path(download_path("0.1.181", &platform)))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
         .mount(&server)
         .await;
@@ -860,17 +864,17 @@ async fn install_internal_rejects_untrusted_signature_and_keeps_old_version() {
     // Serve v0.1.181 with a `.sig` signed by a key the seam does not trust.
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
+        .and(path("/repos/qidiai/qidicode/releases/latest"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"tag_name":"v0.1.181"}"#))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/qidi-0.1.181-{platform}")))
+        .and(path(download_path("0.1.181", &platform)))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(common::MOCK_ARTIFACT.to_vec()))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/qidi-0.1.181-{platform}.sig")))
+        .and(path(format!("{}.sig", download_path("0.1.181", &platform))))
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_bytes(common::sign_with_test_key(b"a different payload")),
@@ -897,9 +901,7 @@ async fn install_internal_rejects_untrusted_signature_and_keeps_old_version() {
         );
     }
     assert!(
-        !download_dir
-            .join(format!("qidi-0.1.181-{platform}"))
-            .exists(),
+        !download_dir.join(asset_name("0.1.181", &platform)).exists(),
         "rejected binary must be deleted, not left in downloads/"
     );
 }

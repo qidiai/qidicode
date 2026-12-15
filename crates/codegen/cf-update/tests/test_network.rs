@@ -1,4 +1,4 @@
-﻿//! Network-level integration tests using `wiremock`.
+//! Network-level integration tests using `wiremock`.
 //!
 //! Covers the HTTP-fetching paths in `version.rs` that take a URL parameter
 //! directly. We don't need `serial_test` here because each `MockServer` binds
@@ -15,303 +15,156 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use cf_update::auto_update::{download_silent, download_with_progress};
-use cf_update::version::fetch_gcs_version_from_base;
+use cf_update::version::fetch_gh_release_version_from_base;
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Happy-path tests (fast, no retries triggered).
-// ─────────────────────────────────────────────────────────────────────────────
+const LATEST: &str = "/repos/qidiai/qidicode/releases/latest";
+const RELEASES: &str = "/repos/qidiai/qidicode/releases";
 
 #[tokio::test]
-async fn gcs_pointer_returns_version_on_success() {
+async fn gh_pointer_returns_stable_version() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181\n"))
+        .and(path(LATEST))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"tag_name":"v0.1.181"}"#))
         .expect(1)
         .mount(&server)
         .await;
-
-    let v = fetch_gcs_version_from_base("stable", &server.uri())
-        .await
-        .unwrap();
-    assert_eq!(v, "0.1.181");
+    assert_eq!(
+        fetch_gh_release_version_from_base("stable", &server.uri())
+            .await
+            .unwrap(),
+        "0.1.181"
+    );
 }
 
 #[tokio::test]
-async fn gcs_pointer_trims_whitespace() {
+async fn gh_pointer_strips_v_prefix_and_handles_bare_tag() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("  0.1.181  \r\n  "))
+        .and(path(LATEST))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"tag_name":"0.1.181"}"#))
         .mount(&server)
         .await;
-
-    let v = fetch_gcs_version_from_base("stable", &server.uri())
-        .await
-        .unwrap();
-    assert_eq!(v, "0.1.181");
+    assert_eq!(
+        fetch_gh_release_version_from_base("stable", &server.uri())
+            .await
+            .unwrap(),
+        "0.1.181"
+    );
 }
 
 #[tokio::test]
-async fn gcs_pointer_rejects_invalid_semver_no_retry() {
-    // Invalid semver in the channel pointer is a hard error — must NOT
-    // retry (it's a server data bug, not a transient failure).
+async fn gh_pointer_rejects_invalid_semver() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("not-a-version"))
-        .expect(1) // exactly one request — no retry on parse failure
+        .and(path(LATEST))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"tag_name":"not-a-version"}"#))
+        .expect(1)
         .mount(&server)
         .await;
-
-    let err = fetch_gcs_version_from_base("stable", &server.uri())
-        .await
-        .unwrap_err();
-    let msg = format!("{err:#}");
+    let msg = format!(
+        "{:#}",
+        fetch_gh_release_version_from_base("stable", &server.uri())
+            .await
+            .unwrap_err()
+    );
     assert!(msg.contains("invalid semver"), "msg: {msg}");
 }
 
 #[tokio::test]
-async fn gcs_pointer_alpha_channel_returns_max_of_alpha_and_stable_when_stable_higher() {
+async fn gh_pointer_alpha_returns_max_of_alpha_and_stable() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/alpha"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.180-alpha.5"))
+        .and(path(RELEASES))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"[{"tag_name":"v0.1.180-alpha.5","prerelease":true},{"tag_name":"v0.1.181"}]"#,
+        ))
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let v = fetch_gcs_version_from_base("alpha", &server.uri())
-        .await
-        .unwrap();
-    assert_eq!(v, "0.1.181");
+    assert_eq!(
+        fetch_gh_release_version_from_base("alpha", &server.uri())
+            .await
+            .unwrap(),
+        "0.1.181"
+    );
 }
 
 #[tokio::test]
-async fn gcs_pointer_alpha_returns_alpha_when_higher() {
+async fn gh_pointer_alpha_returns_alpha_when_higher() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/alpha"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.182-alpha.1"))
+        .and(path(RELEASES))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"[{"tag_name":"v0.1.182-alpha.1","prerelease":true},{"tag_name":"v0.1.181"}]"#,
+        ))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
-        .mount(&server)
-        .await;
-
-    let v = fetch_gcs_version_from_base("alpha", &server.uri())
-        .await
-        .unwrap();
-    assert_eq!(v, "0.1.182-alpha.1");
+    assert_eq!(
+        fetch_gh_release_version_from_base("alpha", &server.uri())
+            .await
+            .unwrap(),
+        "0.1.182-alpha.1"
+    );
 }
 
 #[tokio::test]
-async fn gcs_pointer_stable_channel_does_not_fetch_alpha() {
-    // Stable-channel users should not pay the cost of fetching the alpha
-    // pointer. The mock for /alpha should never be hit.
+async fn gh_pointer_stable_does_not_fetch_release_list() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
+        .and(path(LATEST))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"tag_name":"v0.1.181"}"#))
         .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path("/alpha"))
+        .and(path(RELEASES))
         .respond_with(ResponseTemplate::new(500))
         .expect(0)
         .mount(&server)
         .await;
-
-    let v = fetch_gcs_version_from_base("stable", &server.uri())
-        .await
-        .unwrap();
-    assert_eq!(v, "0.1.181");
+    assert_eq!(
+        fetch_gh_release_version_from_base("stable", &server.uri())
+            .await
+            .unwrap(),
+        "0.1.181"
+    );
 }
 
 #[tokio::test]
-async fn gcs_pointer_with_long_pre_release_version() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/alpha"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.190-alpha.42"))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.189"))
-        .mount(&server)
-        .await;
-
-    let v = fetch_gcs_version_from_base("alpha", &server.uri())
-        .await
-        .unwrap();
-    assert_eq!(v, "0.1.190-alpha.42");
+async fn gh_pointer_404_and_500_are_clear_errors() {
+    for code in [404u16, 500u16] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(LATEST))
+            .respond_with(ResponseTemplate::new(code))
+            .mount(&server)
+            .await;
+        let msg = format!(
+            "{:#}",
+            fetch_gh_release_version_from_base("stable", &server.uri())
+                .await
+                .unwrap_err()
+        );
+        assert!(
+            msg.contains("GitHub releases") && msg.contains(&format!("HTTP {code}")),
+            "msg: {msg}"
+        );
+    }
 }
 
 #[tokio::test]
-async fn gcs_pointer_preserves_path_in_base_url() {
-    // base_url may include a path component (in practice the prod GCS URL
-    // does: `/cli`). The function appends `/{channel}`.
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/cli/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
-        .mount(&server)
-        .await;
-
-    let base = format!("{}/cli", server.uri());
-    let v = fetch_gcs_version_from_base("stable", &base).await.unwrap();
-    assert_eq!(v, "0.1.181");
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Retry behavior — these tests intentionally exercise the 1s+2s+4s backoff,
-// so each takes ~7 seconds. They run in parallel.
-// ─────────────────────────────────────────────────────────────────────────────
-
-#[tokio::test]
-async fn gcs_pointer_retries_on_5xx_then_succeeds() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(503).set_body_string("backend down"))
-        .up_to_n_times(2)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
-        .mount(&server)
-        .await;
-
-    let v = fetch_gcs_version_from_base("stable", &server.uri())
-        .await
-        .unwrap();
-    assert_eq!(v, "0.1.181");
-}
-
-#[tokio::test]
-async fn gcs_pointer_gives_up_after_max_retries() {
-    let server = MockServer::start().await;
-    // 4 attempts total: initial + 3 retries.
-    Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(500))
-        .expect(4)
-        .mount(&server)
-        .await;
-
-    let err = fetch_gcs_version_from_base("stable", &server.uri())
-        .await
-        .unwrap_err();
-    let msg = format!("{err:#}");
-    assert!(msg.contains("HTTP 500"), "msg: {msg}");
-}
-
-#[tokio::test]
-async fn gcs_pointer_retries_on_empty_body() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(""))
-        .up_to_n_times(2)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.181"))
-        .mount(&server)
-        .await;
-
-    let v = fetch_gcs_version_from_base("stable", &server.uri())
-        .await
-        .unwrap();
-    assert_eq!(v, "0.1.181");
-}
-
-#[tokio::test]
-async fn gcs_pointer_alpha_propagates_error_from_either_pointer() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/alpha"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("0.1.182-alpha.1"))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(500))
-        .expect(4)
-        .mount(&server)
-        .await;
-
-    let err = fetch_gcs_version_from_base("alpha", &server.uri())
-        .await
-        .unwrap_err();
-    let msg = format!("{err:#}");
-    assert!(msg.contains("HTTP 500"), "msg: {msg}");
-}
-
-#[tokio::test]
-async fn gcs_pointer_4xx_is_retryable_until_exhausted() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(404))
-        .expect(4)
-        .mount(&server)
-        .await;
-
-    let err = fetch_gcs_version_from_base("stable", &server.uri())
-        .await
-        .unwrap_err();
-    let msg = format!("{err:#}");
-    assert!(msg.contains("HTTP 404"), "msg: {msg}");
-}
-
-#[tokio::test]
-async fn gcs_pointer_includes_url_in_error_message() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/stable"))
-        .respond_with(ResponseTemplate::new(500))
-        .expect(4)
-        .mount(&server)
-        .await;
-
-    let err = fetch_gcs_version_from_base("stable", &server.uri())
-        .await
-        .unwrap_err();
-    let msg = format!("{err:#}");
-    assert!(msg.contains("/stable"), "url should be in error: {msg}");
-}
-
-#[tokio::test]
-async fn gcs_pointer_connection_refused_is_retried_and_returns_error() {
-    // Bind a TcpListener to claim a port, then drop it so connections refuse.
+async fn gh_pointer_connection_refused_returns_error() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
-    let url = format!("http://127.0.0.1:{port}");
-
-    let err = fetch_gcs_version_from_base("stable", &url)
+    let err = fetch_gh_release_version_from_base("stable", &format!("http://127.0.0.1:{port}"))
         .await
         .unwrap_err();
     let msg = format!("{err:#}").to_lowercase();
     assert!(
-        msg.contains("fetch failed")
-            || msg.contains("connection")
-            || msg.contains("error sending request")
-            || msg.contains("refused"),
-        "expected network error message, got: {msg}"
+        msg.contains("github releases") || msg.contains("connection") || msg.contains("error"),
+        "msg: {msg}"
     );
 }
 
@@ -325,14 +178,19 @@ async fn download_silent_writes_body_to_dest() {
     let server = MockServer::start().await;
     let body = b"binary contents \x00\x01\x02".to_vec();
     Mock::given(method("GET"))
-        .and(path("/grok-0.1.181-macos-aarch64"))
+        .and(path(
+            "/qidiai/qidicode/releases/download/v0.1.181/qidi-0.1.181-macos-aarch64",
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(body.clone()))
         .mount(&server)
         .await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let dest = tmp.path().join("grok");
-    let url = format!("{}/grok-0.1.181-macos-aarch64", server.uri());
+    let dest = tmp.path().join("qidi");
+    let url = format!(
+        "{}/qidiai/qidicode/releases/download/v0.1.181/qidi-0.1.181-macos-aarch64",
+        server.uri()
+    );
     download_silent(&url, &dest).await.unwrap();
 
     let written = std::fs::read(&dest).unwrap();
@@ -371,7 +229,7 @@ async fn download_silent_atomically_renames_via_tmp_file() {
         .await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let dest = tmp.path().join("grok");
+    let dest = tmp.path().join("qidi");
     download_silent(&format!("{}/bin", server.uri()), &dest)
         .await
         .unwrap();
@@ -422,7 +280,7 @@ async fn download_silent_fails_on_4xx() {
         .await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let dest = tmp.path().join("grok");
+    let dest = tmp.path().join("qidi");
     let err = download_silent(&format!("{}/missing", server.uri()), &dest)
         .await
         .unwrap_err();
@@ -443,7 +301,7 @@ async fn download_silent_fails_on_5xx() {
         .await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let dest = tmp.path().join("grok");
+    let dest = tmp.path().join("qidi");
     let err = download_silent(&format!("{}/x", server.uri()), &dest)
         .await
         .unwrap_err();
@@ -460,7 +318,7 @@ async fn download_silent_overwrites_existing_dest() {
         .await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let dest = tmp.path().join("grok");
+    let dest = tmp.path().join("qidi");
     std::fs::write(&dest, "old content").unwrap();
 
     download_silent(&format!("{}/x", server.uri()), &dest)
@@ -481,7 +339,7 @@ async fn download_silent_handles_empty_body() {
         .await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let dest = tmp.path().join("grok");
+    let dest = tmp.path().join("qidi");
     download_silent(&format!("{}/x", server.uri()), &dest)
         .await
         .unwrap();
@@ -503,7 +361,7 @@ async fn download_silent_streams_large_body() {
         .await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let dest = tmp.path().join("grok");
+    let dest = tmp.path().join("qidi");
     download_silent(&format!("{}/big", server.uri()), &dest)
         .await
         .unwrap();
@@ -553,7 +411,7 @@ async fn download_with_progress_writes_body_with_content_length() {
         .await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let dest = tmp.path().join("grok");
+    let dest = tmp.path().join("qidi");
     download_with_progress(&format!("{}/grok", server.uri()), &dest)
         .await
         .unwrap();
@@ -571,7 +429,7 @@ async fn download_with_progress_fails_on_http_error() {
         .await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let dest = tmp.path().join("grok");
+    let dest = tmp.path().join("qidi");
     let err = download_with_progress(&format!("{}/x", server.uri()), &dest)
         .await
         .unwrap_err();
@@ -590,7 +448,7 @@ async fn download_with_progress_atomic_rename() {
         .await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let dest = tmp.path().join("grok");
+    let dest = tmp.path().join("qidi");
     download_with_progress(&format!("{}/x", server.uri()), &dest)
         .await
         .unwrap();

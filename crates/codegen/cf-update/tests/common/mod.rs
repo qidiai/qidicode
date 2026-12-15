@@ -27,8 +27,7 @@
 #[cfg(unix)]
 pub mod artifact_server;
 
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -136,6 +135,8 @@ pub fn reset_home() {
         std::env::remove_var("QIDI_TEST_VERSION");
         std::env::remove_var("NPM_TOKEN");
         std::env::remove_var("QIDI_INSTALLER");
+        std::env::remove_var("QIDI_UPDATE_TEST_GH_API_BASE");
+        std::env::remove_var("QIDI_UPDATE_TEST_GH_DOWNLOAD_BASE");
     }
 }
 
@@ -225,189 +226,4 @@ pub fn backdate_downloads() {
             let _ = f.set_times(std::fs::FileTimes::new().set_modified(old));
         }
     }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// PATH-override fake binary
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// RAII guard that places a sh-script with name `name` at the head of `PATH`.
-/// Restores `PATH` on drop.
-///
-/// All tests using this MUST be `#[serial]` because `PATH` is process-global.
-pub struct FakeBinGuard {
-    pub tmp: tempfile::TempDir,
-    pub name: String,
-    prev_path: OsString,
-}
-
-impl FakeBinGuard {
-    /// Install a fake binary at `<tmp>/<name>` whose body is produced by
-    /// `script_body(<tmp>)`, and prepend `<tmp>` to `PATH`.
-    pub fn install<F>(name: &str, script_body: F) -> Self
-    where
-        F: FnOnce(&Path) -> String,
-    {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        let body = script_body(&dir);
-
-        let script_path = dir.join(name);
-        std::fs::write(&script_path, body).unwrap();
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-
-        let prev_path = std::env::var_os("PATH").unwrap_or_default();
-        let mut new_path = OsString::from(&dir);
-        new_path.push(":");
-        new_path.push(&prev_path);
-        // SAFETY: serial_test ensures no other thread races on PATH.
-        unsafe { std::env::set_var("PATH", &new_path) };
-
-        Self {
-            tmp,
-            name: name.to_string(),
-            prev_path,
-        }
-    }
-
-    /// Install a fake `npm` using the standard [`fake_npm_script`] template.
-    pub fn install_npm() -> Self {
-        Self::install("npm", fake_npm_script)
-    }
-
-    /// Install a fake `gh` using the standard [`fake_gh_script`] template.
-    pub fn install_gh() -> Self {
-        Self::install("gh", fake_gh_script)
-    }
-
-    /// The tempdir backing this guard (where canned stdout/stderr/exit files
-    /// can be written by tests, and where `<name>-args.log` is appended).
-    pub fn dir(&self) -> PathBuf {
-        self.tmp.path().to_path_buf()
-    }
-
-    /// Argv lines logged by the fake script — one line per invocation.
-    pub fn args_log(&self) -> Vec<String> {
-        std::fs::read_to_string(self.dir().join(format!("{}-args.log", self.name)))
-            .unwrap_or_default()
-            .lines()
-            .map(String::from)
-            .collect()
-    }
-
-    pub fn set_stdout(&self, content: &str) {
-        std::fs::write(self.dir().join(format!("{}-stdout", self.name)), content).unwrap();
-    }
-
-    pub fn set_stderr(&self, content: &str) {
-        std::fs::write(self.dir().join(format!("{}-stderr", self.name)), content).unwrap();
-    }
-
-    pub fn set_alpha_stdout(&self, content: &str) {
-        std::fs::write(
-            self.dir().join(format!("{}-alpha-stdout", self.name)),
-            content,
-        )
-        .unwrap();
-    }
-
-    pub fn set_stable_only_stdout(&self, content: &str) {
-        std::fs::write(
-            self.dir().join(format!("{}-stable-only-stdout", self.name)),
-            content,
-        )
-        .unwrap();
-    }
-
-    pub fn set_with_pre_stdout(&self, content: &str) {
-        std::fs::write(
-            self.dir().join(format!("{}-with-pre-stdout", self.name)),
-            content,
-        )
-        .unwrap();
-    }
-
-    pub fn set_exit_code(&self, code: i32) {
-        std::fs::write(
-            self.dir().join(format!("{}-exit", self.name)),
-            code.to_string(),
-        )
-        .unwrap();
-    }
-}
-
-impl Drop for FakeBinGuard {
-    fn drop(&mut self) {
-        // SAFETY: serial_test ensures no other thread races on PATH.
-        unsafe { std::env::set_var("PATH", &self.prev_path) };
-    }
-}
-
-/// Single-quote a path for safe substitution into a sh script.
-fn single_quote_for_sh(p: &Path) -> String {
-    let s = p.to_string_lossy();
-    // Escape any embedded single quotes (paranoid — tempdir paths shouldn't
-    // contain them, but defensively quote).
-    let escaped = s.replace('\'', "'\\''");
-    format!("'{escaped}'")
-}
-
-/// sh script body for a fake `npm`. Logs argv to `<dir>/npm-args.log` and
-/// dispatches stdout based on the first matching argv pattern:
-///
-/// - argv contains `@alpha`     → cat `<dir>/npm-alpha-stdout`
-/// - else                       → cat `<dir>/npm-stdout`
-///
-/// Always cats `<dir>/npm-stderr` to stderr (if exists). Exits with the integer
-/// in `<dir>/npm-exit` (default 0).
-pub fn fake_npm_script(dir: &Path) -> String {
-    let dq = single_quote_for_sh(dir);
-    format!(
-        r#"#!/bin/sh
-echo "$@" >> {dq}/npm-args.log
-if echo "$@" | grep -q '@alpha'; then
-  if [ -f {dq}/npm-alpha-stdout ]; then cat {dq}/npm-alpha-stdout; fi
-elif [ -f {dq}/npm-stdout ]; then
-  cat {dq}/npm-stdout
-fi
-if [ -f {dq}/npm-stderr ]; then cat {dq}/npm-stderr >&2; fi
-exit_code=0
-if [ -f {dq}/npm-exit ]; then exit_code=$(cat {dq}/npm-exit); fi
-exit "$exit_code"
-"#
-    )
-}
-
-/// sh script body for a fake `gh`. Logs argv to `<dir>/gh-args.log` and
-/// dispatches stdout based on `release list` argv:
-///
-/// - argv contains `release list --exclude-pre-releases` → `<dir>/gh-stable-only-stdout`
-/// - argv contains `release list` (no exclude flag)      → `<dir>/gh-with-pre-stdout`
-/// - else                                                 → `<dir>/gh-stdout`
-///
-/// Exits with `<dir>/gh-exit` (default 0).
-pub fn fake_gh_script(dir: &Path) -> String {
-    let dq = single_quote_for_sh(dir);
-    format!(
-        r#"#!/bin/sh
-echo "$@" >> {dq}/gh-args.log
-if echo "$@" | grep -q 'release list'; then
-  if echo "$@" | grep -q '\-\-exclude-pre-releases'; then
-    if [ -f {dq}/gh-stable-only-stdout ]; then cat {dq}/gh-stable-only-stdout; fi
-  else
-    if [ -f {dq}/gh-with-pre-stdout ]; then cat {dq}/gh-with-pre-stdout; fi
-  fi
-elif [ -f {dq}/gh-stdout ]; then
-  cat {dq}/gh-stdout
-fi
-exit_code=0
-if [ -f {dq}/gh-exit ]; then exit_code=$(cat {dq}/gh-exit); fi
-exit "$exit_code"
-"#
-    )
 }

@@ -1,30 +1,18 @@
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Deserialize;
-use serde_json::Value;
 use tokio::fs;
-use tokio::process::Command;
 
 use cf_shell::env::QidiBuildEnvironment;
 use cf_shell::util::grok_home::grok_home;
 
 const TTL_SECONDS_BEFORE_AUTO_UPDATE: Duration = Duration::from_secs(60 * 30);
-const NPM_PACKAGE: &str = "@xai-official/grok";
-pub const GH_RELEASE_REPO: &str = "xai-org-shared/cf-tools";
 
-/// Primary CLI base URL: Cloudflare-fronted x.ai endpoint with edge caching
-/// for binaries and origin-respecting no-cache for channel pointers.
-pub(crate) const CLI_BASE_URL_PRIMARY: &str = "https://x.ai/cli";
-
-/// Fallback CLI base URL: direct GCS, used when the primary is unreachable
-/// (Cloudflare outage, regional CF egress issue, DNS hijack, etc.).
-pub(crate) const CLI_BASE_URL_FALLBACK: &str =
-    "https://storage.googleapis.com/cf-tools-public-artifacts/cli";
-
-/// CLI base URLs in preference order. Callers (channel-pointer fetch, binary
-/// download, in-app updater) try each in turn and stop at the first success.
-pub(crate) const CLI_BASE_URLS: &[&str] = &[CLI_BASE_URL_PRIMARY, CLI_BASE_URL_FALLBACK];
+pub const GH_RELEASE_REPO: &str = "qidiai/qidicode";
+pub const GH_API_BASE: &str = "https://api.github.com";
+pub const GH_DOWNLOAD_BASE: &str = "https://github.com";
+pub const UPDATE_USER_AGENT: &str = "qidi-updater";
 
 /// Minimal configuration the update system needs from the environment.
 ///
@@ -103,239 +91,160 @@ fn semver_max(a: &str, b: &str) -> Result<String> {
     Ok(std::cmp::max(va, vb).to_string())
 }
 
-/// Fetch the latest version from npm registry using `npm view`.
-/// For alpha channel, fetches both `@alpha` and `@latest` dist-tags and
-/// returns the semver-greater — prevents alpha users getting stuck when a
-/// newer stable ships without updating the alpha dist-tag.
-async fn fetch_npm_version(channel: &str, npm_registry: Option<&str>) -> Result<String> {
-    if channel == "alpha" {
-        let (alpha_v, stable_v) = tokio::try_join!(
-            fetch_npm_tag("alpha", npm_registry),
-            fetch_npm_tag("latest", npm_registry),
-        )?;
-        return semver_max(&alpha_v, &stable_v);
-    }
-    fetch_npm_tag("latest", npm_registry).await
+pub(crate) fn npm_unsupported_error() -> anyhow::Error {
+    anyhow::anyhow!(
+        "npm installation is no longer supported. Please install QIDI Code from GitHub Releases instead: https://github.com/{}/releases/latest",
+        GH_RELEASE_REPO
+    )
 }
 
-/// Test-only entry point: invokes the private [`fetch_npm_tag`] for tests
-/// that swap in a fake `npm` via PATH.
-#[doc(hidden)]
-pub async fn fetch_npm_tag_for_test(tag: &str, npm_registry: Option<&str>) -> Result<String> {
-    fetch_npm_tag(tag, npm_registry).await
+pub(crate) fn gh_api_base() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(v) = std::env::var("QIDI_UPDATE_TEST_GH_API_BASE") {
+        let v = v.trim().trim_end_matches('/');
+        if !v.is_empty() {
+            return v.to_string();
+        }
+    }
+    GH_API_BASE.to_string()
 }
 
-/// Test-only entry point: invokes the private [`fetch_npm_version`] for tests
-/// that swap in a fake `npm` via PATH.
-#[doc(hidden)]
-pub async fn fetch_npm_version_for_test(
-    channel: &str,
-    npm_registry: Option<&str>,
-) -> Result<String> {
-    fetch_npm_version(channel, npm_registry).await
+pub(crate) fn gh_download_base() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(v) = std::env::var("QIDI_UPDATE_TEST_GH_DOWNLOAD_BASE") {
+        let v = v.trim().trim_end_matches('/');
+        if !v.is_empty() {
+            return v.to_string();
+        }
+    }
+    GH_DOWNLOAD_BASE.to_string()
 }
 
-async fn fetch_npm_tag(tag: &str, npm_registry: Option<&str>) -> Result<String> {
-    let pkg_spec = if tag == "latest" {
-        NPM_PACKAGE.to_string()
-    } else {
-        format!("{}@{}", NPM_PACKAGE, tag)
-    };
-    let mut args = vec!["view", &pkg_spec, "version", "--json"];
-    let registry_flag;
-    if let Some(registry) = npm_registry {
-        registry_flag = format!("--registry={}", registry);
-        args.push(&registry_flag);
-    }
-    let mut cmd = Command::new("npm");
-    cmd.args(&args).stdin(std::process::Stdio::null());
-    cf_tools::util::detach_command(&mut cmd);
-    cmd.envs(cf_tools::util::pager_env());
-    let output = cmd.output().await?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("npm view @{} failed: {}", tag, stderr.trim());
-    }
-
-    let stdout = String::from_utf8(output.stdout)?;
-    let value: Value = serde_json::from_str(stdout.trim())?;
-    match value {
-        Value::String(version) => Ok(version),
-        Value::Array(values) => values
-            .iter()
-            .rev()
-            .find_map(|entry| entry.as_str().map(|item| item.to_string()))
-            .ok_or_else(|| anyhow::anyhow!("npm view @{} returned empty version list", tag)),
-        _ => anyhow::bail!("npm view @{} returned unexpected JSON", tag),
-    }
-}
-
-/// Fetch the latest version from GitHub Releases using `gh release list`.
-/// For alpha channel, fetches both pre-release and stable-only, returns the
-/// semver-greater — `gh release list --limit 1` orders by publication date,
-/// not semver, so we need both to guarantee correctness.
-#[doc(hidden)]
-pub async fn fetch_gh_release_version(channel: &str) -> Result<String> {
-    if channel == "alpha" {
-        let (with_pre, stable_only) = tokio::try_join!(
-            fetch_gh_release_latest(false),
-            fetch_gh_release_latest(true),
-        )?;
-        return semver_max(&with_pre, &stable_only);
-    }
-    fetch_gh_release_latest(true).await
-}
-
-async fn fetch_gh_release_latest(exclude_pre: bool) -> Result<String> {
-    let mut args = vec![
-        "release",
-        "list",
-        "--repo",
+pub(crate) fn gh_releases_api_url(api_base: &str, suffix: &str) -> String {
+    format!(
+        "{}/repos/{}/releases{}",
+        api_base.trim_end_matches('/'),
         GH_RELEASE_REPO,
-        "--limit",
-        "1",
-        "--exclude-drafts",
-        "--json",
-        "tagName",
-        "--jq",
-        ".[0].tagName",
-    ];
-    if exclude_pre {
-        args.push("--exclude-pre-releases");
-    }
-    let mut cmd = Command::new("gh");
-    cmd.args(&args).stdin(std::process::Stdio::null());
-    cf_tools::util::detach_command(&mut cmd);
-    cmd.envs(cf_tools::util::pager_env());
-    let output = cmd.output().await?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("gh release list failed: {}", stderr.trim());
-    }
-
-    let tag = String::from_utf8(output.stdout)?.trim().to_string();
-    // Tags are formatted as "v0.1.141", strip the leading "v"
-    let version = tag.strip_prefix('v').unwrap_or(&tag).to_string();
-    if version.is_empty() {
-        anyhow::bail!("No releases found in {}", GH_RELEASE_REPO);
-    }
-    Ok(version)
+        suffix
+    )
 }
 
-/// Fetch the latest version from a public CLI channel pointer.
-///
-/// Reads `{base}/{channel}` which contains a plain-text semver string
-/// (e.g. `0.1.181`). No auth required — the upstream bucket is public.
-///
-/// For the alpha channel, fetches both `alpha` and `stable` pointers and
-/// returns the semver-greater, matching the behavior of the npm and
-/// gh-release paths.
-///
-/// Tries each base URL in [`CLI_BASE_URLS`] in order and stops at the first
-/// success. Each individual base also retries up to 3 times with exponential
-/// backoff (1s, 2s, 4s) on transient failures before falling through to the
-/// next base.
-pub(crate) async fn fetch_gcs_version(channel: &str) -> Result<String> {
-    let mut last_err: Option<anyhow::Error> = None;
-    for (i, base) in CLI_BASE_URLS.iter().enumerate() {
-        match fetch_gcs_version_from_base(channel, base).await {
-            Ok(v) => return Ok(v),
-            Err(e) => {
-                if i + 1 < CLI_BASE_URLS.len() {
-                    tracing::warn!(
-                        "channel pointer fetch from {} failed ({:#}); trying next base URL",
-                        base,
-                        e
-                    );
-                }
-                last_err = Some(e);
-            }
-        }
-    }
-    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("no CLI base URLs configured")))
+pub(crate) fn gh_release_asset_url(download_base: &str, version: &str, asset: &str) -> String {
+    format!(
+        "{}/{}/releases/download/v{}/{}",
+        download_base.trim_end_matches('/'),
+        GH_RELEASE_REPO,
+        version,
+        asset
+    )
 }
 
-/// Test-only entry point: same as [`fetch_gcs_version`] but reads from
-/// `base_url` instead of the hardcoded GCS bucket.
-#[doc(hidden)]
-pub async fn fetch_gcs_version_from_base(channel: &str, base_url: &str) -> Result<String> {
-    if channel == "alpha" {
-        let (alpha_v, stable_v) = tokio::try_join!(
-            fetch_gcs_channel_pointer("alpha", base_url),
-            fetch_gcs_channel_pointer("stable", base_url),
-        )?;
-        return semver_max(&alpha_v, &stable_v);
-    }
-    fetch_gcs_channel_pointer(channel, base_url).await
-}
-
-async fn fetch_gcs_channel_pointer(channel: &str, base_url: &str) -> Result<String> {
-    let url = format!("{}/{}", base_url, channel);
-    let client = reqwest::Client::builder()
+fn update_http_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
-        .build()?;
+        .user_agent(UPDATE_USER_AGENT)
+        .build()
+        .map_err(|e| anyhow::anyhow!("failed to build GitHub HTTP client: {e}"))
+}
 
-    let max_retries: u32 = 3;
-    let mut last_err = None;
-    for attempt in 0..=max_retries {
-        if attempt > 0 {
-            tokio::time::sleep(Duration::from_secs(1 << (attempt - 1))).await;
-        }
-        let resp = match client.get(&url).send().await {
-            Ok(r) => r,
-            Err(e) => {
-                last_err = Some(anyhow::anyhow!(
-                    "GCS channel pointer fetch failed for {}: {:#}",
-                    url,
-                    e
-                ));
-                continue;
-            }
-        };
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            last_err = Some(anyhow::anyhow!(
-                "GCS channel pointer fetch failed: HTTP {} for {}: {}",
-                status,
-                url,
-                body.chars().take(200).collect::<String>().trim()
-            ));
+#[derive(Debug, Deserialize)]
+struct GhRelease {
+    tag_name: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+}
+
+fn version_from_tag(tag: &str) -> Result<String> {
+    let trimmed = tag.trim();
+    let version = trimmed.strip_prefix('v').unwrap_or(trimmed);
+    if version.is_empty() {
+        anyhow::bail!("GitHub release tag is empty");
+    }
+    semver::Version::parse(version)
+        .map_err(|e| anyhow::anyhow!("invalid semver in GitHub release tag '{}': {e}", trimmed))?;
+    Ok(version.to_string())
+}
+
+async fn get_github_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T> {
+    let resp = update_http_client()?
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .with_context(|| format!("GitHub releases request failed for {url}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        anyhow::bail!(
+            "GitHub releases request failed: HTTP {} for {}: {}",
+            status,
+            url,
+            body.chars().take(200).collect::<String>().trim()
+        );
+    }
+    resp.json::<T>()
+        .await
+        .map_err(|e| anyhow::anyhow!("GitHub releases response for {url} was not valid JSON: {e}"))
+}
+
+pub async fn fetch_gh_release_version(channel: &str) -> Result<String> {
+    fetch_gh_release_version_from_base(channel, &gh_api_base()).await
+}
+
+#[doc(hidden)]
+pub async fn fetch_gh_release_version_from_base(channel: &str, api_base: &str) -> Result<String> {
+    if channel == "alpha" {
+        fetch_gh_alpha_from_base(api_base).await
+    } else {
+        fetch_gh_latest_stable_from_base(api_base).await
+    }
+}
+
+async fn fetch_gh_latest_stable_from_base(api_base: &str) -> Result<String> {
+    let url = gh_releases_api_url(api_base, "/latest");
+    let release: GhRelease = get_github_json(&url).await?;
+    let tag = release
+        .tag_name
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("GitHub release at {url} has no tag_name"))?;
+    version_from_tag(tag)
+}
+
+async fn fetch_gh_alpha_from_base(api_base: &str) -> Result<String> {
+    let url = gh_releases_api_url(api_base, "?per_page=30");
+    let releases: Vec<GhRelease> = get_github_json(&url).await?;
+    let (mut latest_pre, mut latest_stable): (Option<semver::Version>, Option<semver::Version>) =
+        (None, None);
+    for rel in releases {
+        if rel.draft {
             continue;
         }
-        match resp.text().await {
-            Ok(body) => {
-                let version = body.trim().to_string();
-                if version.is_empty() {
-                    last_err = Some(anyhow::anyhow!(
-                        "empty {} channel pointer at {}",
-                        channel,
-                        url
-                    ));
-                    continue;
-                }
-                if semver::Version::parse(&version).is_err() {
-                    anyhow::bail!(
-                        "invalid semver in {} channel pointer: '{}'",
-                        channel,
-                        version
-                    );
-                }
-                return Ok(version);
-            }
-            Err(e) => {
-                last_err = Some(anyhow::anyhow!(
-                    "GCS channel pointer body read failed for {}: {:#}",
-                    url,
-                    e
-                ));
-                continue;
-            }
+        let Some(tag) = rel.tag_name.as_deref() else {
+            continue;
+        };
+        let Ok(version) = version_from_tag(tag) else {
+            continue;
+        };
+        let Ok(parsed) = semver::Version::parse(&version) else {
+            continue;
+        };
+        let slot = if rel.prerelease || !parsed.pre.is_empty() {
+            &mut latest_pre
+        } else {
+            &mut latest_stable
+        };
+        if slot.as_ref().map_or(true, |cur| parsed > *cur) {
+            *slot = Some(parsed);
         }
     }
-    Err(last_err.unwrap())
+    match (latest_pre, latest_stable) {
+        (Some(pre), Some(stable)) => semver_max(&pre.to_string(), &stable.to_string()),
+        (Some(pre), None) => Ok(pre.to_string()),
+        (None, Some(stable)) => Ok(stable.to_string()),
+        (None, None) => anyhow::bail!("No releases found in {}", GH_RELEASE_REPO),
+    }
 }
 
 /// Fetch the latest version for the given installer type without writing the
@@ -344,9 +253,8 @@ async fn fetch_gcs_channel_pointer(channel: &str, base_url: &str) -> Result<Stri
 /// when no update is needed).
 pub async fn fetch_latest_version(installer: &str, config: &UpdateConfig) -> Result<String> {
     match installer {
-        "npm" => fetch_npm_version(&config.channel, config.npm_registry.as_deref()).await,
-        "gh-release" => fetch_gh_release_version(&config.channel).await,
-        _ => fetch_gcs_version(&config.channel).await,
+        "npm" => Err(npm_unsupported_error()),
+        _ => fetch_gh_release_version(&config.channel).await,
     }
 }
 
@@ -393,7 +301,7 @@ pub async fn write_version_cache(version: &str, stable_version: Option<&str>) {
 ///
 /// - `"npm"` — uses `npm view` against the public registry.
 /// - `"internal"` — reads the channel pointer from the public GCS bucket.
-/// - `"gh-release"` — uses `gh release list` against GitHub Releases.
+/// - `"gh-release"` — uses the GitHub Releases HTTP API.
 pub async fn get_latest_version(installer: &str, config: &UpdateConfig) -> Result<String> {
     let version = fetch_latest_version(installer, config).await?;
     let stable_ptr = try_fetch_stable_pointer().await;
@@ -476,29 +384,14 @@ pub(crate) fn version_from_versioned_binary_name(name: &str, bin_prefix: &str) -
     Some(ver_str)
 }
 
-/// Fetch the stable channel pointer for caching alongside the version.
-///
-/// Tries each base URL in [`CLI_BASE_URLS`] and returns the first success.
-/// Best-effort: returns `None` on any failure (the caller will simply omit
-/// the stable pointer from the cache, and `channel_label()` will return `""`
-/// until the next successful fetch).
-///
-/// The entire operation is capped at 500 ms. The stable pointer is only used
-/// to derive the `[alpha]`/`[stable]` channel label — it is never required
-/// for correctness. On slow or unreachable networks the timeout fires and we
-/// return `None`; the label will populate on the next successful TTL check
-/// (~30 min). This keeps startup and post-install paths fast.
 pub(crate) async fn try_fetch_stable_pointer() -> Option<String> {
-    tokio::time::timeout(Duration::from_millis(500), async {
-        for base in CLI_BASE_URLS {
-            if let Ok(v) = fetch_gcs_channel_pointer("stable", base).await {
-                return Some(v);
-            }
-        }
-        None
-    })
+    tokio::time::timeout(
+        Duration::from_millis(500),
+        fetch_gh_release_version("stable"),
+    )
     .await
-    .unwrap_or(None)
+    .ok()
+    .and_then(|r| r.ok())
 }
 
 /// Read the cached stable version from `~/.qidi/version.json` (sync, for display).

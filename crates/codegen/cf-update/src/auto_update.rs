@@ -26,21 +26,26 @@ pub enum UpdateRunMode {
 const PROMPT_UPDATE_NOW: &str = "Update now? [Y/n/d]";
 const MSG_AUTO_UPDATE_BACKGROUND: &str = "Auto-update running in background.";
 const MSG_RUN_UPDATE_MANUAL: &str = "Run `qidi update` to get the latest version.";
-/// Manual-install one-liner for this platform's bootstrap installer.
+/// Manual-install release page for this platform.
 fn manual_install_cmd() -> &'static str {
-    if cfg!(windows) {
-        "irm https://x.ai/cli/install.ps1 | iex"
-    } else {
-        "curl -fsSL https://x.ai/cli/install.sh | bash"
-    }
+    "https://github.com/qidiai/qidicode/releases/latest"
 }
 
 /// Build a reinstall hint for a known installer type.
 fn reinstall_hint(installer: &str) -> String {
-    match installer {
-        "npm" => "Please reinstall via npm:\n  npm i -g @xai-official/grok".to_string(),
-        "gh-release" => "Please reinstall via GitHub Releases:\n  gh release download --repo xai-org-shared/cf-tools --pattern 'grok-*' --output grok && chmod +x grok".to_string(),
-        _ => format!("Please reinstall via:\n  {}", manual_install_cmd()),
+    if installer == "npm" {
+        format!(
+            "npm installation is no longer supported.
+Please reinstall via GitHub Releases:
+  {}",
+            manual_install_cmd()
+        )
+    } else {
+        format!(
+            "Please reinstall via GitHub Releases:
+  {}",
+            manual_install_cmd()
+        )
     }
 }
 
@@ -656,7 +661,7 @@ pub fn restart_grok() -> Result<()> {
     }
     cmd.env_clear();
     cmd.envs(std::env::vars_os().filter(|(k, _)| k != "QIDI_AUTO_UPDATE"));
-    eprintln!("Restarting Grok...");
+    eprintln!("Restarting QIDI Code...");
 
     // Use exec on Unix to replace the current process, avoiding stdio issues
     // when the parent exits. On Windows, fall back to spawn + exit.
@@ -689,13 +694,10 @@ pub async fn run_install_script(
     update_config: &UpdateConfig,
 ) -> Result<()> {
     let result = match installer {
-        "npm" => install_npm(
-            target,
-            &update_config.channel,
-            update_config.npm_registry.as_deref(),
-        ),
-        "gh-release" => install_gh_release(target).await,
-        _ => install_internal(target, update_config).await,
+        "npm" => Err(crate::version::npm_unsupported_error()),
+        // "gh-release", legacy "internal", and unset old configs all use the
+        // GitHub Releases HTTP + Ed25519 installer.
+        _ => install_gh_release(target, &update_config.channel).await,
     };
     if result.is_ok() {
         remove_stale_models_cache().await;
@@ -755,6 +757,25 @@ const DOWNLOAD_REQUEST_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 /// lock-free residual race) and within one process — so no racer can ever
 /// rename another's half-written temp file into place. Leftovers older than
 /// [`STALE_TMP_AGE`] are swept by `cleanup_old_downloads`.
+/// Removes an in-flight temp download file on drop unless it was renamed away.
+struct TmpCleanup {
+    path: std::path::PathBuf,
+}
+
+impl TmpCleanup {
+    fn new(path: &std::path::Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+        }
+    }
+}
+
+impl Drop for TmpCleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 fn tmp_download_path(dest: &std::path::Path) -> std::path::PathBuf {
     unique_temp_sibling(dest, "tmp")
 }
@@ -809,6 +830,7 @@ async fn try_parallel_download(
 ) -> Result<()> {
     let client = reqwest::Client::builder()
         .timeout(DOWNLOAD_REQUEST_TIMEOUT)
+        .user_agent(crate::version::UPDATE_USER_AGENT)
         .build()?;
 
     let head = client.head(url).send().await?;
@@ -845,6 +867,7 @@ async fn try_parallel_download(
     };
 
     let tmp = tmp_download_path(dest);
+    let _tmp_cleanup = TmpCleanup::new(&tmp);
     // Pre-allocate so each task can seek+write to its own range concurrently.
     // One blocking-pool hop instead of two per tokio::fs call.
     let tmp_for_alloc = tmp.clone();
@@ -947,6 +970,7 @@ pub async fn download_with_progress(url: &str, dest: &std::path::Path) -> Result
 
     let client = reqwest::Client::builder()
         .timeout(DOWNLOAD_REQUEST_TIMEOUT)
+        .user_agent(crate::version::UPDATE_USER_AGENT)
         .build()?;
     let resp = client.get(url).send().await?;
 
@@ -978,6 +1002,7 @@ pub async fn download_with_progress(url: &str, dest: &std::path::Path) -> Result
 
     // Stream to a temp file, then rename atomically
     let tmp = tmp_download_path(dest);
+    let _tmp_cleanup = TmpCleanup::new(&tmp);
     let mut file = tokio::fs::File::create(&tmp).await?;
     let mut stream = resp.bytes_stream();
 
@@ -1007,6 +1032,7 @@ pub async fn download_silent(url: &str, dest: &std::path::Path) -> Result<()> {
 
     let client = reqwest::Client::builder()
         .timeout(DOWNLOAD_REQUEST_TIMEOUT)
+        .user_agent(crate::version::UPDATE_USER_AGENT)
         .build()?;
     let resp = client.get(url).send().await?;
 
@@ -1015,6 +1041,7 @@ pub async fn download_silent(url: &str, dest: &std::path::Path) -> Result<()> {
     }
 
     let tmp = tmp_download_path(dest);
+    let _tmp_cleanup = TmpCleanup::new(&tmp);
     let mut file = tokio::fs::File::create(&tmp).await?;
     let mut stream = resp.bytes_stream();
 
@@ -1057,75 +1084,34 @@ async fn remove_stale_pager(bin_dir: &std::path::Path) {
     }
 }
 
-/// Fetch a CLI object from GCS. On Windows the public bucket may use a `.exe`
-/// suffix; try that first, then the extensionless name used on macOS/Linux.
-async fn download_cli_artifact_from_gcs(
-    gcs_base_url: &str,
-    object_name: &str,
-    dest: &std::path::Path,
-    with_progress: bool,
-) -> Result<()> {
-    let base = gcs_base_url.trim_end_matches('/');
-    #[cfg(windows)]
-    {
-        let with_exe = format!("{}/{}.exe", base, object_name);
-        let r = if with_progress {
-            download_with_progress(&with_exe, dest).await
-        } else {
-            download_silent(&with_exe, dest).await
-        };
-        match r {
-            Ok(()) => return Ok(()),
-            Err(e) => tracing::debug!("{with_exe} not found, trying extensionless: {e}"),
-        }
-    }
-    let url = format!("{}/{}", base, object_name);
-    if with_progress {
-        download_with_progress(&url, dest).await
+/// Published asset name for the host platform (Windows adds `.exe`).
+fn release_asset_name(version: &str, platform: &str) -> String {
+    if cfg!(windows) {
+        format!("qidi-{version}-{platform}.exe")
     } else {
-        download_silent(&url, dest).await
+        format!("qidi-{version}-{platform}")
     }
 }
 
-async fn install_internal(target: Option<&str>, update_config: &UpdateConfig) -> Result<()> {
-    install_internal_from_bases(target, update_config, crate::version::CLI_BASE_URLS).await
-}
-
-/// Try the base-dependent install phase ([`download_verified_from_base`]:
-/// version resolution, download, smoke test) against each base URL in turn,
-/// falling through to the next on any failure. Used to keep installs working
-/// when the primary CDN endpoint (Cloudflare) is unreachable but the fallback
-/// (direct GCS) still resolves.
-///
-/// Download-phase side effects (download dir creation, binary fetch) are
-/// idempotent, so retrying with a different base after a partial failure is
-/// safe. Local activation ([`activate_verified_download`]: link swap,
-/// cleanup, config persist) runs once after the first successful download —
-/// its failures are not base-dependent, so they abort the install instead of
-/// triggering a pointless re-download from the next base.
-#[doc(hidden)]
-pub async fn install_internal_from_bases(
-    target: Option<&str>,
-    update_config: &UpdateConfig,
-    bases: &[&str],
-) -> Result<()> {
-    let mut last_err: Option<anyhow::Error> = None;
-    for (i, base) in bases.iter().enumerate() {
-        match download_verified_from_base(target, update_config, base).await {
-            Ok(download) => return activate_verified_download(&download).await,
-            Err(e) => {
-                if i + 1 < bases.len() {
-                    tracing::warn!(
-                        "install via {} failed ({:#}); trying next base URL",
-                        base,
-                        e
-                    );
-                }
-                last_err = Some(e);
+/// Remove a downloaded binary plus sidecar/temp siblings left by a failed attempt.
+async fn cleanup_artifact_files(binary_path: &std::path::Path) {
+    let _ = tokio::fs::remove_file(binary_path).await;
+    let Some(name) = binary_path.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let _ = tokio::fs::remove_file(binary_path.with_file_name(format!("{name}.sig"))).await;
+    if let Some(dir) = binary_path.parent()
+        && let Ok(mut entries) = tokio::fs::read_dir(dir).await
+    {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            if let Some(fname) = entry.file_name().to_str()
+                && fname.starts_with(name)
+                && fname.contains(".tmp")
+            {
+                let _ = tokio::fs::remove_file(entry.path()).await;
             }
         }
     }
-    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("no CLI base URLs to try")))
 }
 
 const SMOKE_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -1143,140 +1129,159 @@ async fn smoke_test_binary(binary_path: &std::path::Path) -> bool {
     }
 }
 
-/// Test-only entry point: same as [`install_internal`] but reads from
-/// `gcs_base_url` instead of the hardcoded GCS bucket. Persists installer
-/// config and writes to `~/.qidi/bin/`, so callers must isolate
-/// `QIDI_HOME`.
-#[doc(hidden)]
-pub async fn install_internal_from_base(
-    target: Option<&str>,
-    update_config: &UpdateConfig,
-    gcs_base_url: &str,
-) -> Result<()> {
-    let download = download_verified_from_base(target, update_config, gcs_base_url).await?;
-    activate_verified_download(&download).await
-}
-
-/// A downloaded and smoke-tested binary in `~/.qidi/downloads/`, not yet
-/// activated as the managed `qidi`.
 struct VerifiedDownload {
     version: String,
     binary_path: std::path::PathBuf,
 }
 
-/// Base-dependent install phase: resolve the version (per base when no
-/// target is pinned), download the binary, and smoke-test it. Failures here
-/// are worth retrying against another base URL.
-async fn download_verified_from_base(
+/// Resolve version, download the GitHub release asset + `.sig`, verify Ed25519
+/// signature, and smoke-test. Any failure removes partial downloads and leaves
+/// the previous version untouched.
+async fn download_verified_from_github(
     target: Option<&str>,
-    update_config: &UpdateConfig,
-    gcs_base_url: &str,
+    channel: &str,
+    api_base: &str,
+    download_base: &str,
 ) -> Result<VerifiedDownload> {
     let (os, arch) = detect_platform()?;
     let platform = format!("{}-{}", os, arch);
-
     let version = match target {
         Some(v) => {
             semver::Version::parse(v)
                 .map_err(|_| anyhow::anyhow!("invalid version format: '{}'", v))?;
             v.to_string()
         }
-        None => {
-            crate::version::fetch_gcs_version_from_base(&update_config.channel, gcs_base_url)
-                .await?
-        }
+        None => crate::version::fetch_gh_release_version_from_base(channel, api_base).await?,
     };
-
-    let grok_home = grok_home();
-    let download_dir = grok_home.join("downloads");
+    let home = grok_home();
+    let download_dir = home.join("downloads");
     tokio::fs::create_dir_all(&download_dir).await?;
-
-    let binary_name = format!("qidi-{}-{}", version, platform);
+    let binary_name = release_asset_name(&version, &platform);
     let binary_path = download_dir.join(&binary_name);
-
-    eprintln!("  Downloading qidi v{} ({})...", version, platform);
-
-    // Published already +x (see `publish_downloaded_artifact`).
-    download_cli_artifact_from_gcs(gcs_base_url, &binary_name, &binary_path, true).await?;
-
-    // B2: 供应链完整性校验——在 smoke-test 之前执行。
-    // 签名校验必须先于任何对下载二进制的执行，防止恶意二进制在 smoke-test
-    // 阶段即获得代码执行。
+    let asset_url = crate::version::gh_release_asset_url(download_base, &version, &binary_name);
+    eprintln!(
+        "  Downloading qidi v{} ({}) from GitHub Releases...",
+        version, platform
+    );
+    if let Err(e) = download_with_progress(&asset_url, &binary_path).await {
+        cleanup_artifact_files(&binary_path).await;
+        return Err(e).with_context(|| format!("downloading GitHub release asset {binary_name}"));
+    }
     if crate::signing::verification_active() {
-        verify_downloaded_signature(gcs_base_url, &binary_name, &binary_path).await?;
+        if let Err(e) = verify_downloaded_signature_gh(&asset_url, &binary_name, &binary_path).await
+        {
+            cleanup_artifact_files(&binary_path).await;
+            return Err(e);
+        }
     } else {
-        // Fail-closed: 无受信公钥时拒绝自更新，而非静默降级为仅 HTTPS + smoke-test。
-        let _ = tokio::fs::remove_file(&binary_path).await;
+        cleanup_artifact_files(&binary_path).await;
         anyhow::bail!(
-            "supply-chain integrity check failed: Ed25519 signature verification\n\
-             is INACTIVE (trusted_pubkey.bin is a placeholder). Self-update is\n\
-             refused to prevent installing untrusted binaries.\n\n\
-             To enable self-update:\n\
-             1. Ship a real 32-byte Ed25519 public key in\n\
-                crates/codegen/cf-update/trusted_pubkey.bin\n\
-             2. Publish a matching .sig sidecar alongside every release binary.\n\n\
-             Your current version is unchanged."
+            "supply-chain integrity check failed: Ed25519 signature verification is INACTIVE (trusted_pubkey.bin is a placeholder). Self-update is refused to prevent installing untrusted binaries. Your current version is unchanged."
         );
     }
-
-    // Smoke-test: run the binary after signature verification. A truncated or
-    // corrupt download is caught here and never becomes the active grok.
     if !smoke_test_binary(&binary_path).await {
-        let _ = tokio::fs::remove_file(&binary_path).await;
-        // No prefix: run_install_script's wrap adds "Auto-update failed:".
+        cleanup_artifact_files(&binary_path).await;
         anyhow::bail!(
-            "downloaded binary failed to run.\n\
-             Your current version is unchanged.\n\
-             To update manually: {}",
+            "downloaded binary failed to run.
+Your current version is unchanged.
+To update manually: {}",
             manual_install_cmd()
         );
     }
-
     Ok(VerifiedDownload {
         version,
         binary_path,
     })
 }
 
-/// B2: 下载 `<binary>.sig`（原始 Ed25519 detached signature）并对已下载的二进制
-/// 做完整性校验。校验失败时删除下载的二进制并返回 `Err`，调用方保留旧版本、
-/// 拒绝替换。仅在 [`crate::signing::verification_active`] 为真时被调用。
-async fn verify_downloaded_signature(
-    gcs_base_url: &str,
+async fn verify_downloaded_signature_gh(
+    asset_url: &str,
     binary_name: &str,
     binary_path: &std::path::Path,
 ) -> Result<()> {
-    let base = gcs_base_url.trim_end_matches('/');
     let sig_name = format!("{binary_name}.sig");
-    let sig_url = format!("{base}/{sig_name}");
+    let sig_url = format!("{asset_url}.sig");
     let sig_path = binary_path.with_file_name(&sig_name);
-
     download_silent(&sig_url, &sig_path)
         .await
         .with_context(|| format!("downloading signature sidecar {sig_name}"))?;
-
     let binary_bytes = tokio::fs::read(binary_path)
         .await
         .context("reading downloaded binary for signature verification")?;
     let sig_bytes = tokio::fs::read(&sig_path)
         .await
         .context("reading downloaded signature sidecar")?;
-    // sidecar 校验后即可删除，最佳努力清理。
     let _ = tokio::fs::remove_file(&sig_path).await;
-
     match crate::signing::verify_download(&binary_bytes, &sig_bytes) {
         Ok(()) => {
             tracing::info!("Ed25519 signature verified; proceeding with activation");
             Ok(())
         }
-        Err(e) => {
-            let _ = tokio::fs::remove_file(binary_path).await;
-            anyhow::bail!(
-                "signature verification failed for downloaded binary: {e}. \
-                 Old version preserved."
-            );
+        Err(e) => anyhow::bail!(
+            "signature verification failed for downloaded binary: {e}. Old version preserved."
+        ),
+    }
+}
+
+/// Download and install qidi from GitHub Releases using HTTP (no `gh` CLI).
+async fn install_gh_release(target: Option<&str>, channel: &str) -> Result<()> {
+    let api_base = crate::version::gh_api_base();
+    let download_base = crate::version::gh_download_base();
+    let download =
+        download_verified_from_github(target, channel, &api_base, &download_base).await?;
+    activate_verified_download(&download).await
+}
+
+/// Test seam: GitHub installer against explicit API/download origins.
+#[doc(hidden)]
+pub async fn install_gh_release_from_base(
+    target: Option<&str>,
+    channel: &str,
+    api_base: &str,
+    download_base: &str,
+) -> Result<()> {
+    let download = download_verified_from_github(target, channel, api_base, download_base).await?;
+    activate_verified_download(&download).await
+}
+
+/// Test seam (legacy name): tries each base (used as both API and download
+/// origin) in order, falling through on download/verification failure. Local
+/// activation failure aborts immediately (never re-downloads).
+#[doc(hidden)]
+pub async fn install_internal_from_bases(
+    target: Option<&str>,
+    update_config: &UpdateConfig,
+    bases: &[&str],
+) -> Result<()> {
+    let mut last_err: Option<anyhow::Error> = None;
+    for (i, base) in bases.iter().enumerate() {
+        match download_verified_from_github(target, &update_config.channel, base, base).await {
+            Ok(download) => return activate_verified_download(&download).await,
+            Err(e) => {
+                if i + 1 < bases.len() {
+                    tracing::warn!(
+                        "install via {} failed ({:#}); trying next base URL",
+                        base,
+                        e
+                    );
+                }
+                last_err = Some(e);
+            }
         }
     }
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("no GitHub release base URLs to try")))
+}
+
+/// Test seam (legacy name): install from an explicit GitHub origin.
+#[doc(hidden)]
+pub async fn install_internal_from_base(
+    target: Option<&str>,
+    update_config: &UpdateConfig,
+    base: &str,
+) -> Result<()> {
+    let download =
+        download_verified_from_github(target, &update_config.channel, base, base).await?;
+    activate_verified_download(&download).await
 }
 
 /// Local activation phase: swap the managed bin links to the downloaded
@@ -1299,9 +1304,9 @@ async fn activate_verified_download(download: &VerifiedDownload) -> Result<()> {
     cleanup_old_downloads(&download_dir, "qidi", &download.version).await;
     cleanup_old_downloads(&download_dir, "grok-pager", &download.version).await;
 
-    // Persist installer to config.toml so future runs auto-detect internal.
+    // Persist installer to config.toml so future runs auto-detect gh-release.
     let _ = config::update_config(|st| {
-        st.cli.installer = Some("internal".to_string());
+        st.cli.installer = Some("gh-release".to_string());
     })
     .await;
 
@@ -1325,9 +1330,9 @@ async fn regenerate_completions(binary: &std::path::Path, grok_home: &std::path:
     let user_home = std::env::home_dir().unwrap_or_default();
 
     let completions: &[(&str, std::path::PathBuf)] = &[
-        ("bash", grok_home.join("completions/bash/grok.bash")),
-        ("zsh", grok_home.join("completions/zsh/_grok")),
-        ("fish", user_home.join(".config/fish/completions/grok.fish")),
+        ("bash", grok_home.join("completions/bash/qidi.bash")),
+        ("zsh", grok_home.join("completions/zsh/_qidi")),
+        ("fish", user_home.join(".config/fish/completions/qidi.fish")),
     ];
 
     for (shell, dest) in completions {
@@ -1888,139 +1893,7 @@ async fn cleanup_old_downloads(dir: &std::path::Path, bin_prefix: &str, current_
     }
 }
 
-/// Download a single asset from a GitHub release via `gh release download`.
-async fn gh_release_download(tag: &str, pattern: &str, dest: &std::path::Path) -> Result<()> {
-    let pb = ProgressBar::new_spinner();
-    pb.set_style(
-        ProgressStyle::default_spinner()
-            .template("  {spinner:.cyan} Downloading from GitHub Releases...")
-            .unwrap(),
-    );
-    pb.enable_steady_tick(Duration::from_millis(100));
-
-    let mut cmd = tokio::process::Command::new("gh");
-    cmd.args([
-        "release",
-        "download",
-        tag,
-        "--repo",
-        crate::version::GH_RELEASE_REPO,
-        "--pattern",
-        pattern,
-        "--output",
-        &dest.to_string_lossy(),
-        "--clobber",
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::piped());
-    cf_tools::util::detach_command(&mut cmd);
-    cmd.envs(cf_tools::util::pager_env());
-    let output = cmd.output().await?;
-
-    pb.finish_and_clear();
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!(
-            "gh release download failed for {} tag {} from {}: {}",
-            pattern,
-            tag,
-            crate::version::GH_RELEASE_REPO,
-            stderr.trim()
-        );
-    }
-    Ok(())
-}
-
-/// Download and install qidi from GitHub Releases (xai-org-shared/cf-tools).
-///
-/// Uses `gh release download` to fetch the binary matching the current platform.
-/// This works anywhere the `gh` CLI is authenticated, without needing npm or
-/// internal network access.
-async fn install_gh_release(target: Option<&str>) -> Result<()> {
-    let (os, arch) = detect_platform()?;
-    let platform = format!("{}-{}", os, arch);
-
-    let version = match target {
-        Some(v) => v.to_string(),
-        None => crate::version::fetch_gh_release_version("stable").await?,
-    };
-
-    let grok_home = grok_home();
-    let download_dir = grok_home.join("downloads");
-    let bin_dir = grok_home.join("bin");
-    tokio::fs::create_dir_all(&download_dir).await?;
-    tokio::fs::create_dir_all(&bin_dir).await?;
-
-    let binary_name = format!("qidi-{}-{}", version, platform);
-    let binary_path = download_dir.join(&binary_name);
-    let tag = format!("v{}", version);
-
-    eprintln!(
-        "  Downloading qidi v{} ({}) from GitHub Releases...",
-        version, platform
-    );
-
-    gh_release_download(&tag, &binary_name, &binary_path).await?;
-
-    // chmod +x
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        tokio::fs::set_permissions(&binary_path, std::fs::Permissions::from_mode(0o755)).await?;
-    }
-
-    // Atomic swap of ~/.qidi/bin/qidi -> downloaded binary.
-    swap_managed_bin_links(&binary_path, &bin_dir).await?;
-
-    // Update grok-latest -> versioned binary so any existing symlinks that route
-    // through it (e.g. /usr/local/bin/grok -> ~/.qidi/downloads/grok-latest)
-    // resolve to the newly installed version.
-    #[cfg(unix)]
-    {
-        let latest_path = download_dir.join("grok-latest");
-        let rel_target = relative_symlink_target(&binary_path, &latest_path);
-        if let Err(e) = atomic_symlink_swap(&rel_target, &latest_path).await {
-            tracing::warn!("Failed to update grok-latest symlink: {e}");
-        }
-    }
-
-    // Also update /usr/local/bin/{qidi,grok} if either points directly into
-    // ~/.qidi/downloads/ (legacy layout — skips the grok-latest indirection).
-    // `grok` stays here only so an existing system link keeps resolving; no
-    // new `agent` entry is created or refreshed. Permission errors ignored.
-    #[cfg(unix)]
-    for name in ["qidi", "grok"] {
-        let system_link = std::path::PathBuf::from(format!("/usr/local/bin/{name}"));
-        if let Ok(existing_target) = tokio::fs::read_link(&system_link).await {
-            let target_str = existing_target.to_string_lossy();
-            if target_str.contains(".qidi/downloads/") && !target_str.ends_with("grok-latest") {
-                // Try to update; ignore permission errors
-                let _ = atomic_symlink_swap(&binary_path, &system_link).await;
-            }
-        }
-    }
-
-    remove_stale_pager(&bin_dir).await;
-
-    eprintln!();
-
-    // Clean up old versioned binaries (keeps current + 1 previous).
-    cleanup_old_downloads(&download_dir, "qidi", &version).await;
-    cleanup_old_downloads(&download_dir, "grok-pager", &version).await;
-
-    // Persist installer to config.toml so future runs auto-detect gh-release.
-    let _ = config::update_config(|st| {
-        st.cli.installer = Some("gh-release".to_string());
-    })
-    .await;
-
-    Ok(())
-}
-
 /// Creates a temporary .npmrc file with the NPM token if present.
-/// Returns the path to the created file, or None if no token was set.
 fn create_temp_npmrc(npm_registry: Option<&str>) -> Result<Option<std::path::PathBuf>> {
     if let Ok(token) = std::env::var("NPM_TOKEN") {
         let token = token.trim();
@@ -2035,8 +1908,14 @@ fn create_temp_npmrc(npm_registry: Option<&str>) -> Result<Option<std::path::Pat
                     format!("{}{}{}", host, port_suffix, u.path().trim_end_matches('/'))
                 })
                 .unwrap_or_else(|| "registry.npmjs.org".to_string());
-            let npmrc_content = format!("//{}/:_authToken={}\n", registry_host, token);
-            std::fs::write(&npmrc_path, npmrc_content)?;
+            std::fs::write(
+                &npmrc_path,
+                format!(
+                    "//{}/:_authToken={}
+",
+                    registry_host, token
+                ),
+            )?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -2046,126 +1925,6 @@ fn create_temp_npmrc(npm_registry: Option<&str>) -> Result<Option<std::path::Pat
         }
     }
     Ok(None)
-}
-
-/// Check if other grok processes are running (macOS only).
-///
-/// On macOS, `npm i -g` replaces the vendored binary in node_modules in-place.
-/// Any grok process running from that vendored path will be SIGKILL'd by the
-/// kernel because macOS (Apple Silicon in particular) can no longer verify
-/// the code signature of the mmap'd executable pages once the backing file
-/// inode is unlinked.
-///
-/// While our postinstall.js now uses versioned binaries under ~/.qidi/bin/
-/// (so processes launched from there are safe), older installations or npx
-/// invocations may still be running the vendored binary directly.
-#[cfg(target_os = "macos")]
-fn warn_if_other_grok_processes_running() {
-    let my_pid = std::process::id().to_string();
-    let mut cmd = Command::new("pgrep");
-    cmd.args(["-f", "grok"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    cf_tools::util::detach_std_command(&mut cmd);
-    if let Ok(output) = cmd.output() {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let other_pids: Vec<&str> = stdout
-            .lines()
-            .map(|l| l.trim())
-            .filter(|pid| !pid.is_empty() && *pid != my_pid)
-            .collect();
-        if !other_pids.is_empty() {
-            eprintln!(
-                "  ⚠ Warning: {} other grok process(es) detected.",
-                other_pids.len()
-            );
-            eprintln!("    Processes running from the npm vendored binary path may be");
-            eprintln!("    killed by macOS when npm replaces the package files.");
-            eprintln!("    Consider closing other qidi sessions before updating.");
-            eprintln!();
-        }
-    }
-}
-
-/// Test-only entry point: invokes the private [`install_npm`] for tests
-/// that swap in a fake `npm` via PATH.
-#[doc(hidden)]
-pub fn install_npm_for_test(
-    target: Option<&str>,
-    channel: &str,
-    npm_registry: Option<&str>,
-) -> Result<()> {
-    install_npm(target, channel, npm_registry)
-}
-
-fn install_npm(target: Option<&str>, channel: &str, npm_registry: Option<&str>) -> Result<()> {
-    // Warn on macOS about potential impact on other running processes.
-    #[cfg(target_os = "macos")]
-    warn_if_other_grok_processes_running();
-
-    let version_arg = match target {
-        Some(ver) => format!("@xai-official/grok@{ver}"),
-        None => {
-            // All current callers resolve the version via get_latest_version
-            // (which applies max(stable, alpha) for the alpha channel) before
-            // reaching here.  Falling back to a raw dist-tag would bypass that
-            // logic, so warn loudly if this path is ever hit.
-            tracing::warn!(
-                channel,
-                "install_npm called without a resolved version, falling back to dist-tag"
-            );
-            format!(
-                "@xai-official/grok@{}",
-                if channel == "alpha" {
-                    "alpha"
-                } else {
-                    "latest"
-                }
-            )
-        }
-    };
-
-    let pb = ProgressBar::new_spinner();
-    pb.set_style(
-        ProgressStyle::default_spinner()
-            .template("  {spinner:.cyan} Installing via npm...")
-            .unwrap(),
-    );
-    pb.enable_steady_tick(Duration::from_millis(100));
-
-    let mut cmd = Command::new("npm");
-    cmd.args(["i", "-g", &version_arg]);
-    if let Some(registry) = npm_registry {
-        cmd.arg(format!("--registry={}", registry));
-    }
-
-    // Use a temporary .npmrc to avoid exposing the token in process lists or shell history.
-    let temp_npmrc = create_temp_npmrc(npm_registry)?;
-    if let Some(ref npmrc_path) = temp_npmrc {
-        cmd.arg(format!("--userconfig={}", npmrc_path.display()));
-    }
-
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        // inherit, not piped — same rationale as run_update_subcommand.
-        .stderr(Stdio::inherit());
-    cf_tools::util::detach_std_command(&mut cmd);
-    let status = cmd.status()?;
-
-    if let Some(path) = temp_npmrc
-        && let Err(e) = std::fs::remove_file(&path)
-    {
-        tracing::warn!("Failed to remove temp .npmrc file: {}", e);
-    }
-
-    pb.finish_and_clear();
-
-    if !status.success() {
-        anyhow::bail!("npm install failed. Please try again.");
-    }
-    eprintln!();
-    Ok(())
 }
 
 pub async fn apply_channel_switch(channel_switch: Option<&str>, update_config: &mut UpdateConfig) {
@@ -2221,7 +1980,7 @@ pub async fn run_update(
             anyhow::bail!("{e}");
         }
         eprintln!(
-            "Installing Grok {} (current: {})...",
+            "Installing QIDI Code {} (current: {})...",
             version, current_version
         );
         eprintln!();
@@ -2234,8 +1993,8 @@ pub async fn run_update(
         {
             tracing::warn!("Failed to persist auto_update=false for pinned install: {e}");
         }
-        eprintln!("  ✓ grok v{} installed successfully!", version);
-        eprintln!("  Please restart Grok.");
+        eprintln!("  ✓ qidi v{} installed successfully!", version);
+        eprintln!("  Please restart QIDI Code.");
         return Ok(Some(version.to_string()));
     }
 
@@ -2332,12 +2091,15 @@ pub async fn run_update(
         .unwrap_or(true)
     {
         eprintln!(
-            "Forcing reinstall of Grok {} (already up to date)",
+            "Forcing reinstall of QIDI Code {} (already up to date)",
             effective_current
         );
         &effective_current
     } else {
-        eprintln!("Updating Grok {} → {}", effective_current, install_target);
+        eprintln!(
+            "Updating QIDI Code {} → {}",
+            effective_current, install_target
+        );
         &install_target
     };
 
@@ -2349,10 +2111,10 @@ pub async fn run_update(
     let stable_ptr = try_fetch_stable_pointer().await;
     write_version_cache(target_version, stable_ptr.as_deref()).await;
     refresh_deployment_config().await;
-    eprintln!("  ✓ grok v{} installed successfully!", target_version);
+    eprintln!("  ✓ qidi v{} installed successfully!", target_version);
 
     if !force && std::env::var_os("QIDI_AUTO_UPDATE").is_none() {
-        eprintln!("  Please restart Grok.");
+        eprintln!("  Please restart QIDI Code.");
     }
     Ok(Some(target_version.to_string()))
 }
@@ -3243,44 +3005,29 @@ mod tests {
     // ──────────────────────────────────────────────────────────────────────
 
     #[test]
-    fn test_reinstall_hint_npm_mentions_npm_command() {
+    fn test_reinstall_hint_npm_points_to_github_releases() {
         let hint = reinstall_hint("npm");
-        assert!(hint.contains("npm i -g"), "should suggest npm i -g: {hint}");
-        assert!(
-            hint.contains("@xai-official/grok"),
-            "should name the package: {hint}"
-        );
+        assert!(hint.contains("no longer supported"), "hint: {hint}");
+        assert!(hint.contains("github.com/qidiai/qidicode"), "hint: {hint}");
     }
 
     #[test]
-    fn test_reinstall_hint_gh_release_mentions_gh_command() {
+    fn test_reinstall_hint_gh_release_points_to_github_releases() {
         let hint = reinstall_hint("gh-release");
+        assert!(hint.contains("GitHub Releases"), "hint: {hint}");
         assert!(
-            hint.contains("gh release download"),
-            "should suggest gh release download: {hint}"
-        );
-        assert!(
-            hint.contains("xai-org-shared/cf-tools"),
-            "should name the repo: {hint}"
+            hint.contains("github.com/qidiai/qidicode/releases"),
+            "hint: {hint}"
         );
     }
 
     #[test]
-    fn test_reinstall_hint_internal_mentions_platform_installer() {
+    fn test_reinstall_hint_internal_points_to_github_releases() {
         let hint = reinstall_hint("internal");
-        if cfg!(windows) {
-            assert!(hint.contains("irm"), "should suggest irm install: {hint}");
-            assert!(
-                hint.contains("install.ps1"),
-                "should reference install.ps1: {hint}"
-            );
-        } else {
-            assert!(hint.contains("curl"), "should suggest curl install: {hint}");
-            assert!(
-                hint.contains("install.sh"),
-                "should reference install.sh: {hint}"
-            );
-        }
+        assert!(
+            hint.contains("github.com/qidiai/qidicode/releases"),
+            "hint: {hint}"
+        );
     }
 
     #[test]
