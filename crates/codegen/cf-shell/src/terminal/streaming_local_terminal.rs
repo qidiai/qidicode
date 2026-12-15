@@ -1462,17 +1462,13 @@ mod tests {
         pids
     }
 
-    /// Windows counterpart of [`pids_with_cmdline`], over the same MSYS `/proc`
-    /// (see its doc for why not `ps -W`).
+    /// Windows counterpart of [`pids_with_cmdline`] using CIM process
+    /// command lines instead of MSYS `/proc`.
     ///
-    /// The scan has to run *inside* Git Bash: MSYS `/proc` is a virtual mount
-    /// that only that shell resolves. Measured 2026-11-09, both attempts to
-    /// reach it from Rust directly fail — `read_dir("/proc")` yields nothing for
-    /// a Win32 process, and `cygpath -w /proc` does not map the virtual mount
-    /// (it echoes `/proc` back, so `read_dir` fails with `InvalidFilename`).
-    /// NULs never cross a command line either, so `CreateProcess` never sees
-    /// one. The needle is restricted to a plain tag so it cannot carry quoting
-    /// or a NUL into the query.
+    /// The test can run under PowerShell or Git Bash depending on the host
+    /// shell; querying `/proc` only works inside Git Bash, so use the
+    /// Windows-native process table for both. The query process itself is
+    /// excluded because its command line also contains the needle.
     #[cfg(windows)]
     fn pids_with_cmdline(needle: &str) -> Vec<u32> {
         debug_assert!(
@@ -1482,21 +1478,11 @@ mod tests {
                     .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
             "needle must be a plain tag, got {needle:?}"
         );
-        let bash = match cf_config::shell::detect_windows_shell() {
-            cf_config::shell::WindowsShell::GitBash(path) => path.clone(),
-            _ => return Vec::new(),
-        };
-        // Print the `<pid>/cmdline` wrapper only for matches; `-a` keeps the
-        // read binary-safe, and the wrapper is cut back to a pid in Rust.
-        let query = concat!(
-            "for d in /proc/[0-9]*/cmdline; do ",
-            "[ -f \"$d\" ] && grep -qaF -- '$NEEDLE' \"$d\" && printf '%s\\n' \"$d\"; ",
-            "done; true"
-        )
-        .replace("$NEEDLE", needle);
-        let output = match std::process::Command::new(&bash)
-            .arg("-c")
-            .arg(&query)
+        let query = format!(
+            "Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains('{needle}') -and $_.CommandLine -notlike '*Get-CimInstance Win32_Process*' }} | ForEach-Object {{ $_.ProcessId }}"
+        );
+        let output = match std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &query])
             .output()
         {
             Ok(output) => output,
@@ -1504,23 +1490,13 @@ mod tests {
         };
         String::from_utf8_lossy(&output.stdout)
             .lines()
-            .filter_map(|line| {
-                let path = line.trim();
-                let pid = path.strip_suffix("/cmdline")?.rsplit('/').next()?;
-                pid.parse::<u32>().ok()
-            })
+            .filter_map(|line| line.trim().parse::<u32>().ok())
             .filter(|pid| *pid != std::process::id())
             .collect()
     }
 
     /// Pids carrying `needle`, polled until at least one shows up or
     /// `deadline` elapses.
-    ///
-    /// The probe writes its start marker before the shell execs into the
-    /// foreground `sleep` that carries the tag, so a scan taken the instant the
-    /// marker appears can legitimately come back empty. Polling keeps that race
-    /// out of the test; an empty result still means the tag never became
-    /// visible, and the caller asserts on it rather than skipping the check.
     async fn wait_for_pids_with_cmdline(needle: &str, deadline: Duration) -> Vec<u32> {
         let until = tokio::time::Instant::now() + deadline;
         let mut pids = pids_with_cmdline(needle);
@@ -1531,11 +1507,8 @@ mod tests {
         pids
     }
 
-    /// How long [`test_kill_reaps_process_tree`] waits for the probe tag to
-    /// become visible in MSYS `/proc` after the start marker was written.
-    ///
-    /// Only the exec into the foreground `sleep` is left at that point, so this
-    /// is a margin for a slow host, not a work budget.
+    /// How long the kill test waits for the probe tag to appear after the
+    /// start marker was written.
     const PROBE_VISIBLE_DEADLINE: Duration = Duration::from_secs(5);
 
     /// Deadline for the probe to reach its start marker. Generous on purpose:
