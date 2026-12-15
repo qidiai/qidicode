@@ -1513,6 +1513,31 @@ mod tests {
             .collect()
     }
 
+    /// Pids carrying `needle`, polled until at least one shows up or
+    /// `deadline` elapses.
+    ///
+    /// The probe writes its start marker before the shell execs into the
+    /// foreground `sleep` that carries the tag, so a scan taken the instant the
+    /// marker appears can legitimately come back empty. Polling keeps that race
+    /// out of the test; an empty result still means the tag never became
+    /// visible, and the caller asserts on it rather than skipping the check.
+    async fn wait_for_pids_with_cmdline(needle: &str, deadline: Duration) -> Vec<u32> {
+        let until = tokio::time::Instant::now() + deadline;
+        let mut pids = pids_with_cmdline(needle);
+        while pids.is_empty() && tokio::time::Instant::now() < until {
+            tokio::time::sleep(PROBE_POLL_INTERVAL).await;
+            pids = pids_with_cmdline(needle);
+        }
+        pids
+    }
+
+    /// How long [`test_kill_reaps_process_tree`] waits for the probe tag to
+    /// become visible in MSYS `/proc` after the start marker was written.
+    ///
+    /// Only the exec into the foreground `sleep` is left at that point, so this
+    /// is a margin for a slow host, not a work budget.
+    const PROBE_VISIBLE_DEADLINE: Duration = Duration::from_secs(5);
+
     /// Deadline for the probe to reach its start marker. Generous on purpose:
     /// PowerShell has to boot a CLR runtime, Git Bash has to fork MSYS, and a
     /// cold-first-spawn host can take a couple of seconds for either.
@@ -2027,7 +2052,7 @@ mod tests {
                      not match the shell this host spawns commands into",
                     markers.0.display()
                 );
-                let before_kill = pids_with_cmdline(&needle);
+                let before_kill = wait_for_pids_with_cmdline(&needle, PROBE_VISIBLE_DEADLINE).await;
                 assert!(
                     !before_kill.is_empty(),
                     "feature string {needle:?} is not visible in MSYS /proc before \
