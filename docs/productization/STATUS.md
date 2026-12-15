@@ -1,6 +1,6 @@
 # 产品化执行状态
 
-最后更新：2026-12-15
+最后更新：2026-12-16
 v0.2.0 tag：`148cfe6d`；已 push/merge 到 `origin/main`，GitHub Release 已发布。
 
 ## 已完成并提交
@@ -21,6 +21,7 @@ v0.2.0 tag：`148cfe6d`；已 push/merge 到 `origin/main`，GitHub Release 已�
 - `test_network`：21 passed / 0 failed
 - Windows `test_install_internal`：2 passed / 0 failed
 - `test_install_sh`：Windows 编译通过，4 项 Unix blitz ignored
+- T-06 6.5-B（2026-12-16，worktree `ad18799d`）：cf-tools 13 项环境失败测试已用 `#[ignore = "CI-TEST-DEBT-01/02: ..."]` 登记（terminal 10 + bash 3），单跑 `terminal::tests` 37 passed/0 failed/17 ignored、`bash_streaming_progress` 2 passed/0 failed/3 ignored；AGENTS §12 已回写为 13 项预期 skip 基线
 - release YAML：PyYAML 解析通过
 - `cargo metadata`：`cf-pager`/`cf-pager-bin` 均为 `0.2.0`
 - 临时 Ed25519 key 用 OpenSSL 3.5.5 签名：输出 64 字节

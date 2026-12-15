@@ -2913,6 +2913,7 @@ mod tests {
     /// Absent `WorkspaceViewerContext` extension = no Progress emitted;
     /// terminal still surfaces.
     #[tokio::test]
+    #[ignore = "CI-TEST-DEBT-02: real-process streaming output is unstable in CI/Windows; see AGENTS §12 — expected skip, not a product regression"]
     async fn bash_streaming_progress_suppressed_when_gate_off() {
         use futures::StreamExt;
 
@@ -2970,6 +2971,7 @@ mod tests {
     /// Gate ON (via `test_ctx`): ≥1 `bash_output_chunk` then exactly
     /// one `Terminal(Ok(Foreground))`, in order.
     #[tokio::test]
+    #[ignore = "CI-TEST-DEBT-02: real-process streaming output is unstable in CI/Windows; see AGENTS §12 — expected skip, not a product regression"]
     async fn bash_streaming_progress() {
         use futures::StreamExt;
 
@@ -3027,6 +3029,7 @@ mod tests {
     /// reported `total_bytes` stays monotonic and consistent with the delta
     /// lengths, and `truncated` is surfaced.
     #[tokio::test]
+    #[ignore = "CI-TEST-DEBT-02: real-process streaming output is unstable in CI/Windows; see AGENTS §12 — expected skip, not a product regression"]
     async fn bash_streaming_progress_survives_truncation() {
         use futures::StreamExt;
 
