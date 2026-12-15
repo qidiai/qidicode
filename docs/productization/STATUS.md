@@ -1,7 +1,7 @@
 # 产品化执行状态
 
 最后更新：2026-12-15
-当前 HEAD：`aa18fddf`（release workflow + 0.2.0 版本 bump）
+当前 HEAD：`72031f45`（enterprise 迁移 + 状态文档）；当前分支 `feat/evo-1-5-evolution-management`，领先 `origin/main` 23 个提交，尚未 push/merge。
 
 ## 已完成并提交
 
@@ -12,6 +12,7 @@
 | public 安装脚本 | `b90b1948` | `install.sh`/`install.ps1` 改 GitHub Releases + `.qidi` + qidi-only |
 | updater GitHub HTTP | `2fdcad34` | GitHub API 版本发现、HTTP 下载、Ed25519 `.sig` 校验；x.ai/GCS 生产常量清零 |
 | release 流水线 | `aa18fddf` | `.github/workflows/release.yml`；`cf-pager`/`cf-pager-bin` 升到 `0.2.0` |
+| enterprise 安装脚本 | `2500dc25` | 保留 `QIDI_DEPLOYMENT_KEY` + `/deployment/config`；改 GitHub Releases + qidi-only，去掉 x.ai/.grok |
 
 ## 已验证
 
@@ -30,7 +31,7 @@
 1. GitHub secret `QIDI_UPDATE_SIGNING_KEY` 已设置（2026-12-15T11:20:23Z，来自 `qidi-ed25519-private.pem`）。
 2. 尚未打 tag `v0.2.0`、未跑真实 Release、未验证 `qidi update` 真实升级/回滚。
 3. Unix-only 集成测试未在本机运行，需 Ubuntu CI。
-4. 企业实体已注册（安徽省启艾同辉科技有限公司），enterprise **不废弃**；`install-enterprise.sh` / `.ps1` 已迁移（`2500dc25`）：保留 `QIDI_DEPLOYMENT_KEY` + `QIDI_PROXY_URL` 的 `/deployment/config`（`managed_config`/`requirements`），二进制改 GitHub Releases + qidi-only，移除 x.ai OIDC/下载源与 `.grok`。真实企业配置端点和 Unix blitz 尚未验证。
+4. 企业实体已注册（安徽省启艾同辉科技有限公司），enterprise 不废弃；脚本已迁移（`2500dc25`），但真实企业 `/deployment/config` 响应、`managed_config.toml`/`requirements.toml` 写入和 Unix blitz 尚未在线验证。
 5. T-03 `qidi doctor`、T-04 用户文档、T-05 Issue 表单、T-06 信任闭环尚未实施。
 6. 当前 `target/release/qidi.exe` 仍是旧构建 `0.1.220-alpha.4`；需重新构建或用 release workflow 产出。
 
@@ -43,6 +44,7 @@
 
 ## 下一步顺序
 
-1. 在 `main` 上打 `v0.2.0` tag，验证 Windows 安装、GitHub 下载、`.sig` 校验和 `qidi update` 升级/回滚；当前 feature 分支尚未 push/merge。
-2. 在 Ubuntu CI/WSL 跑 Unix 安装 blitz 与真实企业 `/deployment/config` 端到端。
+1. 把 feature 分支 push/merge 到 `main`（当前领先 23 个提交，11 个其它会话脏文件不要一并提交）。
+2. 在 `main` 打 `v0.2.0` tag，触发 release workflow，验证 Windows 安装、GitHub 下载、`.sig` 校验和 `qidi update` 升级/回滚。
+3. 在 Ubuntu CI/WSL 跑 Unix 安装 blitz 与真实企业 `/deployment/config` 端到端。
 4. T-03 doctor → T-04 用户文档（正确路径）→ T-05 Issue 表单 → T-06 信任闭环。
