@@ -332,3 +332,15 @@ jobs:
 
       - name: Test core memory (cf-memory)
         run: cargo test -p cf-memory --lib --locked
+
+      - name: Test cf-tools symbols logic (macos)
+        run: |
+          for run in 1 2 3; do
+            cargo test -p cf-tools --lib 'implementations::symbols' --locked
+          done
+
+      - name: Test cf-shell doctor logic (macos)
+        run: |
+          for run in 1 2 3; do
+            cargo test -p cf-shell --lib 'doctor' --locked
+          done

@@ -1,51 +1,57 @@
 # 产品化执行状态
 
 最后更新：2026-12-16
-v0.2.0 tag：`148cfe6d`；已 push/merge 到 `origin/main`，GitHub Release 已发布。
 
 ## 已完成并提交
 
 | 项 | 提交 | 说明 |
 |---|---|---|
-| 更新签名公钥 | `c66d189b` | `cf-update/trusted_pubkey.bin` 为真实 Ed25519 公钥；测试 seam 仅 debug 生效 |
-| managed 入口 | `e6a17344` | `~/.qidi/bin/qidi` 单入口；不再创建 `grok`/`agent` |
-| public 安装脚本 | `b90b1948` | `install.sh`/`install.ps1` 改 GitHub Releases + `.qidi` + qidi-only |
-| updater GitHub HTTP | `2fdcad34` | GitHub API 版本发现、HTTP 下载、Ed25519 `.sig` 校验；x.ai/GCS 生产常量清零 |
-| release 流水线 | `aa18fddf` | `.github/workflows/release.yml`；`cf-pager`/`cf-pager-bin` 升到 `0.2.0` |
-| enterprise 安装脚本 | `2500dc25` | 保留 `QIDI_DEPLOYMENT_KEY` + `/deployment/config`；改 GitHub Releases + qidi-only，去掉 x.ai/.grok |
+| LSP 一期 | `0cab4352` | prepareRename / callHierarchy 只读 |
+| 更新签名与测试 seam | `c66d189b` | 真实 Ed25519 公钥；测试 seam 仅 debug |
+| managed 入口 | `e6a17344` | `~/.qidi/bin/qidi` 单入口，无 grok/agent |
+| public 安装脚本 | `b90b1948` | GitHub Releases + `~/.qidi` + qidi-only |
+| updater GitHub HTTP | `2fdcad34` | GitHub API/HTTP + Ed25519 `.sig`；生产 x.ai/GCS 清零 |
+| release 流水线 | `aa18fddf` | `release.yml` + 版本 0.2.0 |
+| enterprise 安装脚本 | `2500dc25` | 保留 `QIDI_DEPLOYMENT_KEY` + `/deployment/config`，改 GitHub/qidi |
+| 状态/纠偏文档 | `966689b9` | productization 任务书纠偏 |
+| terminal flake 修复 | `e48a6b5c` | `test_kill_reaps_process_tree` 5s 轮询，不再抢跑 |
+| T-03 doctor | `fe16d8c7` | `qidi doctor [--json|--offline|--check-network]` |
+| T-04 用户文档 | `fac58097` | 9 个 onboarding 文档，注册 docs.rs |
+| T-05 Issue 表单 | `0116adb6` | 三个 Issue Forms + SECURITY 链接修复 |
+| T-06 6.2 遥测 | `ad18799d` | `qidi telemetry status|on|off` + 09-privacy |
+| T-06 6.5 红测试登记 | `c2582c93` | 13 项带原因 ignore（terminal 10 + bash 3） |
+
+v0.2.0 tag：`148cfe6d`；GitHub Release 已发布（Windows/macOS/Linux + `.sig` + `SHA256SUMS`）。
 
 ## 已验证
 
-- `cf-update --lib`：134 passed / 0 failed
-- `test_subprocess`：12 passed / 0 failed
-- `test_network`：21 passed / 0 failed
-- Windows `test_install_internal`：2 passed / 0 failed
-- `test_install_sh`：Windows 编译通过，4 项 Unix blitz ignored
-- T-06 6.5-B（2026-12-16，worktree `ad18799d`）：cf-tools 13 项环境失败测试已用 `#[ignore = "CI-TEST-DEBT-01/02: ..."]` 登记（terminal 10 + bash 3），单跑 `terminal::tests` 37 passed/0 failed/17 ignored、`bash_streaming_progress` 2 passed/0 failed/3 ignored；AGENTS §12 已回写为 13 项预期 skip 基线
-- release YAML：PyYAML 解析通过
-- `cargo metadata`：`cf-pager`/`cf-pager-bin` 均为 `0.2.0`
-- 临时 Ed25519 key 用 OpenSSL 3.5.5 签名：输出 64 字节
-- Unrelated dirty files kept; no `git checkout .`
+- `cf-update --lib` 134/0；`test_subprocess` 12/0；`test_network` 21/0
+- Windows `test_install_internal` 2/0；`test_install_sh` 编译通过（Unix blitz 留 CI）
+- `cf-shell doctor` 8/0；`cf-pager telemetry_cmd` 7/0；`cf-pager docs` 19/0
+- T-06 6.5：terminal 37/0/17 ignored；bash 2/0/3 ignored
+- AGENTS §12 已回写 13 项预期 skip 基线
+- release YAML 解析通过；`cargo metadata` 0.2.0；OpenSSL 签名 64 字节
+- GitHub secret `QIDI_UPDATE_SIGNING_KEY` 已设置（2026-12-15T11:20:23Z）
+- C 盘曾清理至约 60.79GB 可用；无关脏文件未提交
 
 ## 尚未完成 / 未验证
 
-1. GitHub secret `QIDI_UPDATE_SIGNING_KEY` 已设置（2026-12-15T11:20:23Z，来自 `qidi-ed25519-private.pem`）。
-2. 尚未打 tag `v0.2.0`、未跑真实 Release、未验证 `qidi update` 真实升级/回滚。
-3. Unix-only 集成测试未在本机运行，需 Ubuntu CI。
-4. 企业实体已注册（安徽省启艾同辉科技有限公司），enterprise 不废弃；脚本已迁移（`2500dc25`），但真实企业 `/deployment/config` 响应、`managed_config.toml`/`requirements.toml` 写入和 Unix blitz 尚未在线验证。
-5. T-03 `qidi doctor`、T-04 用户文档、T-05 Issue 表单、T-06 信任闭环尚未实施。
-6. 当前 `target/release/qidi.exe` 仍是旧构建 `0.1.220-alpha.4`；需重新构建或用 release workflow 产出。
+1. 真实客户端安装 `v0.2.0`、SHA256/`.sig` 本地校验和 `qidi update` 升级/回滚未跑（本机 GitHub 下载带宽过低；Gitee/CNB/GitCode 发布资产镜像未做）。
+2. Unix-only 安装 blitz 与真实企业 `/deployment/config` 端到端未跑。
+3. T-06 剩余：6.1 onboarding、6.3 CI 棘轮（fmt/clippy/deny）、6.4 macOS 定向测试（本地过滤确认，待 CI）、6.6 仅需复核安装脚本迁移。
+4. GitCode `master` 是独立历史（`89c8ec27`），未同步；Gitee/CNB/GitHub main 已同步到最新提交。
+5. 当前本机 `target/release/qidi.exe` 仍是旧构建 `0.1.220-alpha.4`；GitHub 上是 0.2.0。
 
 ## 任务书纠偏
 
-- **T-02**：`install.ps1` / `install-enterprise.ps1` 早就存在；public 两个已迁移，enterprise 两脚本后置，不要再“新建 install.ps1”。
-- **T-04**：本任务书中的 `docs/user-guide/` 指 `crates/codegen/cf-pager/docs/user-guide/`；直接写根目录不会被 `cf-pager/src/docs.rs` 的 `include_str!` 打包到 `~/.qidi/docs`。
-- **T-06 6.6**：项目级代码（`project_config.rs` / `compat.rs` / `hooks.rs`）已经只扫 `.qidi`，不再扫 `.grok`；真实 `.grok` 残留是 enterprise 安装脚本等，6.6 应重写为安装迁移。
-- **README 快照**：`.github/workflows/` 当前只有 `ci.yml`，没有 `android-apk.yml`。
+- T-02：`install.ps1` / `install-enterprise.ps1` 早已存在，不应“新建”。
+- T-04：用户文档正确落位是 `crates/codegen/cf-pager/docs/user-guide/`，由 `cf-pager/src/docs.rs` 打包。
+- T-06 6.6：项目级代码已只扫 `.qidi`，不再扫 `.grok`。
+- README：`.github/workflows/` 只有 `ci.yml`，没有 `android-apk.yml`。
 
 ## 下一步顺序
 
-1. 把 feature 分支 push/merge 到 `main`（当前领先 23 个提交，11 个其它会话脏文件不要一并提交）。
-2. 在 `main` 打 `v0.2.0` tag，触发 release workflow，验证 Windows 安装、GitHub 下载、`.sig` 校验和 `qidi update` 升级/回滚。
-3. 在 Ubuntu CI/WSL 跑 Unix 安装 blitz 与真实企业 `/deployment/config` 端到端。
-4. T-03 doctor → T-04 用户文档（正确路径）→ T-05 Issue 表单 → T-06 信任闭环。
+1. 用浏览器/镜像下载 v0.2.0 Windows 资产，做安装、SHA256、Ed25519、升级/回滚 E2E。
+2. 跑 Ubuntu CI/WSL 的 install blitz 与真实企业配置。
+3. 完成 T-06 6.4（macOS CI 实跑）、6.1（onboarding）、6.3（CI 棘轮）。
+4. 同步 GitCode（先决定合并/覆盖其独立历史）。
