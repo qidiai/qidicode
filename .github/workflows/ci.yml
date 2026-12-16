@@ -397,6 +397,10 @@ jobs:
     name: CI ratchet
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      CARGO_NET_RETRY: "10"
+      CARGO_HTTP_TIMEOUT: "120"
+      CARGO_HTTP_LOW_SPEED_LIMIT: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -409,6 +413,19 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny@0.22.0
+
+      - name: Warm cargo registry
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            if cargo fetch --locked; then
+              exit 0
+            fi
+            echo "::warning::cargo fetch failed (attempt ${attempt}); retrying"
+            sleep $((attempt * 5))
+          done
+          echo "::error::cargo fetch failed after 5 attempts"
+          exit 1
 
       - name: Collect current findings
         run: bash tools/ci-ratchet/collect.sh "$RUNNER_TEMP/ci-ratchet"
