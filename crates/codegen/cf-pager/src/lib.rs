@@ -39,9 +39,9 @@ pub mod minimal_api;
 pub mod minimal_hook;
 pub mod models;
 pub mod notifications;
-pub mod onboarding;
 #[allow(unused_imports, unused_macros)]
 pub mod obf;
+pub mod onboarding;
 pub mod plugin_cmd;
 pub mod project_picker;
 pub mod pty_wrap;
