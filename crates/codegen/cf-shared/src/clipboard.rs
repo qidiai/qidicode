@@ -1178,10 +1178,9 @@ mod platform {
     // The Linux Wayland/X11 CLI fallbacks (wl-copy/xclip/xsel probes and
     // payload pipes below) spawn subprocesses; import here, gated to linux,
     // so the Windows build never sees an unused import.
+    use super::ImageData;
     #[cfg(target_os = "linux")]
     use std::process::{Command, Stdio};
-    use super::ImageData;
-    
 
     /// No subprocess-free pasteboard probe exists off-macOS.
     pub(super) fn clipboard_image_snapshot() -> (Option<u64>, bool) {
