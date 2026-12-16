@@ -762,6 +762,9 @@ pub struct PagerArgs {
     /// Run standalone even when leader mode is configured.
     #[arg(long, conflicts_with = "leader", hide = true)]
     pub no_leader: bool,
+    /// Skip the first-run onboarding wizard (marks it as seen for this QIDI_HOME).
+    #[arg(long = "no-onboarding")]
+    pub no_onboarding: bool,
     /// Initial prompt for the interactive session, e.g. `qidi "fix the bug"` or `qidi --worktree=feat "create this feature"`.
     #[arg(
         value_name = "PROMPT",

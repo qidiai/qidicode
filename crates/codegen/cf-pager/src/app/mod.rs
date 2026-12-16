@@ -506,6 +506,22 @@ pub async fn run(
     cf_shell::util::config::set_remote_campaigns_from_settings(remote_settings.as_ref());
     let raw_config = cf_shell::config::load_effective_config()
         .map_err(|e| anyhow::anyhow!("Failed to load config: {e}"))?;
+    let interactive_terminal = {
+        use std::io::IsTerminal;
+        std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+    };
+    crate::onboarding::maybe_run_onboarding(
+        &raw_config,
+        crate::onboarding::OnboardingOptions {
+            no_onboarding: args.no_onboarding,
+            interactive: interactive_terminal,
+            resuming: args.resume_session.is_some()
+                || args.load_session.is_some()
+                || args.continue_last_session
+                || args.fork_session,
+        },
+    )
+    .await;
     let prefetch_elapsed = startup_start.elapsed();
     let (use_leader, policy_disable_reason) = resolve_use_leader(
         args.leader,
@@ -743,6 +759,7 @@ pub async fn run(
     if let Some(ref t) = session_title {
         set_terminal_title(t);
     }
+    let skip_next_steps = args.no_onboarding;
     let effective_args = PagerArgs {
         resume_session: None,
         load_session: None,
@@ -795,6 +812,9 @@ pub async fn run(
             }
             if let Some(info) = run_result.exit_info {
                 print_exit_resume_hint(&info.session_id, info.minimal, &mut io::stderr());
+                if !skip_next_steps {
+                    let _ = crate::onboarding::maybe_print_next_steps_to_stderr();
+                }
             }
             Ok(false)
         }

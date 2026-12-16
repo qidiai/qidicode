@@ -12,6 +12,7 @@ subagent_listing = "essential"              # essential | full | none（默认 e
 ```
 
 - 未显式设置 `mode` 时解析为 `essential`；`essential_allow` 只在 essential 模式下生效，未设置时使用内置核心编程技能白名单。
+- 相比完整技能列表，默认 `essential` 投影每会话约少用 15-25K token。
 - `subagent_listing` 控制子会话启动时的技能列表基线，默认 `essential`。
 - 子会话默认屏蔽高风险技能族（内置拒绝名单）；用 `subagent_denied_skills` 调整，空数组关闭该门控。
 - 命令行 `--minimal` 是界面渲染模式（写入 `[ui] screen_mode = "minimal"`），不是技能列表或上下文策略。
