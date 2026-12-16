@@ -348,3 +348,40 @@ jobs:
           for run in 1 2 3; do
             cargo test -p cf-shell --lib 'doctor' --locked
           done
+
+  ci-ratchet:
+    # Debt ratchet for the three advisory checks (fmt / clippy / deny), T-06 6.3.
+    # The advisory steps in `check` stay as-is, but this job becomes the actual
+    # signal: a new finding outside tools/ci-ratchet/baseline/*.txt fails CI.
+    # Deliberately no cargo cache action; check.sh itself needs no toolchain
+    # (pure bash/awk/sort, milliseconds), while collect.sh produces the current
+    # normalized findings with the pinned toolchain below.
+    name: CI ratchet
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          components: rustfmt, clippy
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.0
+
+      - name: Collect current findings
+        run: bash tools/ci-ratchet/collect.sh "$RUNNER_TEMP/ci-ratchet"
+
+      - name: Check against baseline
+        run: bash tools/ci-ratchet/check.sh "$RUNNER_TEMP/ci-ratchet"
+
+      - name: Upload current findings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-ratchet-current
+          path: ${{ runner.temp }}/ci-ratchet/*.txt
+          if-no-files-found: warn
