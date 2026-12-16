@@ -502,6 +502,7 @@ impl SessionActor {
             query,
             skill_information: skill_info,
             images: mut raw_images,
+            audios: user_audios,
             is_cursor,
         } = match parse_prompt_with_skills(
             &prompt_blocks,
@@ -624,6 +625,16 @@ impl SessionActor {
         self.inject_plan_mode_reminders().await;
         self.inject_resumed_tasks_reminder();
         self.drain_between_turn_completions().await;
+        // Voice-1: transcribe user audio *before* the image pipeline so the two
+        // envelopes can never overwrite each other (audio prepends its
+        // `<voice_transcript>` block, then images prepend theirs on top).
+        // A sidecar failure aborts the turn -- audio is never silently dropped.
+        let user_message = if user_audios.is_empty() {
+            user_message
+        } else {
+            self.transcribe_user_audio(user_message, &user_audios)
+                .await?
+        };
         let user_message = if user_images.is_empty() {
             user_message
         } else if self.is_cursor_harness() {

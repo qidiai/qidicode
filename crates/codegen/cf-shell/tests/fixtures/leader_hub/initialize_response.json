@@ -1,0 +1,25 @@
+{
+  "jsonrpc": "2.0",
+  "id": "{{ID}}",
+  "result": {
+    "protocolVersion": 1,
+    "agentCapabilities": {
+      "loadSession": true,
+      "promptCapabilities": { "image": true, "audio": false, "embeddedContext": true }
+    },
+    "authMethods": [
+      {
+        "id": "xai.api_key",
+        "name": "API Key",
+        "description": "Authenticate with an API key"
+      }
+    ],
+    "meta": {
+      "mcpApps": false,
+      "modelState": {
+        "currentModelId": "leader-model",
+        "availableModels": []
+      }
+    }
+  }
+}

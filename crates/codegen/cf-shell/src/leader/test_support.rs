@@ -37,6 +37,7 @@ pub(crate) fn fake_caps(control_v1: bool, relaunch_v1: bool) -> LeaderCapabiliti
         profile_formats: Vec::new(),
         workspace_exposure: false,
         relaunch_v1,
+        session_hub_v1: true,
     }
 }
 /// Wire behavior of a [`spawn_fake_leader`] instance.

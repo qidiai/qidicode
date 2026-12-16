@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "method": "x.ai/session_notification",
+  "params": {
+    "sessionId": "{{SESSION_ID}}",
+    "update": {
+      "sessionUpdate": "interaction_resolved",
+      "tool_call_id": "{{TOOL_CALL_ID}}"
+    }
+  }
+}

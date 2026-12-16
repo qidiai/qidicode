@@ -32,8 +32,8 @@ mod jemalloc_malloc_conf {
 }
 use anyhow::Result;
 use cf_pager::app::{
-    AgentCmd, Command, HeadlessArgs, LeaderTargetArgs, PagerArgs, join_early_prefetch,
-    resolve_use_leader,
+    AgentCmd, Command, DevicesArgs, DevicesCmd, HeadlessArgs, LeaderTargetArgs, PagerArgs,
+    PairingArgs, PairingCmd, join_early_prefetch, resolve_use_leader,
 };
 use cf_pager::app::{WorkspaceMgmtArgs, WorkspaceMgmtCommand, WorkspaceStartArgs};
 use cf_pager::client_identity::PAGER_CLIENT_VERSION;
@@ -87,18 +87,229 @@ fn resolve_agent_profile_path(path: &std::path::Path) -> std::path::PathBuf {
         }
     }
 }
+/// Run `qidi agent devices …`.
+///
+/// A pure admin command: it only touches the device table on disk, so it works
+/// (and is fast) while `serve` is running, offline, or not running at all.
+///
+/// Output contract (frozen in `docs/mobile/i4-device-token-release.md` §1.4):
+/// the plaintext token is printed by `create` exactly once and never again —
+/// `list` shows ids and timestamps only.
+fn run_devices_command(args: &DevicesArgs) -> anyhow::Result<()> {
+    use cf_shell::agent::device_store::{DeviceStore, RevokeOutcome, default_device_store_path};
+
+    let path = args
+        .device_store
+        .clone()
+        .unwrap_or_else(default_device_store_path);
+    let store = DeviceStore::load(&path).map_err(|error| anyhow::anyhow!("{error}"))?;
+
+    match &args.action {
+        DevicesCmd::List => {
+            let devices = store.list().map_err(|error| anyhow::anyhow!("{error}"))?;
+            println!("Device store: {}", path.display());
+            if devices.is_empty() {
+                println!();
+                println!("No devices enrolled.");
+                println!("Enroll one with: qidi agent devices create --name \"Pixel 8\"");
+                return Ok(());
+            }
+            println!();
+            println!(
+                "{:<34}  {:<20}  {:<20}  {:<20}  STATUS",
+                "ID", "NAME", "CREATED", "LAST SEEN"
+            );
+            for device in devices {
+                println!(
+                    "{:<34}  {:<20}  {:<20}  {:<20}  {}",
+                    device.id,
+                    device.name,
+                    device.created_at,
+                    device.last_seen.as_deref().unwrap_or("never"),
+                    match &device.revoked_at {
+                        Some(revoked_at) => format!("revoked {revoked_at}"),
+                        None => "active".to_string(),
+                    }
+                );
+            }
+            println!();
+            println!("Tokens are never stored, so they cannot be shown here.");
+        }
+        DevicesCmd::Create { name, json } => {
+            let (record, token) = store
+                .create(name)
+                .map_err(|error| anyhow::anyhow!("{error}"))?;
+            if *json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "id": record.id,
+                        "name": record.name,
+                        "created_at": record.created_at,
+                        "token": token,
+                        "token_sha256": record.token_sha256,
+                        "device_store": path.display().to_string(),
+                    })
+                );
+            } else {
+                println!("Device enrolled.");
+                println!();
+                println!("   ID:       {}", record.id);
+                println!("   Name:     {}", record.name);
+                println!("   Created:  {}", record.created_at);
+                println!("   Store:    {}", path.display());
+                println!();
+                println!("   Token:    {token}");
+                println!();
+                println!("   This token is shown only once — save it now, it cannot be");
+                println!("   recovered. Connect with it as the agent secret:");
+                println!("     qidi --remote ws://<host>:2419/ws --secret {token}");
+            }
+            // The token reached stdout once; nothing below may echo it again.
+            eprintln!();
+            eprintln!("   Keep this token secret: anyone holding it can control the agent.");
+        }
+        DevicesCmd::Revoke { device_id } => {
+            let outcome = store
+                .revoke(device_id)
+                .map_err(|error| anyhow::anyhow!("{error}"))?;
+            match outcome {
+                RevokeOutcome::Revoked => {
+                    println!("Revoked {device_id}.");
+                }
+                RevokeOutcome::AlreadyRevoked => {
+                    println!("{device_id} was already revoked; nothing to do.");
+                }
+            }
+            println!("Store: {}", path.display());
+            println!(
+                "New connections from this device are rejected immediately (a running \
+                 `qidi agent serve` re-reads the table)."
+            );
+            println!(
+                "An already-open WebSocket keeps working until it reconnects — restart `serve` \
+                 to drop live connections."
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Run `qidi agent pairing …`.
+///
+/// A pure admin command: it only touches the pairing table on disk, so it works
+/// (and is fast) while `serve` is running, offline, or not running at all. A
+/// running `serve` picks the new code up on its next `/pair` request.
+///
+/// Output contract (frozen in `docs/mobile/i4-a2-pairing-keystore.md` §1.2): the
+/// plaintext code is printed by `create` exactly once and never again — the
+/// table only ever holds `sha256(code)`.
+fn run_pairing_command(args: &PairingArgs) -> anyhow::Result<()> {
+    use cf_shell::agent::pairing_store::{
+        DEFAULT_DEVICE_NAME, PairingStore, default_pairing_store_path,
+    };
+
+    let path = args
+        .pairing_store
+        .clone()
+        .unwrap_or_else(default_pairing_store_path);
+    let store = PairingStore::load(&path).map_err(|error| anyhow::anyhow!("{error}"))?;
+
+    match &args.action {
+        PairingCmd::Create {
+            ttl,
+            device_name,
+            json,
+        } => {
+            let device_name = device_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty());
+            let (record, code) = store
+                .create(std::time::Duration::from_secs(*ttl), device_name)
+                .map_err(|error| anyhow::anyhow!("{error}"))?;
+            if *json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "code": code,
+                        "expiresAt": record.expires_at,
+                        "deviceName": record.device_name,
+                    })
+                );
+            } else {
+                println!("Pairing code created.");
+                println!();
+                println!("   Code:     {code}");
+                println!("   Expires:  {} ({ttl}s)", record.expires_at);
+                println!(
+                    "   Device:   {}",
+                    record.device_name.as_deref().unwrap_or(DEFAULT_DEVICE_NAME)
+                );
+                println!("   ID:       {}", record.id);
+                println!("   Store:    {}", path.display());
+                println!();
+                println!("   This code is shown only once and works only once: the phone");
+                println!("   redeems it at POST /pair and receives its own device token.");
+                println!("   Scan it or type it into the phone's connect page:");
+                println!("     qidi agent serve  (must be reachable from the phone)");
+            }
+            // The code reached stdout once; nothing below may echo it again.
+            eprintln!();
+            eprintln!(
+                "   Keep this code secret until it is redeemed: anyone holding it can pair a \
+                 device with the agent."
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Print startup information for the serve command.
-fn print_serve_startup_info(bind_addr: SocketAddr, secret: &str) {
+///
+/// The secret is intentionally never echoed — the operator supplied it via
+/// `--secret`/`QIDI_AGENT_SECRET` and only the listen address is public.
+fn print_serve_startup_info(
+    bind_addr: SocketAddr,
+    allowed_origins: &[String],
+    device_store_path: &std::path::Path,
+    pairing_store_path: &std::path::Path,
+    allow_legacy_secret: bool,
+) {
     eprintln!();
     eprintln!("   QIDI Code agent server starting...");
     eprintln!();
-    eprintln!("   Address:  {}:{}", bind_addr.ip(), bind_addr.port());
-    eprintln!("   Secret:   {}", secret);
-    eprintln!();
+    eprintln!("   Address:        {}", bind_addr);
+    eprintln!("   WebSocket URL:  ws://{}/ws", bind_addr);
+    eprintln!("   Pairing URL:    http://{}/pair", bind_addr);
+    eprintln!("   Secret:         provided via --secret / QIDI_AGENT_SECRET (not echoed)");
     eprintln!(
-        "   WebSocket URL: ws://{}/ws?server-key={}",
-        bind_addr, secret
+        "   Devices:        {} (per-device tokens)",
+        device_store_path.display()
     );
+    eprintln!(
+        "   Pairing codes:  {} (one-time, `qidi agent pairing create`)",
+        pairing_store_path.display()
+    );
+    if allow_legacy_secret {
+        eprintln!(
+            "   Legacy secret:  accepted as a fallback (enroll devices, then --no-legacy-secret)"
+        );
+    } else {
+        eprintln!("   Legacy secret:  DISABLED (--no-legacy-secret): device tokens only");
+    }
+    if allowed_origins.is_empty() {
+        eprintln!(
+            "   Origins:        non-browser clients + {}",
+            cf_shell::agent::server_security::ANDROID_WEBVIEW_ORIGIN
+        );
+    } else {
+        eprintln!(
+            "   Origins:        non-browser clients + {} + {} --allowed-origin value(s)",
+            cf_shell::agent::server_security::ANDROID_WEBVIEW_ORIGIN,
+            allowed_origins.len()
+        );
+    }
     eprintln!();
 }
 /// Entrypoint tag for `qidi -p`; keys the quiet stderr default in `init_tracing_simple`.
@@ -816,18 +1027,27 @@ async fn replay_acp_state_after_reconnect(
         .cloned()
         .or_else(|| restored.last().cloned())
 }
-/// Flush observability, then exit. Used by the agent/headless signal handler.
+/// Flush observability without exiting the process.
 ///
-/// Does NOT write terminal escape codes — agent mode never enables TUI modes.
-/// The TUI has its own signal handler (`app::signal_handler`) that does the
-/// full crossterm teardown.
-fn shutdown_and_flush_telemetry(exit_code: i32) -> ! {
+/// Shared by the signal-exit path (`shutdown_and_flush_telemetry`) and by
+/// serve mode, which returns from `run_agent_server` normally and must flush
+/// before the process exits with code 0.
+fn flush_telemetry() {
     cf_telemetry::sentry::flush_on_shutdown();
     cf_telemetry::otel_layer::shutdown_otel();
     // Flush the unified log queue and report writer health before the firehose
     // flush below (which drops the writer that would carry any warning).
     cf_telemetry::unified_log::shutdown_flush_and_report();
     cf_telemetry::debug_log::flush();
+}
+
+/// Flush observability, then exit. Used by the agent/headless signal handler.
+///
+/// Does NOT write terminal escape codes — agent mode never enables TUI modes.
+/// The TUI has its own signal handler (`app::signal_handler`) that does the
+/// full crossterm teardown.
+fn shutdown_and_flush_telemetry(exit_code: i32) -> ! {
+    flush_telemetry();
     std::process::exit(exit_code);
 }
 /// Emitted by both leader guards (server mode and leader-connect) so the two sites
@@ -843,28 +1063,52 @@ async fn run_agent_command(
     disable_web_search: bool,
     update_config: &UpdateConfig,
 ) -> Result<()> {
-    let _signal_flush = tokio::spawn(async {
-        #[cfg(unix)]
-        {
-            use tokio::signal::unix::{SignalKind, signal};
-            let mut term = signal(SignalKind::terminate()).ok();
-            let mut hup = signal(SignalKind::hangup()).ok();
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => { shutdown_and_flush_telemetry(130); } _ =
-                async { if let Some(sig) = term.as_mut() { let _ = sig.recv(). await; }
-                else { std::future::pending::< () > (). await; } } => {
-                shutdown_and_flush_telemetry(143); } _ = async { if let Some(sig) = hup
-                .as_mut() { let _ = sig.recv(). await; } else { std::future::pending::<
-                () > (). await; } } => { shutdown_and_flush_telemetry(129); }
+    // Serve owns its own shutdown path: `run_agent_server` drains connections
+    // and returns normally, after which telemetry is flushed and the process
+    // exits 0. The generic watchdog below calls `std::process::exit`, which
+    // would preempt that and skip the graceful cleanup, so serve mode skips it.
+    // Every other agent mode keeps the original signal-exit behavior.
+    let is_serve = matches!(agent_args.mode, Some(AgentCmd::Serve(_)));
+    let is_serve_attach = matches!(&agent_args.mode, Some(AgentCmd::Serve(serve)) if serve.attach);
+    let _signal_flush = if is_serve {
+        None
+    } else {
+        Some(tokio::spawn(async {
+            #[cfg(unix)]
+            {
+                use tokio::signal::unix::{SignalKind, signal};
+                let mut term = signal(SignalKind::terminate()).ok();
+                let mut hup = signal(SignalKind::hangup()).ok();
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {
+                        shutdown_and_flush_telemetry(130);
+                    }
+                    _ = async {
+                        match term.as_mut() {
+                            Some(sig) => { sig.recv().await; }
+                            None => std::future::pending::<()>().await,
+                        }
+                    } => {
+                        shutdown_and_flush_telemetry(143);
+                    }
+                    _ = async {
+                        match hup.as_mut() {
+                            Some(sig) => { sig.recv().await; }
+                            None => std::future::pending::<()>().await,
+                        }
+                    } => {
+                        shutdown_and_flush_telemetry(129);
+                    }
+                }
             }
-        }
-        #[cfg(not(unix))]
-        {
-            if tokio::signal::ctrl_c().await.is_ok() {
-                shutdown_and_flush_telemetry(130);
+            #[cfg(not(unix))]
+            {
+                if tokio::signal::ctrl_c().await.is_ok() {
+                    shutdown_and_flush_telemetry(130);
+                }
             }
-        }
-    });
+        }))
+    };
     init_tracing_simple("agent");
     let _otel_guard = cf_telemetry::otel_layer::otel_guard();
     cf_telemetry::instrumentation::install_panic_hook();
@@ -992,7 +1236,7 @@ async fn run_agent_command(
             .ok();
         });
     }
-    if use_leader {
+    if use_leader && !is_serve_attach {
         if !agent_args.plugin_dirs.is_empty() {
             eprintln!("{PLUGIN_DIR_LEADER_WARNING}");
         }
@@ -1189,13 +1433,72 @@ async fn run_agent_command(
         Some(AgentCmd::Serve(a)) => {
             let mut agent_config = agent_config.clone();
             apply_headless_args_to_config(&a.headless, &mut agent_config);
-            let secret = a.get_secret();
+            // The secret is mandatory: never generate one, never log one.
+            let secret = cf_shell::agent::server_security::validate_secret(a.secret.as_deref())
+                .unwrap_or_else(|e| {
+                    eprintln!("error: {e}");
+                    std::process::exit(2);
+                })
+                .to_string();
+            // Serve must not mutate global model state on model switches, which
+            // only non-Leader modes are allowed to do.
+            agent_config.mode = cf_shell::agent::config::AgentMode::Serve;
             let server_config = cf_shell::agent::ServerConfig {
                 bind_addr: a.bind,
-                secret: secret.clone(),
+                secret,
+                device_store_path: a
+                    .device_store
+                    .clone()
+                    .unwrap_or_else(cf_shell::agent::device_store::default_device_store_path),
+                pairing_store_path: a
+                    .pairing_store
+                    .clone()
+                    .unwrap_or_else(cf_shell::agent::pairing_store::default_pairing_store_path),
+                allow_legacy_secret: !a.no_legacy_secret,
+                allowed_origins: a.allowed_origin.clone(),
+                max_connections: a.max_connections,
+                channel_capacity: a.channel_capacity,
+                write_timeout: std::time::Duration::from_secs(a.write_timeout_secs),
+                pong_timeout: std::time::Duration::from_secs(a.pong_timeout_secs),
             };
-            print_serve_startup_info(a.bind, &secret);
-            cf_shell::agent::run_agent_server(server_config, agent_config).await
+            print_serve_startup_info(
+                a.bind,
+                &a.allowed_origin,
+                &server_config.device_store_path,
+                &server_config.pairing_store_path,
+                server_config.allow_legacy_secret,
+            );
+            let result = if a.attach {
+                let policy = cf_shell::agent::BackpressurePolicy::sanitize(
+                    server_config.channel_capacity,
+                    server_config.write_timeout,
+                    server_config.pong_timeout,
+                );
+                let socket_path = cf_shell::leader::socket_path_for_ws_url(
+                    &agent_config.grok_com_config.grok_ws_url,
+                );
+                eprintln!(
+                    "   Mode:           attach to existing leader {}",
+                    socket_path.display()
+                );
+                let attachment = cf_shell::agent::LeaderAttachment {
+                    socket_path,
+                    client_policy: cf_shell::leader::LeaderClientPolicy {
+                        inbound_capacity: policy.channel_capacity,
+                        outbound_capacity: policy.channel_capacity,
+                        write_timeout: policy.write_timeout,
+                    },
+                };
+                cf_shell::agent::run_ws_adapter(server_config, attachment).await
+            } else {
+                cf_shell::agent::run_agent_server(server_config, agent_config).await
+            };
+            // Serve returns normally after a graceful shutdown (SIGTERM/SIGINT/
+            // SIGHUP): flush observability here, then let main exit with 0.
+            if result.is_ok() {
+                flush_telemetry();
+            }
+            result
         }
         Some(AgentCmd::Leader(a)) => {
             let mut agent_config = agent_config.clone();
@@ -1266,6 +1569,14 @@ async fn run_agent_command(
             )
             .await
         }
+        // Dispatched before any agent startup work in the `Command::Agent` arm.
+        Some(AgentCmd::Devices(_)) => anyhow::bail!(
+            "internal error: `qidi agent devices` must be handled before the agent starts"
+        ),
+        // Same contract for the pairing table.
+        Some(AgentCmd::Pairing(_)) => anyhow::bail!(
+            "internal error: `qidi agent pairing` must be handled before the agent starts"
+        ),
     }
 }
 /// Raise the per-process file descriptor soft limit on macOS.
@@ -1627,6 +1938,14 @@ fn real_main() -> i32 {
 async fn async_main() -> Result<()> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mut args = PagerArgs::parse_and_apply_cwd()?;
+    let attach_policy_conflicts = args.attach_policy_conflicts();
+    if !attach_policy_conflicts.is_empty() {
+        anyhow::bail!(
+            "`agent serve --attach` does not accept leader-owned policy parameter(s): {}. \
+             Configure those policies on the leader instead.",
+            attach_policy_conflicts.join(", ")
+        );
+    }
     if let Some(ref mode) = args.compaction_mode {
         unsafe { std::env::set_var("QIDI_COMPACTION_MODE", mode) };
     }
@@ -1708,6 +2027,18 @@ async fn async_main() -> Result<()> {
                 return Ok(());
             }
             Command::Agent(agent_args) => {
+                // `agent devices` is a pure table-admin command: it must work
+                // offline, without a running server and without the startup
+                // cost (or network access) of the agent itself.
+                if let Some(AgentCmd::Devices(devices)) = &agent_args.mode {
+                    return run_devices_command(devices);
+                }
+                // `agent pairing` is the same kind of table-admin command: a
+                // one-time code must be mintable while `serve` runs (and while
+                // the network is down).
+                if let Some(AgentCmd::Pairing(pairing)) = &agent_args.mode {
+                    return run_pairing_command(pairing);
+                }
                 if args.leader || args.no_leader {
                     let flag = if args.leader {
                         "--leader"

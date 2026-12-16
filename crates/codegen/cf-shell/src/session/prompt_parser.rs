@@ -24,6 +24,10 @@ pub struct ParsedPrompt {
     pub skill_information: String,
     /// Extracted images from the prompt.
     pub images: Vec<ImageContent>,
+    /// Extracted audio clips from the prompt (phone "发语音" mode). Transcribed
+    /// by the caller (`SessionActor::transcribe_user_audio`) -- never rendered
+    /// as text here, since speech-to-text is an async sidecar round-trip.
+    pub audios: Vec<acp::AudioContent>,
     /// Whether the prompt was parsed in query-last mode.
     pub is_cursor: bool,
 }
@@ -111,12 +115,17 @@ pub async fn parse_prompt_with_skills(
 ) -> Result<ParsedPrompt, acp::Error> {
     let mut message_parts: Vec<String> = Vec::new();
     let mut image_parts = Vec::new();
+    let mut audio_parts = Vec::new();
     let mut resource_links = Vec::new();
     let mut embedded_resources = Vec::new();
     for block in prompt {
         match block {
             acp::ContentBlock::Text(text) => message_parts.push(text.text.clone()),
             acp::ContentBlock::Image(image_content) => image_parts.push(image_content.clone()),
+            // Voice-1: audio blocks are collected (not rejected) and transcribed
+            // by the caller through the local Whisper sidecar; the transcript is
+            // injected into the user message there.
+            acp::ContentBlock::Audio(audio_content) => audio_parts.push(audio_content.clone()),
             acp::ContentBlock::ResourceLink(link) => {
                 resource_links.push(link.clone());
                 if link.meta.is_none() {
@@ -165,6 +174,7 @@ pub async fn parse_prompt_with_skills(
         query: parsed.1,
         skill_information,
         images: image_parts,
+        audios: audio_parts,
         is_cursor,
     })
 }
@@ -537,6 +547,41 @@ mod tests {
         assert!(
             !result.contains("<open_and_recently_viewed_files>"),
             "got: {result}"
+        );
+    }
+    /// Voice-1: an `audio` block must be *collected*, never rejected as an
+    /// "unsupported content block" — transcription happens later, in
+    /// `SessionActor::transcribe_user_audio`. Text/images in the same prompt
+    /// keep flowing through their existing channels.
+    #[tokio::test]
+    async fn test_audio_block_collected_not_rejected() {
+        let blocks = vec![
+            acp::ContentBlock::Text(acp::TextContent::new("顺便看看这个 bug")),
+            acp::ContentBlock::Audio(acp::AudioContent::new("T2dnUw==", "audio/webm;codecs=opus")),
+            acp::ContentBlock::Image(ImageContent::new("aW1n", "image/png")),
+        ];
+        let info = crate::session::info::Info {
+            id: acp::SessionId::new("voice-1"),
+            cwd: ".".to_string(),
+        };
+        let parsed = parse_prompt_with_skills(
+            &blocks,
+            PathBuf::from("."),
+            &info,
+            false,
+            false,
+            String::new(),
+        )
+        .await
+        .expect("an audio block is supported, not an invalid prompt");
+        assert_eq!(parsed.audios.len(), 1);
+        assert_eq!(parsed.audios[0].data, "T2dnUw==");
+        assert_eq!(parsed.audios[0].mime_type, "audio/webm;codecs=opus");
+        assert_eq!(parsed.images.len(), 1, "images keep their own channel");
+        assert!(
+            parsed.query.contains("顺便看看这个 bug"),
+            "the typed text must survive alongside the audio: {}",
+            parsed.query
         );
     }
 }

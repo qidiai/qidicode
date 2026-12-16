@@ -1,0 +1,5 @@
+{
+  "jsonrpc": "2.0",
+  "method": "x.ai/internal/evict_sessions",
+  "params": { "sessionIds": ["{{SESSION_ID}}"] }
+}

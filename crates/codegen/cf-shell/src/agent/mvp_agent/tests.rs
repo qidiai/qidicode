@@ -1415,6 +1415,184 @@ async fn model_state_prefers_session_reasoning_effort_over_global() {
         "absent session effort falls back to the global default",
     );
 }
+
+fn spawn_model_switch_test_actor(mut cmd_rx: tokio::sync::mpsc::UnboundedReceiver<SessionCommand>) {
+    tokio::task::spawn_local(async move {
+        while let Some(cmd) = cmd_rx.recv().await {
+            match cmd {
+                SessionCommand::GetActiveAgent { responds_to } => {
+                    let _ = responds_to.send(Some("cf-tools".to_owned()));
+                }
+                SessionCommand::SetSessionModel {
+                    sampling_config,
+                    responds_to,
+                    ..
+                } => {
+                    let _ = responds_to.send(Ok(acp::ModelId::new(sampling_config.model)));
+                }
+                _ => panic!("unexpected session command during model switch"),
+            }
+        }
+    });
+}
+
+async fn switch_model_in_mode_with_gateway(
+    mode: config::AgentMode,
+) -> (
+    MvpAgent,
+    acp::SessionId,
+    tokio::sync::mpsc::UnboundedReceiver<cf_acp_lib::AcpClientMessage>,
+) {
+    use acp::Agent as _;
+    use cf_sampling_types::{REASONING_EFFORT_META_KEY, ReasoningEffort};
+
+    const INITIAL_MODEL: &str = "initial-model";
+    const NEXT_MODEL: &str = "next-model";
+
+    let (agent, gateway_rx) = build_agent_with_gateway_rx();
+    agent.cfg.borrow_mut().mode = mode;
+    agent
+        .models_manager
+        .set_current_model_id(acp::ModelId::new(INITIAL_MODEL));
+    agent
+        .models_manager
+        .set_current_reasoning_effort(Some(ReasoningEffort::Low));
+    let mut entry = ModelEntry::fallback(NEXT_MODEL, &agent.models_manager.endpoints());
+    entry.info.supports_reasoning_effort = true;
+    agent.models_manager.insert_test_entry(NEXT_MODEL, entry);
+
+    let sid = acp::SessionId::new(format!("model-switch-{mode:?}"));
+    let (mut handle, _cmd_tx, cmd_rx) = make_live_session_handle(&sid, None);
+    handle.model_id = acp::ModelId::new(INITIAL_MODEL);
+    agent.sessions.borrow_mut().insert(sid.clone(), handle);
+    spawn_model_switch_test_actor(cmd_rx);
+
+    let meta = serde_json::json!({ REASONING_EFFORT_META_KEY: "high" });
+    let request = acp::SetSessionModelRequest::new(sid.clone(), acp::ModelId::new(NEXT_MODEL))
+        .meta(Some(meta.as_object().expect("meta object").clone()));
+    agent
+        .set_session_model(request)
+        .await
+        .expect("model switch should succeed");
+    (agent, sid, gateway_rx)
+}
+
+async fn switch_model_in_mode(mode: config::AgentMode) -> (MvpAgent, acp::SessionId) {
+    let (agent, sid, _gateway_rx) = switch_model_in_mode_with_gateway(mode).await;
+    (agent, sid)
+}
+
+#[test]
+fn model_switch_broadcasts_effective_reasoning_effort() {
+    use cf_sampling_types::ReasoningEffort;
+
+    run_local_for_bridge_test(|| async {
+        let (agent, sid, mut gateway_rx) =
+            switch_model_in_mode_with_gateway(config::AgentMode::Serve).await;
+        let notification = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            loop {
+                let message = gateway_rx.recv().await.expect("gateway channel closed");
+                match message {
+                    cf_acp_lib::AcpClientMessage::ExtNotification(args)
+                        if args.request.method.as_ref() == "x.ai/session_notification" =>
+                    {
+                        let notification = serde_json::from_str::<serde_json::Value>(
+                            args.request.params.get(),
+                        )
+                        .expect("serialize ModelChanged notification");
+                        if notification["update"]["sessionUpdate"] == "model_changed" {
+                            return notification;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for ModelChanged broadcast");
+
+        assert_eq!(notification["sessionId"], sid.0.as_ref());
+        assert_eq!(notification["update"]["sessionUpdate"], "model_changed");
+        assert_eq!(notification["update"]["model_id"], "next-model");
+        assert_eq!(notification["update"]["reasoning_effort"], "high");
+        assert!(
+            notification["update"].get("reasoningEffort").is_none(),
+            "ModelChanged must keep reasoning_effort snake_case on the wire"
+        );
+        assert_eq!(
+            agent.sessions.borrow()[&sid].reasoning_effort,
+            Some(ReasoningEffort::High)
+        );
+    });
+}
+
+#[test]
+fn serve_model_switch_updates_session_without_changing_global_defaults() {
+    use cf_sampling_types::ReasoningEffort;
+
+    run_local_for_bridge_test(|| async {
+        let (agent, sid) = switch_model_in_mode(config::AgentMode::Serve).await;
+        let sessions = agent.sessions.borrow();
+        let handle = &sessions[&sid];
+        assert_eq!(handle.model_id.0.as_ref(), "next-model");
+        assert_eq!(handle.reasoning_effort, Some(ReasoningEffort::High));
+        assert_eq!(
+            agent.models_manager.current_model_id().0.as_ref(),
+            "initial-model",
+            "Serve model switches must not replace the global default",
+        );
+        assert_eq!(
+            agent.models_manager.current_reasoning_effort(),
+            Some(ReasoningEffort::Low),
+            "Serve model switches must not replace the global reasoning effort",
+        );
+    });
+}
+
+#[test]
+fn tui_model_switch_still_updates_global_defaults() {
+    use cf_sampling_types::ReasoningEffort;
+
+    run_local_for_bridge_test(|| async {
+        let (agent, sid) = switch_model_in_mode(config::AgentMode::Tui).await;
+        let sessions = agent.sessions.borrow();
+        let handle = &sessions[&sid];
+        assert_eq!(handle.model_id.0.as_ref(), "next-model");
+        assert_eq!(handle.reasoning_effort, Some(ReasoningEffort::High));
+        assert_eq!(
+            agent.models_manager.current_model_id().0.as_ref(),
+            "next-model",
+        );
+        assert_eq!(
+            agent.models_manager.current_reasoning_effort(),
+            Some(ReasoningEffort::High),
+        );
+    });
+}
+
+#[test]
+fn leader_model_switch_keeps_global_defaults_unchanged() {
+    use cf_sampling_types::ReasoningEffort;
+
+    run_local_for_bridge_test(|| async {
+        let (agent, sid) = switch_model_in_mode(config::AgentMode::Leader).await;
+        let sessions = agent.sessions.borrow();
+        let handle = &sessions[&sid];
+        assert_eq!(handle.model_id.0.as_ref(), "next-model");
+        assert_eq!(handle.reasoning_effort, Some(ReasoningEffort::High));
+        assert_eq!(
+            agent.models_manager.current_model_id().0.as_ref(),
+            "initial-model",
+            "Leader model switches must retain their existing session-scoped behavior",
+        );
+        assert_eq!(
+            agent.models_manager.current_reasoning_effort(),
+            Some(ReasoningEffort::Low),
+            "Leader model switches must retain their existing session-scoped behavior",
+        );
+    });
+}
+
 /// A session persisted under a routing *slug* (not the catalog map key) must
 /// still get reasoning modes and a selected model from
 /// `session_config_options` — the id is resolved to the catalog key before

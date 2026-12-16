@@ -744,4 +744,58 @@ impl SessionActor {
             &original_user_message,
         ))
     }
+    /// Run the voice-transcription pipeline for a turn that contains
+    /// user-supplied audio blocks ("发语音" mode). Returns the new
+    /// `user_message` text with the `<voice_transcript>` envelope prepended;
+    /// on any failure returns an `acp::Error` so the entire turn is aborted
+    /// (same product rule as images -- we never silently drop user content).
+    ///
+    /// The audio bytes are persisted to `<session_dir>/assets/` first (0600),
+    /// then POSTed one at a time, in recording order, to the local Whisper
+    /// sidecar at `endpoints.audio_transcription_url`
+    /// (`QIDI_AUDIO_TRANSCRIPTION_URL`, default `http://127.0.0.1:18423/transcribe`).
+    pub(super) async fn transcribe_user_audio(
+        &self,
+        original_user_message: String,
+        audios: &[agent_client_protocol::AudioContent],
+    ) -> Result<String, acp::Error> {
+        use crate::session::audio_transcribe as at;
+        let session_dir = crate::session::persistence::session_dir(&crate::session::info::Info {
+            id: self.session_info.id.clone(),
+            cwd: self.session_info.cwd.clone(),
+        });
+        let persisted = at::persist_user_audios(&session_dir, audios).map_err(|e| {
+            acp::Error::internal_error()
+                .data(format!("failed to save user audio to assets dir: {e}"))
+        })?;
+        let url = self.models_manager.endpoints().audio_transcription_url;
+        tracing::info!(
+            session_id = % self.session_info.id, count = persisted.len(), %url,
+            "transcribing user audio via local whisper sidecar",
+        );
+        let mut transcripts: Vec<String> = Vec::with_capacity(persisted.len());
+        for (i, p) in persisted.iter().enumerate() {
+            let text = at::transcribe_audio(&url, &p.raw_bytes, &p.mime_type)
+                .await
+                .map_err(|e| {
+                    acp::Error::internal_error().data(format!(
+                        "audio transcription failed for voice message {} ({}): {e}. \
+Is the local whisper sidecar running at {url}? See deploy/whisper/README.md.",
+                        i + 1,
+                        p.path.display(),
+                    ))
+                })?;
+            transcripts.push(text);
+        }
+        let rendered = at::render_audio_user_message(&transcripts, &original_user_message);
+        if rendered.trim().is_empty() {
+            // Every clip was silence *and* the user typed nothing: sending an
+            // empty prompt would burn a turn on nothing. Tell them instead.
+            return Err(acp::Error::invalid_params().data(
+                "the voice message contained no speech and the prompt had no text; \
+please re-record or type your request",
+            ));
+        }
+        Ok(rendered)
+    }
 }

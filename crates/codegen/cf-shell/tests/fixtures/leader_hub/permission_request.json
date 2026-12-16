@@ -1,0 +1,19 @@
+{
+  "jsonrpc": "2.0",
+  "id": "{{ID}}",
+  "method": "session/request_permission",
+  "params": {
+    "sessionId": "{{SESSION_ID}}",
+    "toolCall": {
+      "toolCallId": "{{TOOL_CALL_ID}}",
+      "title": "Run disposable command",
+      "kind": "execute",
+      "status": "pending",
+      "rawInput": { "command": "true" }
+    },
+    "options": [
+      { "optionId": "allow-once", "kind": "allow_once", "name": "Allow once" },
+      { "optionId": "reject-once", "kind": "reject_once", "name": "Reject once" }
+    ]
+  }
+}

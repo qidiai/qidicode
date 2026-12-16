@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "coverage": {
+    "HUB-01": ["session_update.json", "session_new_response.json"],
+    "HUB-02": ["permission_request.json", "ask_user_request.json", "exit_plan_mode_request.json"],
+    "HUB-03": ["permission_request.json", "session_load_response.json"],
+    "HUB-04": ["interaction_resolved.json"],
+    "HUB-05": ["session_update.json"],
+    "HUB-06": ["initialize_request.json", "initialize_response.json"],
+    "HUB-07": ["detach_response.json", "terminal_close_response.json", "evict_sessions.json"],
+    "HUB-08": ["initialize_request.json", "session_new_response.json"],
+    "HUB-09": ["session_update.json"],
+    "HUB-10": ["session_load_response.json", "session_update.json"],
+    "WS-01": ["initialize_request.json", "session_new_response.json", "session_update.json"],
+    "WS-02": [],
+    "WS-03": []
+  },
+  "notes": "Static ACP wire shapes. Tests replace placeholders and add deterministic IDs/session IDs; no fixture performs network I/O."
+}

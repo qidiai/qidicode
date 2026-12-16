@@ -1,0 +1,25 @@
+{
+  "jsonrpc": "2.0",
+  "id": "{{ID}}",
+  "method": "initialize",
+  "params": {
+    "protocolVersion": 1,
+    "clientCapabilities": {
+      "fs": { "readTextFile": false, "writeTextFile": false },
+      "terminal": false
+    },
+    "_meta": {
+      "clientIdentifier": "{{CLIENT_TYPE}}",
+      "mcpApps": false,
+      "qidiMobile": {
+        "capabilities": {
+          "planMode": true,
+          "askUserQuestion": true,
+          "interject": true,
+          "modelSwitch": true,
+          "sessionList": true
+        }
+      }
+    }
+  }
+}

@@ -3,6 +3,21 @@
 //! [`acp::Agent`] trait implementation for [`MvpAgent`].
 //! Co-located child of `mvp_agent` (`use super::*`).
 use super::*;
+/// ACP `promptCapabilities` advertised by `initialize`.
+///
+/// `audio` opts the agent in to [`acp::ContentBlock::Audio`] — the `audio`
+/// block the phone sends in "发语音" mode (see
+/// `docs/mobile/voice1-wechat-audio.md`, Workstream B). The turn pipeline
+/// transcribes those blocks through the local Whisper sidecar and prepends a
+/// `<voice_transcript>` envelope; without this flag a conforming client must
+/// not send audio at all. `embedded_context` keeps the pre-existing
+/// [`acp::ContentBlock::Resource`] opt-in.
+///
+/// Extracted (rather than inlined in `initialize`) so the exact wire contract
+/// stays unit-testable without standing up a full agent (auth + model plumbing).
+fn prompt_capabilities() -> acp::PromptCapabilities {
+    acp::PromptCapabilities::new().embedded_context(true).audio(true)
+}
 #[async_trait::async_trait(?Send)]
 impl acp::Agent for MvpAgent {
     /// In the meta, we provide
@@ -352,7 +367,9 @@ impl acp::Agent for MvpAgent {
             .default_auth_method_id
             .as_ref()
             .map(|id| id.0.to_string());
-        if let Some(default_id) = built.default_auth_method_id {
+        if self.auth_method_id.load().is_none()
+            && let Some(default_id) = built.default_auth_method_id
+        {
             cf_telemetry::unified_log::info(
                 "auth method selection",
                 None,
@@ -405,9 +422,7 @@ impl acp::Agent for MvpAgent {
                                 .as_object()
                                 .cloned(),
                         )
-                        .prompt_capabilities(
-                            acp::PromptCapabilities::new().embedded_context(true),
-                        )
+                        .prompt_capabilities(prompt_capabilities())
                         .mcp_capabilities(
                             acp::McpCapabilities::new().http(true).sse(true),
                         ),
@@ -3881,5 +3896,25 @@ impl acp::Agent for MvpAgent {
             );
         }
         Ok(())
+    }
+}
+/// Voice-1 Workstream B contract: `initialize` must advertise the `audio`
+/// prompt capability, otherwise a conforming client (the phone) may not send
+/// `audio` content blocks at all and "发语音" mode is silently unusable.
+#[cfg(test)]
+mod capability_tests {
+    use super::prompt_capabilities;
+    #[test]
+    fn initialize_advertises_audio_prompt_capability() {
+        let caps = prompt_capabilities();
+        assert!(caps.audio, "the `audio` prompt capability must be advertised");
+        assert!(
+            caps.embedded_context,
+            "embedded_context opt-in must not regress while adding audio"
+        );
+        // Wire-level assertion: clients read `promptCapabilities.audio`.
+        let wire = serde_json::to_value(&caps).expect("capabilities serialize");
+        assert_eq!(wire["audio"], serde_json::json!(true));
+        assert_eq!(wire["embeddedContext"], serde_json::json!(true));
     }
 }

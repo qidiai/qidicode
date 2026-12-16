@@ -10,12 +10,16 @@ use tracing::Instrument;
 use crate::{
     AcpMethod, acp_send,
     common::AcpResult,
-    message::{AcpAgentMessage, AcpArgs, AcpClientMessage, AcpRequest, AcpSide},
+    message::{
+        AcpAgentMessage, AcpArgs, AcpClientMessage, AcpRequest, AcpSide, client_message_method_name,
+    },
 };
 
 type SpawnFn = Rc<dyn Fn(Pin<Box<dyn Future<Output = ()>>>)>;
 /// Callback that creates a `tracing::Span` from `_meta` for distributed tracing.
 type OnMetaFn = Rc<dyn Fn(&acp::Meta) -> tracing::Span>;
+/// Optional agent-to-client message gate. Returning `false` rejects the message.
+type ClientMessageFilter = Rc<dyn Fn(&AcpClientMessage) -> bool>;
 
 /// Gateway receiver - allows sending messages to it via a channel and it will
 /// forward them to an underlying connection.
@@ -25,6 +29,7 @@ pub struct AcpGatewayReceiver<S: AcpSide, C> {
     tracing: bool,
     spawn_fn: SpawnFn,
     on_meta: Option<OnMetaFn>,
+    client_message_filter: Option<ClientMessageFilter>,
 }
 
 impl<S: AcpSide, C> AcpGatewayReceiver<S, C> {
@@ -37,6 +42,7 @@ impl<S: AcpSide, C> AcpGatewayReceiver<S, C> {
                 tokio::task::spawn_local(fut);
             }),
             on_meta: None,
+            client_message_filter: None,
         }
     }
 
@@ -60,6 +66,19 @@ impl<S: AcpSide, C> AcpGatewayReceiver<S, C> {
     /// Hook that builds a `tracing::Span` from `_meta` to `.instrument()` dispatched messages.
     pub fn with_on_meta(mut self, f: impl Fn(&acp::Meta) -> tracing::Span + 'static) -> Self {
         self.on_meta = Some(Rc::new(f));
+        self
+    }
+
+    /// Gate agent-to-client messages before they reach the connection.
+    ///
+    /// The filter is consulted only by the agent-side gateway receiver;
+    /// client-to-agent traffic is unchanged. Rejected requests receive
+    /// `method_not_found`, while rejected notifications are dropped.
+    pub fn with_client_message_filter(
+        mut self,
+        f: impl Fn(&AcpClientMessage) -> bool + 'static,
+    ) -> Self {
+        self.client_message_filter = Some(Rc::new(f));
         self
     }
 }
@@ -107,6 +126,31 @@ pub type AcpAgentGatewayReceiver = AcpGatewayReceiver<acp::AgentSide, acp::Agent
 pub type AcpAgentGatewaySender = AcpGatewaySender<acp::AgentSide>;
 pub type AcpClientGatewayReceiver = AcpGatewayReceiver<acp::ClientSide, acp::ClientSideConnection>;
 pub type AcpClientGatewaySender = AcpGatewaySender<acp::ClientSide>;
+
+/// Complete a filtered client message without invoking the client.
+fn reject_client_message(message: AcpClientMessage) {
+    macro_rules! reject_request {
+        ($args:expr) => {{
+            let _ = ($args)
+                .response_tx
+                .send(Err(acp::Error::method_not_found()));
+        }};
+    }
+
+    match message {
+        AcpClientMessage::RequestPermission(args) => reject_request!(args),
+        AcpClientMessage::ReadTextFile(args) => reject_request!(args),
+        AcpClientMessage::WriteTextFile(args) => reject_request!(args),
+        AcpClientMessage::SessionNotification(args) => drop(args),
+        AcpClientMessage::CreateTerminal(args) => reject_request!(args),
+        AcpClientMessage::TerminalOutput(args) => reject_request!(args),
+        AcpClientMessage::ReleaseTerminal(args) => reject_request!(args),
+        AcpClientMessage::WaitForTerminalExit(args) => reject_request!(args),
+        AcpClientMessage::KillTerminalCommand(args) => reject_request!(args),
+        AcpClientMessage::ExtMethod(args) => reject_request!(args),
+        AcpClientMessage::ExtNotification(args) => drop(args),
+    }
+}
 
 fn before_request<T: AcpRequest>(args: &AcpArgs<T>, tracing: bool) -> Option<String> {
     tracing.then(|| {
@@ -235,7 +279,16 @@ impl<C: acp::Client + 'static> AcpGatewayReceiver<acp::AgentSide, C> {
         let conn = Rc::new(self.conn);
         let spawn = self.spawn_fn.clone();
         let on_meta = self.on_meta.clone();
+        let client_message_filter = self.client_message_filter.clone();
         while let Some(msg) = self.rx.recv().await {
+            if let Some(filter) = &client_message_filter
+                && !filter(&msg)
+            {
+                let method = client_message_method_name(&msg);
+                tracing::debug!(method, "blocked agent-to-client message");
+                reject_client_message(msg);
+                continue;
+            }
             let conn = conn.clone();
             match msg {
                 AcpClientMessage::RequestPermission(args) => {
@@ -528,6 +581,152 @@ mod tests {
     use std::rc::Rc;
 
     use agent_client_protocol as acp;
+    use serde_json::value::RawValue;
+
+    use crate::message::client_message_effective_method;
+
+    struct FilterTrackingClient {
+        calls: Rc<RefCell<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl acp::Client for FilterTrackingClient {
+        async fn request_permission(
+            &self,
+            _: acp::RequestPermissionRequest,
+        ) -> acp::Result<acp::RequestPermissionResponse> {
+            unimplemented!()
+        }
+
+        async fn session_notification(&self, _: acp::SessionNotification) -> acp::Result<()> {
+            self.calls.borrow_mut().push("session/update".into());
+            Ok(())
+        }
+
+        async fn ext_method(&self, args: acp::ExtRequest) -> acp::Result<acp::ExtResponse> {
+            self.calls.borrow_mut().push(args.method.to_string());
+            Ok(acp::ExtResponse::new(raw_json(serde_json::json!({}))))
+        }
+
+        async fn ext_notification(&self, args: acp::ExtNotification) -> acp::Result<()> {
+            self.calls.borrow_mut().push(args.method.to_string());
+            Ok(())
+        }
+    }
+
+    fn raw_json(value: serde_json::Value) -> std::sync::Arc<RawValue> {
+        serde_json::value::to_raw_value(&value)
+            .expect("test JSON should serialize")
+            .into()
+    }
+
+    fn ext_request(method: &str) -> acp::ExtRequest {
+        acp::ExtRequest::new(method, raw_json(serde_json::json!({})))
+    }
+
+    #[tokio::test]
+    async fn client_message_filter_allows_request_forwarding() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let calls = Rc::new(RefCell::new(Vec::new()));
+                let (sender, receiver) = acp_gateway::<acp::AgentSide, _>(FilterTrackingClient {
+                    calls: calls.clone(),
+                });
+                let receiver = receiver.with_client_message_filter(|_| true);
+                tokio::task::spawn_local(receiver.run());
+
+                sender
+                    .send(ext_request("x.ai/allowed"))
+                    .await
+                    .expect("allowed request should reach the client");
+
+                assert_eq!(&*calls.borrow(), &["x.ai/allowed".to_string()]);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn client_message_filter_rejects_request_with_method_not_found() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let calls = Rc::new(RefCell::new(Vec::new()));
+                let (sender, receiver) = acp_gateway::<acp::AgentSide, _>(FilterTrackingClient {
+                    calls: calls.clone(),
+                });
+                let receiver = receiver.with_client_message_filter(|_| false);
+                tokio::task::spawn_local(receiver.run());
+
+                let error = sender
+                    .send(ext_request("x.ai/blocked"))
+                    .await
+                    .expect_err("blocked request must not reach the client");
+
+                assert_eq!(error.code, acp::ErrorCode::MethodNotFound);
+                assert!(calls.borrow().is_empty());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn client_message_filter_checks_direct_and_wrapped_inner_methods() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let calls = Rc::new(RefCell::new(Vec::new()));
+                let (sender, receiver) = acp_gateway::<acp::AgentSide, _>(FilterTrackingClient {
+                    calls: calls.clone(),
+                });
+                let receiver = receiver.with_client_message_filter(|message| {
+                    client_message_effective_method(message) != "x.ai/ask_user_question"
+                });
+                tokio::task::spawn_local(receiver.run());
+
+                let wrapped = acp::ExtRequest::new(
+                    "x.ai/session_notification",
+                    raw_json(serde_json::json!({
+                        "method": "x.ai/ask_user_question",
+                        "params": {}
+                    })),
+                );
+                for request in [ext_request("x.ai/ask_user_question"), wrapped] {
+                    let error = sender
+                        .send(request)
+                        .await
+                        .expect_err("unsupported direct/wrapped request must be rejected");
+                    assert_eq!(error.code, acp::ErrorCode::MethodNotFound);
+                }
+                assert!(calls.borrow().is_empty());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn client_message_filter_drops_rejected_notification() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let calls = Rc::new(RefCell::new(Vec::new()));
+                let (sender, receiver) = acp_gateway::<acp::AgentSide, _>(FilterTrackingClient {
+                    calls: calls.clone(),
+                });
+                let receiver = receiver.with_client_message_filter(|message| {
+                    client_message_effective_method(message) != "x.ai/session/interjection"
+                });
+                tokio::task::spawn_local(receiver.run());
+
+                assert!(sender.forward_fire_and_forget(acp::ExtNotification::new(
+                    "x.ai/session/interjection",
+                    raw_json(serde_json::json!({})),
+                )));
+                // The allowed request is a barrier: the gateway processes
+                // messages sequentially, so the notification was handled first.
+                sender
+                    .send(ext_request("x.ai/allowed"))
+                    .await
+                    .expect("barrier request should be forwarded");
+
+                assert_eq!(&*calls.borrow(), &["x.ai/allowed".to_string()]);
+            })
+            .await;
+    }
 
     struct OrderTrackingClient {
         log: Rc<RefCell<Vec<String>>>,

@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "method": "session/update",
+  "params": {
+    "sessionId": "{{SESSION_ID}}",
+    "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "seq": 1,
+      "content": { "type": "text", "text": "{{TEXT}}" }
+    }
+  }
+}

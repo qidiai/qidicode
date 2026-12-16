@@ -1,0 +1,18 @@
+{
+  "jsonrpc": "2.0",
+  "id": "{{ID}}",
+  "method": "x.ai/exit_plan_mode",
+  "params": {
+    "sessionId": "{{SESSION_ID}}",
+    "toolCall": {
+      "toolCallId": "{{TOOL_CALL_ID}}",
+      "title": "Exit plan mode",
+      "kind": "other",
+      "status": "pending"
+    },
+    "options": [
+      { "optionId": "execute", "kind": "allow_once", "name": "Execute plan" },
+      { "optionId": "revise", "kind": "reject_once", "name": "Revise plan" }
+    ]
+  }
+}

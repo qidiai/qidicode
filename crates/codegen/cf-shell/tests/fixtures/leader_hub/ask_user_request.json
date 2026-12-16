@@ -1,0 +1,24 @@
+{
+  "jsonrpc": "2.0",
+  "id": "{{ID}}",
+  "method": "x.ai/ask_user_question",
+  "params": {
+    "sessionId": "{{SESSION_ID}}",
+    "toolCall": {
+      "toolCallId": "{{TOOL_CALL_ID}}",
+      "title": "Choose a path",
+      "kind": "other",
+      "status": "pending"
+    },
+    "questions": [
+      {
+        "id": "q1",
+        "question": "Which path?",
+        "options": [
+          { "id": "a1", "label": "Path A" },
+          { "id": "a2", "label": "Path B" }
+        ]
+      }
+    ]
+  }
+}

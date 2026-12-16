@@ -222,7 +222,7 @@ pub(crate) async fn apply(
         required_agent_type: Some(required_agent_type.clone()),
         current_agent_type: None,
     });
-    if agent.cfg.borrow().mode != config::AgentMode::Leader {
+    if !agent.cfg.borrow().mode.uses_session_scoped_model_state() {
         agent.models_manager.set_current_model_id(model_id);
         agent
             .models_manager

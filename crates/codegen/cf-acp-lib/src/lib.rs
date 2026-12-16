@@ -19,7 +19,8 @@ pub use self::{
     message::{
         AcpAgentMessage, AcpAgentMessageBox, AcpAgentMessageGeneric, AcpArgs, AcpArgsBox,
         AcpClientMessage, AcpClientMessageBox, AcpClientMessageGeneric, AcpMethod, AcpRequest,
-        AcpSide, Boxed, StorageMarker, Unboxed,
+        AcpSide, Boxed, StorageMarker, Unboxed, client_message_effective_method,
+        client_message_method_name,
     },
 };
 

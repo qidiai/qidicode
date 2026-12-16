@@ -2250,6 +2250,60 @@ mod tests {
     }
 
     #[test]
+    fn turn_completed_usage_serializes_camel_case_wire_fields() {
+        // Construct the wire value directly so every optional field is present;
+        // cost trust-gating/scrubbing is covered by the projection tests below.
+        let usage = PromptUsage {
+            totals: PromptUsageModel {
+                input_tokens: 1_000,
+                output_tokens: 250,
+                total_tokens: 1_250,
+                cached_read_tokens: 400,
+                reasoning_tokens: 100,
+                cost_usd_ticks: Some(2_500_000_000),
+                cost_is_partial: true,
+                ..Default::default()
+            },
+            model_usage: Default::default(),
+            num_turns: 2,
+            usage_is_incomplete: true,
+        };
+        let update = SessionUpdate::TurnCompleted {
+            prompt_id: "p-usage".into(),
+            stop_reason: "end_turn".into(),
+            agent_result: None,
+            usage: Some(usage),
+        };
+
+        let json = serde_json::to_value(update).unwrap();
+        let usage = &json["usage"];
+        assert_eq!(usage["inputTokens"], 1_000);
+        assert_eq!(usage["outputTokens"], 250);
+        assert_eq!(usage["totalTokens"], 1_250);
+        assert_eq!(usage["cachedReadTokens"], 400);
+        assert_eq!(usage["reasoningTokens"], 100);
+        assert_eq!(usage["costUsdTicks"], 2_500_000_000_i64);
+        assert_eq!(usage["usageIsIncomplete"], true);
+        assert_eq!(usage["costIsPartial"], true);
+
+        for snake_case_key in [
+            "input_tokens",
+            "output_tokens",
+            "total_tokens",
+            "cached_read_tokens",
+            "reasoning_tokens",
+            "cost_usd_ticks",
+            "usage_is_incomplete",
+            "cost_is_partial",
+        ] {
+            assert!(
+                usage.get(snake_case_key).is_none(),
+                "TurnCompleted.usage must not expose snake_case key {snake_case_key}"
+            );
+        }
+    }
+
+    #[test]
     fn turn_completed_optional_fields_skipped_when_none() {
         let update = SessionUpdate::TurnCompleted {
             prompt_id: "p-2".into(),

@@ -58,7 +58,10 @@ mod server;
 pub(crate) mod test_support;
 mod transport;
 use crate::env::QidiBuildEnvironment;
-pub use client::{ClientError, DisconnectReason, LeaderClient, LeaderRegistration};
+pub use client::{
+    BoundedLeaderClient, ClientError, DisconnectReason, LeaderClient, LeaderClientPolicy,
+    LeaderRegistration,
+};
 pub use lock::{
     LEADER_SOCKET_ENV, LeaderLock, LockError, compute_ws_url_suffix, lock_path_for_ws_url,
     lock_path_for_ws_url_in, socket_path_for_ws_url, socket_path_for_ws_url_in,
@@ -70,8 +73,9 @@ pub use protocol::{
 };
 use serde::{Deserialize, Serialize};
 pub use server::{
-    LeaderServerControlState, LeaderServerMetadata, ServerError, ServerHandle, run_leader_server,
-    spawn_leader_server,
+    InitializeCoordinator, InitializeRoute, LeaderAgentReceiver, LeaderAgentSender,
+    LeaderServerControlState, LeaderServerMetadata, ServerError, ServerHandle,
+    SessionDetachOutcome, SessionHub, run_leader_server, spawn_leader_server,
 };
 use std::fs;
 use std::path::{Path, PathBuf};

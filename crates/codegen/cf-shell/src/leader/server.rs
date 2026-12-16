@@ -1,4 +1,4 @@
-﻿use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -20,20 +20,28 @@ use super::protocol::{
 };
 use super::transport::{LeaderListener, LeaderStream};
 use crate::agent::activity::AgentActivity;
+use crate::agent::client_capabilities::MobileClientCapabilities;
 use crate::auth::AuthManager;
 use crate::cpu_profile::{
     ControlError, ControlErrorCode, CpuProfileManager, CpuProfileStartOptions, CpuProfileStatus,
     ShutdownStopDisposition,
 };
-use agent_client_protocol::AGENT_METHOD_NAMES;
-use kanal::{AsyncReceiver, AsyncSender};
+use agent_client_protocol::{self as acp, AGENT_METHOD_NAMES};
+use cf_computer_hub_sdk::{AuthCredential, AuthIdentity, AuthProvider};
+use cf_workspace::WorkspaceHandle;
 use parking_lot::Mutex;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, trace, warn};
-use cf_computer_hub_sdk::{AuthCredential, AuthIdentity, AuthProvider};
-use cf_workspace::WorkspaceHandle;
 const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(30);
+/// Bounded leader event queue. A burst of client traffic may wait for the
+/// router, but can never grow memory without limit.
+const LEADER_EVENT_QUEUE_CAPACITY: usize = 1024;
+/// Bounded per-client outbound queue. A client that stops reading is cancelled
+/// after this many queued messages; other clients continue unaffected.
+const LEADER_CLIENT_QUEUE_CAPACITY: usize = 4096;
+/// Bound a single socket write so a wedged peer cannot pin its handler forever.
+const LEADER_CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Separator for namespacing request IDs. Using pipe character which is:
 /// - Valid in JSON strings (no escaping needed)
 /// - Unlikely to appear in typical JSON-RPC IDs (usually numbers or UUIDs)
@@ -97,21 +105,17 @@ where
     }
 }
 struct ClientState {
-    tx: AsyncSender<ClientOutbound>,
+    tx: mpsc::Sender<ClientOutbound>,
+    cancel: CancellationToken,
     mode: ClientMode,
     capabilities: ClientCapabilities,
+    /// Parsed from the client's initialize `_meta.qidiMobile.capabilities`.
+    /// `None` preserves legacy allow-all behavior.
+    mobile_capabilities: Option<MobileClientCapabilities>,
     /// The client type string from IPC registration (e.g., "grok-tui", "grok-code-extension").
     /// Injected into `initialize` requests as `clientIdentifier` so the agent knows the real
     /// client type even when multiple clients share one leader process.
     client_type: String,
-    /// Set to `true` once the client's `initialize` request has been seen and had
-    /// `clientIdentifier` injected. Until `initialize` is observed (regardless of how many
-    /// earlier messages arrived), each ACP message is checked so we never miss a late
-    /// `initialize`. After it is seen once, we skip the per-message parse as an optimisation.
-    initialize_seen: bool,
-    /// Patch the next response's `modelState.currentModelId` to match `default_model`.
-    /// Set on outbound `initialize`, cleared after patching the response.
-    patch_initialize_model: bool,
     /// Whether this client has completed IPC registration. Used to keep `client_count`
     /// accurate — only registered clients are counted, so pre-registration connections
     /// (which may time out) don't inflate the count and block auto-updates.
@@ -151,6 +155,7 @@ impl LeaderServerControlState {
             profile_formats: manager.profile_formats().to_vec(),
             workspace_exposure: true,
             relaunch_v1: true,
+            session_hub_v1: true,
         }
     }
 }
@@ -543,86 +548,11 @@ fn extract_child_session_event(json: &serde_json::Value) -> Option<ChildSessionE
         _ => None,
     }
 }
-/// Drop a finished child's route + driver and detach it from the child forest,
-/// RE-PARENTING any still-live grandchildren onto the finished child's own
-/// parent. Re-parenting (not cascade-prune) keeps a still-running grandchild
-/// of a finished intermediate reachable from the root: `backfill_child_routes`
-/// only follows forward edges, so a subtree left dangling under the removed
-/// child would never be reached on a root `session/load`. A genuinely-dead leaf
-/// (no surviving children) is simply removed.
-///
-/// The current parent is found by searching the forest — not taken from the
-/// finish notification's sessionId — so a grandchild already re-parented by an
-/// earlier intermediate finish is still detached from its correct edge.
-fn prune_child_route(
-    child_sid: &str,
-    session_subscribers: &mut HashMap<String, HashSet<ClientId>>,
-    session_driver: &mut HashMap<String, ClientId>,
-    child_sessions: &mut HashMap<String, HashSet<String>>,
-) {
-    session_subscribers.remove(child_sid);
-    session_driver.remove(child_sid);
-    let parent = child_sessions
-        .iter()
-        .find_map(|(p, kids)| kids.contains(child_sid).then(|| p.clone()));
-    if let Some(ref parent) = parent
-        && let Some(kids) = child_sessions.get_mut(parent)
-    {
-        kids.remove(child_sid);
-    }
-    if let Some(grandchildren) = child_sessions.remove(child_sid)
-        && let Some(ref parent) = parent
-    {
-        child_sessions
-            .entry(parent.clone())
-            .or_default()
-            .extend(grandchildren);
-    }
-    if let Some(parent) = parent
-        && child_sessions.get(&parent).is_some_and(HashSet::is_empty)
-    {
-        child_sessions.remove(&parent);
-    }
-}
-/// Subscribe `client` to every live descendant of `parent` (walking the
-/// parent→children index, depth-safe via a visited set) and give driverless
-/// descendants the parent's driver. Child routes are otherwise spawn-time
-/// snapshots, so without this a client that attaches to the parent AFTER a
-/// subagent spawned (late attach, reconnect) never receives the child's live
-/// updates.
-fn backfill_child_routes(
-    parent: &str,
-    client: ClientId,
-    child_sessions: &HashMap<String, HashSet<String>>,
-    session_subscribers: &mut HashMap<String, HashSet<ClientId>>,
-    session_driver: &mut HashMap<String, ClientId>,
-) {
-    let parent_driver = session_driver.get(parent).copied();
-    let mut stack: Vec<&str> = vec![parent];
-    let mut visited: HashSet<&str> = HashSet::new();
-    while let Some(sid) = stack.pop() {
-        let Some(children) = child_sessions.get(sid) else {
-            continue;
-        };
-        for child in children {
-            if !visited.insert(child.as_str()) {
-                continue;
-            }
-            session_subscribers
-                .entry(child.clone())
-                .or_default()
-                .insert(client);
-            if let Some(driver) = parent_driver {
-                session_driver.entry(child.clone()).or_insert(driver);
-            }
-            stack.push(child);
-        }
-    }
-}
 /// Inject client capabilities into a session/new request, **in place**.
 ///
 /// If the payload is a session/new request:
 /// - If the client has yolo_mode enabled, injects `yoloMode: true` into the request's `_meta` object.
+/// - If the client has auto_mode enabled, injects `autoMode: true` into the request's `_meta` object.
 /// - If the client has default_model set and the request doesn't already have a modelId,
 ///   injects `modelId` into the request's `_meta` object.
 /// - Injects `clientIdentifier` so the agent can track which client owns each session
@@ -664,10 +594,7 @@ fn inject_capabilities_into_session_new(
                 meta_obj.insert("yoloMode".to_string(), serde_json::json!(true));
                 debug!("Injected yoloMode=true into session/new request");
             }
-            if capabilities.auto_mode
-                && !capabilities.yolo_mode
-                && !meta_obj.contains_key("autoMode")
-            {
+            if capabilities.auto_mode && !meta_obj.contains_key("autoMode") {
                 meta_obj.insert("autoMode".to_string(), serde_json::json!(true));
                 debug!("Injected autoMode=true into session request");
             }
@@ -725,9 +652,8 @@ fn inject_capabilities_into_session_new(
 /// Only injects if `clientIdentifier` is not already present in `_meta` — respects
 /// explicit client-provided values.
 ///
-/// Mutates `json` in place. Returns `(mutated, was_initialize)`. The second
-/// boolean is `true` only when the message was an `initialize` request,
-/// allowing the caller to record that `initialize` has been seen.
+/// Mutates `json` in place. Returns `(mutated, was_initialize)` so callers can
+/// distinguish an idempotent no-op from a message that is not `initialize`.
 fn inject_client_identity_into_initialize(
     json: &mut serde_json::Value,
     client_type: &str,
@@ -883,6 +809,654 @@ fn patch_initialize_response_model(
     }
     false
 }
+
+/// Multi-client session routing state.
+///
+/// The hub owns only deterministic routing state. Socket I/O and ACP payload
+/// parsing stay in the leader router, which makes driver election, detach, and
+/// interaction-cache behavior directly testable without a live agent.
+#[derive(Debug, Default)]
+pub struct SessionHub {
+    subscribers: HashMap<String, HashSet<ClientId>>,
+    drivers: HashMap<String, ClientId>,
+    child_sessions: HashMap<String, HashSet<String>>,
+    interactions: HashMap<String, HashMap<String, Arc<str>>>,
+    /// Reverse-request id -> (session id, tool call id), retained after
+    /// resolution as a first-answer-wins tombstone until terminal close.
+    interaction_response_routes: HashMap<String, (String, String)>,
+    answered_interaction_requests: HashSet<String>,
+    capable_clients: HashSet<ClientId>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SessionDetachOutcome {
+    /// Sessions whose last subscriber disappeared and which must be evicted.
+    pub evicted_sessions: Vec<String>,
+    /// Sessions whose driver moved to another capable subscriber.
+    pub transferred_drivers: Vec<(String, ClientId)>,
+}
+
+impl SessionHub {
+    /// Record whether a connected client may own driver-only reverse requests.
+    pub fn register_client(&mut self, client_id: ClientId, capable: bool) {
+        if capable {
+            self.capable_clients.insert(client_id);
+        } else {
+            self.capable_clients.remove(&client_id);
+        }
+    }
+
+    /// Subscribe a client and backfill every currently-live descendant.
+    pub fn subscribe(&mut self, client_id: ClientId, session_id: &str) {
+        self.subscribers
+            .entry(session_id.to_string())
+            .or_default()
+            .insert(client_id);
+        self.ensure_driver(session_id);
+
+        let parent_driver = self.drivers.get(session_id).copied();
+        let mut stack = vec![session_id.to_string()];
+        let mut visited = HashSet::new();
+        while let Some(parent) = stack.pop() {
+            let children = self
+                .child_sessions
+                .get(&parent)
+                .cloned()
+                .unwrap_or_default();
+            for child in children {
+                if !visited.insert(child.clone()) {
+                    continue;
+                }
+                self.subscribers
+                    .entry(child.clone())
+                    .or_default()
+                    .insert(client_id);
+                if let Some(driver) = parent_driver {
+                    self.drivers.entry(child.clone()).or_insert(driver);
+                }
+                self.ensure_driver(&child);
+                stack.push(child.clone());
+            }
+        }
+    }
+
+    pub fn has_session(&self, session_id: &str) -> bool {
+        self.subscribers.contains_key(session_id)
+    }
+
+    pub fn driver(&self, session_id: &str) -> Option<ClientId> {
+        self.drivers.get(session_id).copied()
+    }
+
+    pub fn subscribers(&self, session_id: &str) -> Vec<ClientId> {
+        let mut ids: Vec<_> = self
+            .subscribers
+            .get(session_id)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
+        ids.sort_by_key(|id| id.0);
+        ids
+    }
+
+    /// Detach one client from a session and its live descendants.
+    ///
+    /// Interaction payloads deliberately survive: the agent may still have a
+    /// tool call parked, and a reconnecting client must be able to replay it.
+    pub fn detach(&mut self, client_id: ClientId, session_id: &str) -> SessionDetachOutcome {
+        let sessions = self.session_and_descendants(session_id);
+        self.remove_client_from_sessions(client_id, &sessions)
+    }
+
+    /// Remove a disconnected client from every session.
+    pub fn disconnect(&mut self, client_id: ClientId) -> SessionDetachOutcome {
+        self.capable_clients.remove(&client_id);
+        let sessions: Vec<String> = self
+            .subscribers
+            .iter()
+            .filter_map(|(sid, subs)| subs.contains(&client_id).then(|| sid.clone()))
+            .collect();
+        self.remove_client_from_sessions(client_id, &sessions)
+    }
+
+    /// Terminal close removes the whole session route (and descendants) without
+    /// emitting a detach eviction; the agent receives the terminal close itself.
+    pub fn close_session(&mut self, session_id: &str) {
+        let sessions = self.session_and_descendants(session_id);
+        let closed: HashSet<String> = sessions.iter().cloned().collect();
+        for sid in sessions {
+            self.subscribers.remove(&sid);
+            self.drivers.remove(&sid);
+            self.interactions.remove(&sid);
+            self.child_sessions.remove(&sid);
+        }
+        self.child_sessions.retain(|_, children| {
+            children.retain(|child| !closed.contains(child));
+            !children.is_empty()
+        });
+        let closed_response_ids: Vec<String> = self
+            .interaction_response_routes
+            .iter()
+            .filter_map(|(id, (sid, _))| closed.contains(sid).then(|| id.clone()))
+            .collect();
+        for id in closed_response_ids {
+            self.interaction_response_routes.remove(&id);
+            self.answered_interaction_requests.remove(&id);
+        }
+    }
+
+    pub fn cache_interaction(&mut self, session_id: &str, tool_call_id: &str, payload: Arc<str>) {
+        self.cache_interaction_with_id(session_id, tool_call_id, None, payload);
+    }
+
+    pub fn cache_interaction_with_id(
+        &mut self,
+        session_id: &str,
+        tool_call_id: &str,
+        request_id: Option<&serde_json::Value>,
+        payload: Arc<str>,
+    ) {
+        self.interactions
+            .entry(session_id.to_string())
+            .or_default()
+            .insert(tool_call_id.to_string(), payload);
+        if let Some(request_id) = request_id {
+            let key = json_id_key(request_id);
+            self.interaction_response_routes.insert(
+                key.clone(),
+                (session_id.to_string(), tool_call_id.to_string()),
+            );
+            self.answered_interaction_requests.remove(&key);
+        }
+    }
+
+    /// Reject an interaction that no current subscriber can handle.
+    ///
+    /// The pending payload must not be replayed to a later client, but the
+    /// response route remains as an already-handled tombstone so a late client
+    /// response is dropped instead of being forwarded as an ordinary message.
+    /// Terminal session close removes the tombstone.
+    pub fn reject_interaction_with_id(
+        &mut self,
+        session_id: &str,
+        tool_call_id: &str,
+        request_id: Option<&serde_json::Value>,
+    ) {
+        self.resolve_interaction(session_id, tool_call_id);
+        if let Some(request_id) = request_id {
+            let key = json_id_key(request_id);
+            self.interaction_response_routes.insert(
+                key.clone(),
+                (session_id.to_string(), tool_call_id.to_string()),
+            );
+            self.answered_interaction_requests.insert(key);
+        }
+    }
+
+    /// Claim the first client response to a shared interaction. Later
+    /// responses are dropped so the agent observes first-answer-wins.
+    pub fn has_interaction_response(&self, request_id: &serde_json::Value) -> bool {
+        self.interaction_response_routes
+            .contains_key(&json_id_key(request_id))
+    }
+
+    pub fn claim_interaction_response(&mut self, request_id: &serde_json::Value) -> bool {
+        let key = json_id_key(request_id);
+        if !self.interaction_response_routes.contains_key(&key) {
+            return false;
+        }
+        self.answered_interaction_requests.insert(key)
+    }
+
+    pub fn resolve_interaction(&mut self, session_id: &str, tool_call_id: &str) {
+        if let Some(pending) = self.interactions.get_mut(session_id) {
+            pending.remove(tool_call_id);
+            if pending.is_empty() {
+                self.interactions.remove(session_id);
+            }
+        }
+    }
+
+    pub fn pending_interactions(&self, session_id: &str) -> Vec<Arc<str>> {
+        let Some(pending) = self.interactions.get(session_id) else {
+            return Vec::new();
+        };
+        let mut keyed: Vec<_> = pending.iter().collect();
+        keyed.sort_by(|a, b| a.0.cmp(b.0));
+        keyed
+            .into_iter()
+            .map(|(_, payload)| payload.clone())
+            .collect()
+    }
+
+    /// Record a live subagent spawn and inherit the parent's subscribers.
+    pub fn child_spawned(&mut self, parent: &str, child: &str) {
+        self.child_sessions
+            .entry(parent.to_string())
+            .or_default()
+            .insert(child.to_string());
+        if let Some(subs) = self.subscribers.get(parent).cloned() {
+            self.subscribers.insert(child.to_string(), subs);
+        }
+        if let Some(driver) = self.drivers.get(parent).copied() {
+            self.drivers.entry(child.to_string()).or_insert(driver);
+        }
+        self.ensure_driver(child);
+    }
+
+    /// Record a spawn seen only in a targeted replay.
+    pub fn child_replayed(&mut self, parent: &str, child: &str, target: ClientId) {
+        self.child_sessions
+            .entry(parent.to_string())
+            .or_default()
+            .insert(child.to_string());
+        self.subscribers
+            .entry(child.to_string())
+            .or_default()
+            .insert(target);
+        if let Some(driver) = self.drivers.get(parent).copied() {
+            self.drivers.entry(child.to_string()).or_insert(driver);
+        }
+        self.ensure_driver(child);
+    }
+
+    /// Prune a finished child and re-parent still-live grandchildren.
+    pub fn child_finished(&mut self, child: &str) {
+        self.subscribers.remove(child);
+        self.drivers.remove(child);
+        let parent = self
+            .child_sessions
+            .iter()
+            .find_map(|(parent, kids)| kids.contains(child).then(|| parent.clone()));
+        if let Some(ref parent) = parent
+            && let Some(kids) = self.child_sessions.get_mut(parent)
+        {
+            kids.remove(child);
+        }
+        if let Some(grandchildren) = self.child_sessions.remove(child)
+            && let Some(ref parent) = parent
+        {
+            self.child_sessions
+                .entry(parent.clone())
+                .or_default()
+                .extend(grandchildren);
+        }
+        if let Some(parent) = parent
+            && self
+                .child_sessions
+                .get(&parent)
+                .is_some_and(HashSet::is_empty)
+        {
+            self.child_sessions.remove(&parent);
+        }
+    }
+
+    fn ensure_driver(&mut self, session_id: &str) {
+        let Some(subs) = self.subscribers.get(session_id) else {
+            self.drivers.remove(session_id);
+            return;
+        };
+        if subs.is_empty() {
+            self.drivers.remove(session_id);
+            return;
+        }
+        if let Some(current) = self.drivers.get(session_id).copied()
+            && subs.contains(&current)
+            && self.capable_clients.contains(&current)
+        {
+            return;
+        }
+        let next = subs
+            .iter()
+            .filter(|id| self.capable_clients.contains(id))
+            .min_by_key(|id| id.0)
+            .copied();
+        match next {
+            Some(next) => {
+                self.drivers.insert(session_id.to_string(), next);
+            }
+            None => {
+                self.drivers.remove(session_id);
+            }
+        }
+    }
+
+    fn remove_client_from_sessions(
+        &mut self,
+        client_id: ClientId,
+        sessions: &[String],
+    ) -> SessionDetachOutcome {
+        let mut outcome = SessionDetachOutcome::default();
+        for sid in sessions {
+            let old_driver = self.drivers.get(sid).copied();
+            let now_empty = if let Some(subs) = self.subscribers.get_mut(sid) {
+                subs.remove(&client_id);
+                subs.is_empty()
+            } else {
+                continue;
+            };
+            if now_empty {
+                self.subscribers.remove(sid);
+                self.drivers.remove(sid);
+                outcome.evicted_sessions.push(sid.clone());
+            } else {
+                self.ensure_driver(sid);
+                let new_driver = self.drivers.get(sid).copied();
+                if old_driver != new_driver
+                    && let Some(new_driver) = new_driver
+                {
+                    outcome.transferred_drivers.push((sid.clone(), new_driver));
+                }
+            }
+        }
+        outcome.evicted_sessions.sort();
+        outcome.transferred_drivers.sort_by(|a, b| a.0.cmp(&b.0));
+        outcome
+    }
+
+    fn session_and_descendants(&self, session_id: &str) -> Vec<String> {
+        let mut sessions = Vec::new();
+        let mut stack = vec![session_id.to_string()];
+        let mut visited = HashSet::new();
+        while let Some(sid) = stack.pop() {
+            if !visited.insert(sid.clone()) {
+                continue;
+            }
+            sessions.push(sid.clone());
+            if let Some(children) = self.child_sessions.get(&sid) {
+                stack.extend(children.iter().cloned());
+            }
+        }
+        sessions.sort();
+        sessions
+    }
+}
+
+#[derive(Debug, Clone)]
+struct InitializeWaiter {
+    client_id: ClientId,
+    request_id: serde_json::Value,
+    default_model: Option<String>,
+    mcp_apps: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct InitializeCoordinator {
+    cached_success: Option<serde_json::Value>,
+    in_flight_id: Option<String>,
+    waiters: Vec<InitializeWaiter>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum InitializeRoute {
+    /// Forward this initialize to the agent.
+    Forward,
+    /// Another initialize is in flight; hold this waiter.
+    Wait,
+    /// Replay the cached success with this client's id and capability patches.
+    Replay(String),
+}
+
+impl InitializeCoordinator {
+    pub fn is_in_flight(&self) -> bool {
+        self.in_flight_id.is_some()
+    }
+
+    pub fn has_cached_success(&self) -> bool {
+        self.cached_success.is_some()
+    }
+
+    pub fn route(
+        &mut self,
+        client_id: ClientId,
+        request_id: serde_json::Value,
+        namespaced_id: &str,
+        default_model: Option<String>,
+        mcp_apps: bool,
+    ) -> InitializeRoute {
+        if let Some(in_flight) = self.in_flight_id.as_ref() {
+            debug!(
+                in_flight,
+                client_id = client_id.0,
+                "Coalescing initialize request"
+            );
+            self.waiters.push(InitializeWaiter {
+                client_id,
+                request_id,
+                default_model,
+                mcp_apps,
+            });
+            return InitializeRoute::Wait;
+        }
+        if let Some(cached) = self.cached_success.as_ref() {
+            return InitializeRoute::Replay(patched_initialize_response(
+                cached,
+                &request_id,
+                default_model.as_deref(),
+                mcp_apps,
+            ));
+        }
+        self.in_flight_id = Some(namespaced_id.to_string());
+        self.waiters.push(InitializeWaiter {
+            client_id,
+            request_id,
+            default_model,
+            mcp_apps,
+        });
+        InitializeRoute::Forward
+    }
+
+    /// Complete the one in-flight initialize. Errors are returned to every
+    /// waiter but are never cached; a later initialize may retry.
+    pub fn complete(
+        &mut self,
+        response: &mut serde_json::Value,
+        namespaced_id: &str,
+    ) -> Option<Vec<(ClientId, String)>> {
+        if self.in_flight_id.as_deref() != Some(namespaced_id) {
+            return None;
+        }
+        let waiters = std::mem::take(&mut self.waiters);
+        self.in_flight_id = None;
+        let is_error = response.get("error").is_some();
+        if !is_error {
+            self.cached_success = Some(response.clone());
+        }
+        Some(
+            waiters
+                .into_iter()
+                .map(|waiter| {
+                    let payload = patched_initialize_response(
+                        response,
+                        &waiter.request_id,
+                        waiter.default_model.as_deref(),
+                        waiter.mcp_apps,
+                    );
+                    (waiter.client_id, payload)
+                })
+                .collect(),
+        )
+    }
+}
+
+fn patched_initialize_response(
+    response: &serde_json::Value,
+    request_id: &serde_json::Value,
+    default_model: Option<&str>,
+    mcp_apps: bool,
+) -> String {
+    let mut json = response.clone();
+    json["id"] = request_id.clone();
+    if json.get("error").is_none() {
+        patch_initialize_response_model(&mut json, &default_model.map(str::to_string));
+        if let Some(result) = json.get_mut("result").and_then(|v| v.as_object_mut()) {
+            let meta = result
+                .entry("meta")
+                .or_insert_with(|| serde_json::json!({}));
+            if let Some(meta) = meta.as_object_mut() {
+                meta.insert("mcpApps".to_string(), serde_json::json!(mcp_apps));
+            }
+        }
+    }
+    json.to_string()
+}
+
+fn client_can_drive(client_type: &str, capabilities: &ClientCapabilities) -> bool {
+    // Older non-mobile clients predate the terminal/fs capability bits and
+    // historically owned driver-only traffic. Keep that compatible behavior;
+    // the I2 mobile adapter explicitly advertises all three as false.
+    capabilities.terminal
+        || capabilities.fs_read
+        || capabilities.fs_write
+        || client_type != "qidi-mobile"
+}
+
+fn mobile_capabilities_from_initialize(
+    json: &serde_json::Value,
+) -> Option<MobileClientCapabilities> {
+    let params = json.get("params")?;
+    let request = serde_json::from_value::<acp::InitializeRequest>(params.clone()).ok()?;
+    MobileClientCapabilities::from_initialize_params(&request)
+}
+
+fn mcp_apps_from_initialize(json: &serde_json::Value) -> bool {
+    json.pointer("/params/_meta/mcpApps")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+fn client_allows_agent_method(client: &ClientState, method: &str) -> bool {
+    client
+        .mobile_capabilities
+        .as_ref()
+        .map_or(true, |capabilities| capabilities.allows_method(method))
+}
+
+fn json_id_key(id: &serde_json::Value) -> String {
+    serde_json::to_string(id).unwrap_or_else(|_| id.to_string())
+}
+
+fn json_rpc_error_payload(id: &serde_json::Value, code: i32, message: &str) -> String {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": message },
+    })
+    .to_string()
+}
+
+/// Try to enqueue one client message without ever blocking the router. A full
+/// queue cancels only that client's handler; fast clients keep flowing.
+fn try_send_client(
+    clients: &HashMap<ClientId, ClientState>,
+    client_id: ClientId,
+    message: ClientOutbound,
+) -> bool {
+    let Some(client) = clients.get(&client_id) else {
+        return false;
+    };
+    match client.tx.try_send(message) {
+        Ok(()) => true,
+        Err(mpsc::error::TrySendError::Full(_)) => {
+            warn!(
+                client_id = client_id.0,
+                "Evicting slow leader client: outbound queue full"
+            );
+            client.cancel.cancel();
+            false
+        }
+        Err(mpsc::error::TrySendError::Closed(_)) => false,
+    }
+}
+
+async fn write_outbound_with_timeout<W>(
+    writer: &mut W,
+    message: &ClientOutbound,
+) -> Result<(), ProtocolError>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    match tokio::time::timeout(LEADER_CLIENT_WRITE_TIMEOUT, write_outbound(writer, message)).await {
+        Ok(result) => result,
+        Err(_) => Err(ProtocolError::Io(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "leader client socket write timed out",
+        ))),
+    }
+}
+
+/// Give the router a bounded chance to enqueue final shutdown messages, then
+/// flush every outbound message already queued for this client.
+async fn drain_client_outbound<W>(writer: &mut W, server_rx: &mut mpsc::Receiver<ClientOutbound>)
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    for _ in 0..10 {
+        if !server_rx.is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    while let Ok(message) = server_rx.try_recv() {
+        if write_outbound_with_timeout(writer, &message).await.is_err() {
+            break;
+        }
+    }
+}
+
+/// Source-compatible sender abstraction: production uses a bounded Tokio
+/// channel, while existing tests and embedders may still pass an unbounded one.
+pub trait LeaderAgentSender: Clone + Send + 'static {
+    fn try_send_agent(&self, message: String) -> Result<(), mpsc::error::TrySendError<String>>;
+}
+
+impl LeaderAgentSender for mpsc::Sender<String> {
+    fn try_send_agent(&self, message: String) -> Result<(), mpsc::error::TrySendError<String>> {
+        self.try_send(message)
+    }
+}
+
+impl LeaderAgentSender for mpsc::UnboundedSender<String> {
+    fn try_send_agent(&self, message: String) -> Result<(), mpsc::error::TrySendError<String>> {
+        self.send(message)
+            .map_err(|error| mpsc::error::TrySendError::Closed(error.0))
+    }
+}
+
+/// Source-compatible receiver abstraction for the agent response queue.
+pub trait LeaderAgentReceiver {
+    fn recv_agent(&mut self) -> impl std::future::Future<Output = Option<String>> + Send;
+}
+
+impl LeaderAgentReceiver for mpsc::Receiver<String> {
+    async fn recv_agent(&mut self) -> Option<String> {
+        self.recv().await
+    }
+}
+
+impl LeaderAgentReceiver for mpsc::UnboundedReceiver<String> {
+    async fn recv_agent(&mut self) -> Option<String> {
+        self.recv().await
+    }
+}
+
+fn send_agent_best_effort<A: LeaderAgentSender>(tx: &A, payload: String) {
+    if let Err(error) = tx.try_send_agent(payload) {
+        warn!(?error, "Failed to enqueue leader internal agent message");
+    }
+}
+
+fn send_agent_method_not_found<A: LeaderAgentSender>(tx: &A, request: &serde_json::Value) {
+    let Some(id) = request.get("id") else {
+        return;
+    };
+    send_agent_best_effort(
+        tx,
+        json_rpc_error_payload(id, -32601, "No capable session driver for method"),
+    );
+}
+
 /// Extract model ID from a `session/setModel` request (for keeping `default_model` in sync).
 fn extract_model_id_from_set_model(json: &serde_json::Value) -> Option<String> {
     let method = json.get("method")?.as_str()?;
@@ -1492,10 +2066,10 @@ fn make_version_mismatch_notification(
 ///   integration tests to bypass the `"unknown"` constant that appears in dev builds
 ///   where `VERSION_WITH_COMMIT` is not set.
 /// * `control_state` - Leader-local control metadata and CPU profiling state
-pub async fn run_leader_server(
+pub async fn run_leader_server<A, R>(
     socket_path: std::path::PathBuf,
-    acp_tx: mpsc::UnboundedSender<String>,
-    mut response_rx: mpsc::UnboundedReceiver<String>,
+    acp_tx: A,
+    mut response_rx: R,
     cancel: CancellationToken,
     no_exit_on_disconnect: bool,
     client_count: Arc<AtomicUsize>,
@@ -1506,318 +2080,905 @@ pub async fn run_leader_server(
     shutdown_tx: watch::Sender<super::protocol::ShutdownReason>,
     leader_version_override: Option<&'static str>,
     control_state: LeaderServerControlState,
-) -> Result<(), ServerError> {
+) -> Result<(), ServerError>
+where
+    A: LeaderAgentSender,
+    R: LeaderAgentReceiver,
+{
     let _ = std::fs::remove_file(&socket_path);
     let shutdown_reason_rx = shutdown_tx.subscribe();
     let listener = LeaderListener::bind(&socket_path)?;
     info!("Leader server listening");
-    let (event_tx, event_rx) = kanal::unbounded_async::<ServerEvent>();
+    let (event_tx, mut event_rx) = mpsc::channel::<ServerEvent>(LEADER_EVENT_QUEUE_CAPACITY);
     let mut clients: HashMap<ClientId, ClientState> = HashMap::new();
-    let mut session_driver: HashMap<String, ClientId> = HashMap::new();
-    let mut session_subscribers: HashMap<String, std::collections::HashSet<ClientId>> =
-        HashMap::new();
-    let mut child_sessions: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut hub = SessionHub::default();
+    let mut initialize = InitializeCoordinator::default();
     let mut pending_load_by_req: HashMap<String, (ClientId, String)> = HashMap::new();
     let mut load_live_buffer: HashMap<(ClientId, String), Vec<BufferedLive>> = HashMap::new();
     let mut orphan_replay_warned: HashSet<ClientId> = HashSet::new();
     let mut load_replay_max_seq: HashMap<(ClientId, String), u64> = HashMap::new();
-    let mut interaction_requests: HashMap<String, HashMap<String, Arc<str>>> = HashMap::new();
     let mut last_active_client: Option<ClientId> = None;
     let mut had_clients = false;
     let mut pending_requests: usize = 0;
     let relaunching = Arc::new(AtomicBool::new(false));
+
     loop {
         tokio::select! {
-            biased; _ = cancel.cancelled() => { let reason = shutdown_reason_rx.borrow()
-            .clone(); info!(? reason, "Leader server shutting down (cancelled)"); if
-            pending_requests > 0 { debug!(pending_requests,
-            "Resetting agent_busy on shutdown"); agent_busy.store(false,
-            Ordering::Relaxed); } broadcast_shutdown(& clients, reason). await; break; }
-            accept_result = listener.accept() => { match accept_result { Ok((stream, _))
-            => { had_clients = true; let client_id = ClientId::new(); let (tx, rx) =
-            kanal::unbounded_async(); clients.insert(client_id, ClientState { tx, mode :
-            ClientMode::Stdio, capabilities : ClientCapabilities::default(), client_type
-            : String::new(), initialize_seen : false, patch_initialize_model : false,
-            registered : false, }); spawn_client_handler(client_id, stream, rx, event_tx
-            .clone(), cancel.child_token(), ready_rx.clone(), control_state.clone(),); }
-            Err(e) => error!(error = % e, "Accept failed"), } } Ok(event) = event_rx
-            .recv() => { match event { ServerEvent::Registered(id, mode, capabilities,
-            client_type) => { if let Some(client) = clients.get_mut(& id) { client.mode =
-            mode; client.capabilities = capabilities; client.client_type = client_type;
-            client.registered = true; client_count.fetch_add(1, Ordering::Relaxed);
-            debug!(client_id = id.0, ? mode, yolo_mode = client.capabilities.yolo_mode,
-            client_type = % client.client_type, "Client registered");
-            cf_telemetry::unified_log::info("leader.client.registered", None,
-            Some(serde_json::json!({ "client_id" : id.0, "client_type" : client
-            .client_type, })),); if mode == ClientMode::Headless { let newly_demanded =
-            relay_demand_tx.send_if_modified(| demanded | { let changed = !* demanded; *
-            demanded = true; changed }); if newly_demanded { info!(client_id = id.0,
-            "First headless client registered; signalling relay demand"); } } let
-            effective_leader_version = leader_version_override.unwrap_or(LEADER_VERSION);
-            if let Some(ref cv) = client.capabilities.client_version && let Some(payload)
-            = make_version_mismatch_notification(cv.as_str(), effective_leader_version,)
-            { warn!(client_id = id.0, client_version = cv.as_str(), leader_version =
-            effective_leader_version,
-            "Version mismatch: client binary differs from leader binary"); let _ = client
-            .tx.try_send(ClientOutbound::Acp(payload.into())); } } }
-            ServerEvent::Disconnected(id) => { let was_registered = clients.get(& id)
-            .is_some_and(| c | c.registered); clients.remove(& id); if was_registered {
-            client_count.fetch_sub(1, Ordering::Relaxed);
-            cf_telemetry::unified_log::info("leader.client.disconnected", None,
-            Some(serde_json::json!({ "client_id" : id.0 })),); } pending_load_by_req
-            .retain(| _, (c, _) | * c != id); load_live_buffer.retain(| (c, _), _ | * c
-            != id); load_replay_max_seq.retain(| (c, _), _ | * c != id); let mut
-            detached_sessions : Vec < String > = Vec::new(); let viewed : Vec < String >
-            = session_subscribers.iter().filter(| (_, subs) | subs.contains(& id)).map(|
-            (sid, _) | sid.clone()).collect(); for sid in viewed { let now_empty = if let
-            Some(subs) = session_subscribers.get_mut(& sid) { subs.remove(& id); subs
-            .is_empty() } else { true }; if now_empty { session_subscribers.remove(&
-            sid); session_driver.remove(& sid); detached_sessions.push(sid); } else if
-            session_driver.get(& sid) == Some(& id) { if let Some(& next) =
-            session_subscribers.get(& sid).and_then(| s | s.iter().next()) {
-            session_driver.insert(sid.clone(), next); debug!(session_id = % sid,
-            old_driver = id.0, new_driver = next.0,
-            "Transferred session driver after disconnect"); } else { session_driver
-            .remove(& sid); } } } if last_active_client == Some(id) { last_active_client
-            = None; } if ! detached_sessions.is_empty() { let evict_notification =
-            serde_json::json!({ "jsonrpc" : "2.0", "method" :
-            "x.ai/internal/evict_sessions", "params" : { "sessionIds" : detached_sessions
-            } }); let _ = acp_tx.send(evict_notification.to_string()); info!(client_id =
-            id.0, session_count = detached_sessions.len(),
-            "Sent client-disconnect detach notification for disconnected client"); }
-            debug!(client_id = id.0, "Client removed"); if clients.is_empty() &&
-            had_clients && ! no_exit_on_disconnect {
-            info!("Leader server shutting down (all clients disconnected)"); break; } }
-            ServerEvent::Message(id, ClientMessage::Control { request_id, command }) => {
-            if let Some(client) = clients.get(& id) { let client_tx = client.tx.clone();
-            let control_state = control_state.clone(); let cancel = cancel.clone(); let
-            shutdown_tx = shutdown_tx.clone(); let agent_busy = agent_busy.clone(); let
-            agent_activity = agent_activity.clone(); let relaunching = relaunching
-            .clone(); tokio::spawn(async move { let result = match command {
-            ControlCommand::StopCpuProfile => { handle_stop_cpu_profile(control_state).
-            await } ControlCommand::WorkspaceStart { hub_url, cwd } => {
-            handle_workspace_start(control_state, hub_url, cwd, cancel.clone(),). await }
-            ControlCommand::WorkspacePause => { handle_workspace_pause(control_state).
-            await } ControlCommand::WorkspaceResume => {
-            handle_workspace_resume(control_state). await } ControlCommand::WorkspaceStop
-            => { handle_workspace_stop(control_state). await }
-            ControlCommand::WorkspaceStatus => { handle_workspace_status(control_state).
-            await } ControlCommand::RelaunchForUpdate { to_version } => {
-            decide_relaunch_for_update(& control_state, to_version, & relaunching,) }
-            other => handle_control_command(& control_state, other), }; let arm_relaunch
-            = matches!(result, Ok(ControlPayload::Relaunching { .. })); if let Err(e) =
-            client_tx.send(ServerMessage::ControlResult { request_id, result } .into()).
-            await { warn!(client_id = id.0, error = % e,
-            "Failed to send control response to client"); } if arm_relaunch {
-            spawn_relaunch_drain(shutdown_tx, cancel, agent_busy, agent_activity,); } });
-            } } ServerEvent::Message(id, ClientMessage::Acp { payload }) => { let mut
-            json : Option < serde_json::Value > = serde_json::from_str(& payload).ok();
-            let mut payload_mutated = false; if !* ready_rx.borrow() { if let
-            Some(error_payload) = json.as_ref().and_then(make_leader_starting_error) { if
-            let Some(client) = clients.get(& id) { let _ = client.tx
-            .try_send(ClientOutbound::Acp(error_payload.into())); } trace!(client_id = id
-            .0, "Returned leader_starting error (not yet ready)"); } else {
-            trace!(client_id = id.0,
-            "Dropped pre-ready notification (leader not yet ready)"); } continue; } if
-            let Some(client) = clients.get(& id) && client.mode == ClientMode::Stdio {
-            last_active_client = Some(id); } if let Some(session_id) = json.as_ref()
-            .and_then(extract_session_id) { session_subscribers.entry(session_id.clone())
-            .or_default().insert(id); session_driver.entry(session_id.clone())
-            .or_insert(id); backfill_child_routes(& session_id, id, & child_sessions, &
-            mut session_subscribers, & mut session_driver,); } if let (Some(json),
-            Some(client)) = (json.as_ref(), clients.get_mut(& id)) { if let
-            Some(yolo_mode) = extract_yolo_mode_change(json) { client.capabilities
-            .yolo_mode = yolo_mode; debug!(client_id = id.0, yolo_mode,
-            "Updated client yolo_mode from notification"); } if let Some(auto_mode) =
-            extract_auto_mode_change(json) { client.capabilities.auto_mode = auto_mode;
-            debug!(client_id = id.0, auto_mode,
-            "Updated client auto_mode from notification"); } if let Some(new_model) =
-            extract_model_id_from_set_model(json) { debug!(client_id = id.0, model = %
-            new_model, "Updated client default_model from session/setModel"); client
-            .capabilities.default_model = Some(new_model); } } if let (Some(json),
-            Some(client)) = (json.as_mut(), clients.get_mut(& id)) { if ! client
-            .initialize_seen { let (injected, was_initialize) =
-            inject_client_identity_into_initialize(json, & client.client_type);
-            payload_mutated |= injected; if was_initialize { client.initialize_seen =
-            true; if client.capabilities.default_model.as_ref().is_some_and(| m | ! m
-            .is_empty()) { client.patch_initialize_model = true; } } } payload_mutated |=
-            inject_capabilities_into_session_new(json, & client.capabilities, & client
-            .client_type, id); payload_mutated |=
-            inject_client_identity_into_yolo_notification(json, & client.client_type); }
-            let rewritten = json.as_mut().and_then(| j | rewrite_request_id(j, id));
-            payload_mutated |= rewritten.is_some(); if let Some(json) = json.as_ref() &&
-            is_session_load_request(json) && let Some(load_sid) =
-            extract_session_id(json) && let Some((ns_id, _)) = rewritten.as_ref() {
-            pending_load_by_req.insert(ns_id.clone(), (id, load_sid.clone()));
-            load_live_buffer.entry((id, load_sid)).or_default(); } if rewritten.is_some()
-            { pending_requests += 1; agent_busy.store(true, Ordering::Relaxed); } let
-            outbound = select_outbound_payload(json.as_ref(), payload_mutated, payload);
-            let _ = acp_tx.send(outbound); } ServerEvent::Message(_, _) => {} } }
-            Some(payload) = response_rx.recv() => { let mut json : Option <
-            serde_json::Value > = serde_json::from_str(& payload).ok(); let
-            parsed_response = json.as_mut().and_then(parse_response_id); if
-            parsed_response.is_some() { pending_requests = pending_requests
-            .saturating_sub(1); agent_busy.store(pending_requests > 0,
-            Ordering::Relaxed); } if let Some((orphan_client, ref orphan_req_id)) =
-            parsed_response && ! clients.contains_key(& orphan_client) { warn!(client_id
-            = orphan_client.0, request_id = orphan_req_id.as_str(),
-            "Dropping RPC response: requesting client disconnected (response orphaned)");
-            cf_telemetry::unified_log::warn("leader.response.orphaned", None,
-            Some(serde_json::json!({ "client_id" : orphan_client.0, "request_id" :
-            orphan_req_id, })),); } if let Some((client_id, ref raw_response_id)) =
-            parsed_response && let Some(client) = clients.get_mut(& client_id) && let
-            Some(json) = json.as_mut() { if let Some(session_id) =
-            extract_session_id_from_result(json) { session_subscribers.entry(session_id
-            .clone()).or_default().insert(client_id); session_driver.entry(session_id
-            .clone()).or_insert(client_id); backfill_child_routes(& session_id,
-            client_id, & child_sessions, & mut session_subscribers, & mut
-            session_driver,); trace!(client_id = client_id.0, session_id,
-            "Subscribed client to session from response"); } if client
-            .patch_initialize_model { client.patch_initialize_model = false;
-            patch_initialize_response_model(json, & client.capabilities.default_model); }
-            let restored_payload : Arc < str > = json.to_string().into(); match client.tx
-            .try_send(ClientOutbound::Acp(restored_payload)) { Ok(true) => {
-            trace!(client_id = client_id.0, "Routed response via request ID"); }
-            Ok(false) => { warn!(client_id = client_id.0,
-            "Failed to send response to client (channel full)");
-            cf_telemetry::unified_log::warn("leader.response.send_failed", None,
-            Some(serde_json::json!({ "client_id" : client_id.0, "reason" :
-            "channel_full", })),); } Err(e) => { warn!(client_id = client_id.0, error = %
-            e, "Failed to send response to client (channel closed)");
-            cf_telemetry::unified_log::warn("leader.response.send_failed", None,
-            Some(serde_json::json!({ "client_id" : client_id.0, "reason" :
-            "channel_closed", })),); } } if let Some((buf_client, buf_sid)) =
-            pending_load_by_req.remove(raw_response_id) { let replay_cutoff : Option <
-            u64 > = load_replay_max_seq.remove(& (buf_client, buf_sid.clone())); if let
-            Some(buffered) = load_live_buffer.remove(& (buf_client, buf_sid.clone())) &&
-            let Some(target) = clients.get(& buf_client) { let mut count = 0usize; let
-            mut deduped = 0usize; for (buffered_payload, buffered_seq) in buffered { if
-            let Some(cutoff) = replay_cutoff && buffered_seq.is_some_and(| s | s <=
-            cutoff) { deduped += 1; continue; } if let Err(e) = target.tx
-            .try_send(ClientOutbound::Acp(buffered_payload)) { warn!(client_id =
-            buf_client.0, error = % e,
-            "Failed to flush buffered live notification after load (channel closed)");
-            break; } count += 1; } if count > 0 || deduped > 0 { trace!(client_id =
-            buf_client.0, count, deduped,
-            "Flushed buffered live notifications after load (replay-overlap dropped)"); }
-            } if let Some(cached) = interaction_requests.get(buf_sid.as_str()) && let
-            Some(target) = clients.get(& buf_client) { let count = cached.len(); for req
-            in cached.values() { if let Err(e) = target.tx
-            .try_send(ClientOutbound::Acp(req.clone())) { warn!(client_id = buf_client.0,
-            error = % e,
-            "Failed to replay interaction request after load (channel closed)"); break; }
-            } if count > 0 { trace!(client_id = buf_client.0, count, session_id = buf_sid
-            .as_str(), "Replayed pending interaction modals to newly-attached client"); }
-            } } continue; } let payload : Arc < str > = payload.into(); let json = json;
-            if json.as_ref().is_some_and(is_machine_wide_broadcast_notification) { for
-            client in clients.values() { let _ = client.tx
-            .try_send(ClientOutbound::Acp(payload.clone())); }
-            trace!("Broadcast machine-wide notification to all clients"); continue; } if
-            let Some(target) = json.as_ref().and_then(extract_target_client_id) { if let
-            Some(client) = clients.get(& target) { match json.as_ref()
-            .and_then(extract_child_session_event) {
-            Some(ChildSessionEvent::Spawned(child_sid)) => { if let Some(parent) = json
-            .as_ref().and_then(extract_session_id) { child_sessions.entry(parent)
-            .or_default().insert(child_sid.clone()); } debug!(client_id = target.0,
-            child_session_id = % child_sid,
-            "Registered child route from replayed SubagentSpawned"); session_subscribers
-            .entry(child_sid).or_default().insert(target); }
-            Some(ChildSessionEvent::Finished(child_sid)) => { let emptied =
-            session_subscribers.get_mut(& child_sid).is_some_and(| subs | { subs.remove(&
-            target); subs.is_empty() }); if emptied { prune_child_route(& child_sid, &
-            mut session_subscribers, & mut session_driver, & mut child_sessions,); } }
-            None => {} } let replay_seq = json.as_ref().and_then(extract_session_id)
-            .zip(json.as_ref().and_then(event_seq_of)); match client.tx
-            .try_send(ClientOutbound::Acp(payload)) { Ok(true) => { if let Some((sid,
-            seq)) = replay_seq { let entry = load_replay_max_seq.entry((target, sid))
-            .or_insert(0); * entry = (* entry).max(seq); } trace!(client_id = target.0,
-            "Unicast replay notification to loading client"); } Ok(false) => {
-            warn!(client_id = target.0,
-            "Replay notification dropped: loading client channel full (not counted toward flush cutoff)");
-            } Err(e) => { warn!(client_id = target.0, error = % e,
-            "Failed to unicast replay notification to loading client (channel closed)");
-            } } } else { if let Some(ChildSessionEvent::Finished(child_sid)) = json
-            .as_ref().and_then(extract_child_session_event) && session_subscribers.get(&
-            child_sid).is_none_or(| subs | subs.is_empty()) { prune_child_route(&
-            child_sid, & mut session_subscribers, & mut session_driver, & mut
-            child_sessions,); } if orphan_replay_warned.insert(target) { warn!(client_id
-            = target.0,
-            "Dropping targeted replay notification: loading client disconnected mid-replay (rest of burst logged at trace)");
-            } else { trace!(client_id = target.0,
-            "Dropping targeted replay notification: loading client disconnected mid-replay");
-            } } continue; } let session_id = json.as_ref().and_then(extract_session_id)
-            .or_else(|| json.as_ref().and_then(extract_session_id_from_prompt_complete));
-            if let Some(ref sid) = session_id && let Some(tcid) = json.as_ref()
-            .and_then(extract_interaction_resolved_tool_call_id) && let Some(map) =
-            interaction_requests.get_mut(sid.as_str()) { map.remove(& tcid); if map
-            .is_empty() { interaction_requests.remove(sid.as_str()); } } let
-            is_reverse_request = json.as_ref().is_some_and(| j | j.get("id").is_some() &&
-            j.get("method").is_some()); let is_inject_prompt = json.as_ref()
-            .is_some_and(is_scheduled_task_inject_prompt); let is_interaction =
-            is_reverse_request && json.as_ref().is_some_and(is_interaction_request); if
-            is_interaction && let Some(ref sid) = session_id && let Some(tcid) = json
-            .as_ref().and_then(extract_interaction_tool_call_id) { interaction_requests
-            .entry(sid.clone()).or_default().insert(tcid, payload.clone()); } if let
-            Some(ref sid) = session_id && session_subscribers.contains_key(sid.as_str())
-            { let child_event = json.as_ref().and_then(extract_child_session_event); let
-            event_seq = json.as_ref().and_then(event_seq_of); if (is_reverse_request && !
-            is_interaction) || is_inject_prompt { if let Some(& driver_id) =
-            session_driver.get(sid.as_str()) { if let Some(client) = clients.get(&
-            driver_id) { if let Err(e) = client.tx.try_send(ClientOutbound::Acp(payload
-            .clone())) { warn!(client_id = driver_id.0, session_id = sid.as_str(),
-            is_inject = is_inject_prompt, error = % e,
-            "Failed to route driver-only message (channel closed)"); } else {
-            trace!(client_id = driver_id.0, session_id = sid.as_str(), is_inject =
-            is_inject_prompt, "Routed driver-only message to driver"); } } else {
-            trace!(session_id = sid.as_str(), is_inject = is_inject_prompt,
-            "Dropping driver-only message: no live driver"); } } else { trace!(session_id
-            = sid.as_str(), is_inject = is_inject_prompt,
-            "Dropping driver-only message: session has no driver"); } } else if let
-            Some(subs) = session_subscribers.get(sid.as_str()) { for & cid in subs.iter()
-            { if let Some(buf) = load_live_buffer.get_mut(& (cid, sid.clone())) { if buf
-            .len() < MAX_BUFFERED_LIVE_PER_LOAD { buf.push((payload.clone(), event_seq));
-            trace!(client_id = cid.0, session_id = sid.as_str(),
-            "Buffered live notification during in-flight load"); continue; }
-            warn!(client_id = cid.0, session_id = sid.as_str(),
-            "Live buffer for in-flight load exceeded cap; forwarding live (ordering not guaranteed)");
-            } if let Some(client) = clients.get(& cid) { if let Err(e) = client.tx
-            .try_send(ClientOutbound::Acp(payload.clone())) { warn!(client_id = cid.0,
-            session_id = sid.as_str(), error = % e,
-            "Failed to broadcast notification to subscriber (channel closed)"); } else {
-            trace!(client_id = cid.0, session_id = sid.as_str(),
-            "Broadcast notification to subscriber"); } } } } match child_event {
-            Some(ChildSessionEvent::Spawned(child_sid)) => { let parent_subs =
-            session_subscribers.get(sid.as_str()).cloned().unwrap_or_default();
-            info!(child_session_id = % child_sid, subscriber_count = parent_subs.len(),
-            "Registered child session from SubagentSpawned"); session_subscribers
-            .insert(child_sid.clone(), parent_subs); if let Some(& driver_id) =
-            session_driver.get(sid.as_str()) { session_driver.insert(child_sid.clone(),
-            driver_id); } child_sessions.entry(sid.clone()).or_default()
-            .insert(child_sid); } Some(ChildSessionEvent::Finished(child_sid)) => {
-            debug!(child_session_id = % child_sid,
-            "Deregistered child session from SubagentFinished"); prune_child_route(&
-            child_sid, & mut session_subscribers, & mut session_driver, & mut
-            child_sessions,); } None => {} } continue; } let is_notification = json
-            .as_ref().is_some_and(| j | j.get("id").is_none()); let
-            is_relay_session_notification = is_notification && session_id.as_ref()
-            .is_some_and(| s | ! session_subscribers.contains_key(s.as_str())); if !
-            is_notification {
-            trace!("Dropping non-routable response (likely relay-originated)"); } else if
-            is_relay_session_notification { if let
-            Some(ChildSessionEvent::Finished(child_sid)) = json.as_ref()
-            .and_then(extract_child_session_event) && session_subscribers.get(&
-            child_sid).is_none_or(| subs | subs.is_empty()) { prune_child_route(&
-            child_sid, & mut session_subscribers, & mut session_driver, & mut
-            child_sessions,); }
-            trace!("Dropping notification for relay-owned session (already delivered via WS)");
-            } else if let Some(client_id) = last_active_client && let Some(client) =
-            clients.get(& client_id) { debug!(client_id = client_id.0,
-            "Using fallback routing to last active client"); if let Err(e) = client.tx
-            .try_send(ClientOutbound::Acp(payload)) { warn!(client_id = client_id.0,
-            error = % e,
-            "Failed to send notification via fallback routing (channel closed)"); } }
-            else {
-            debug!("No client available for notification routing, message dropped"); } }
+            biased;
+            _ = cancel.cancelled() => {
+                let reason = shutdown_reason_rx.borrow().clone();
+                info!(?reason, "Leader server shutting down (cancelled)");
+                if pending_requests > 0 {
+                    debug!(pending_requests, "Resetting agent_busy on shutdown");
+                    agent_busy.store(false, Ordering::Relaxed);
+                }
+                broadcast_shutdown(&clients, reason);
+                break;
+            }
+            accept_result = listener.accept() => {
+                match accept_result {
+                    Ok((stream, _)) => {
+                        had_clients = true;
+                        let client_id = ClientId::new();
+                        let (tx, rx) = mpsc::channel(LEADER_CLIENT_QUEUE_CAPACITY);
+                        let client_cancel = cancel.child_token();
+                        clients.insert(
+                            client_id,
+                            ClientState {
+                                tx,
+                                cancel: client_cancel.clone(),
+                                mode: ClientMode::Stdio,
+                                capabilities: ClientCapabilities::default(),
+                                mobile_capabilities: None,
+                                client_type: String::new(),
+                                registered: false,
+                            },
+                        );
+                        spawn_client_handler(
+                            client_id,
+                            stream,
+                            rx,
+                            event_tx.clone(),
+                            client_cancel,
+                            ready_rx.clone(),
+                            control_state.clone(),
+                        );
+                    }
+                    Err(e) => error!(error = %e, "Accept failed"),
+                }
+            }
+            Some(event) = event_rx.recv() => {
+                match event {
+                    ServerEvent::Registered(id, mode, capabilities, client_type) => {
+                        let Some(client) = clients.get_mut(&id) else {
+                            continue;
+                        };
+                        client.mode = mode;
+                        client.capabilities = capabilities;
+                        client.client_type = client_type;
+                        client.registered = true;
+                        hub.register_client(id, client_can_drive(&client.client_type, &client.capabilities));
+                        client_count.fetch_add(1, Ordering::Relaxed);
+                        debug!(
+                            client_id = id.0,
+                            ?mode,
+                            yolo_mode = client.capabilities.yolo_mode,
+                            client_type = %client.client_type,
+                            "Client registered"
+                        );
+                        cf_telemetry::unified_log::info(
+                            "leader.client.registered",
+                            None,
+                            Some(serde_json::json!({
+                                "client_id": id.0,
+                                "client_type": client.client_type,
+                            })),
+                        );
+                        if mode == ClientMode::Headless {
+                            let newly_demanded = relay_demand_tx.send_if_modified(|demanded| {
+                                let changed = !*demanded;
+                                *demanded = true;
+                                changed
+                            });
+                            if newly_demanded {
+                                info!(client_id = id.0, "First headless client registered; signalling relay demand");
+                            }
+                        }
+                        let effective_leader_version = leader_version_override.unwrap_or(LEADER_VERSION);
+                        if let Some(ref cv) = client.capabilities.client_version
+                            && let Some(payload) = make_version_mismatch_notification(cv.as_str(), effective_leader_version)
+                        {
+                            warn!(
+                                client_id = id.0,
+                                client_version = cv.as_str(),
+                                leader_version = effective_leader_version,
+                                "Version mismatch: client binary differs from leader binary"
+                            );
+                            let _ = try_send_client(
+                                &clients,
+                                id,
+                                ClientOutbound::Acp(payload.into()),
+                            );
+                        }
+                    }
+                    ServerEvent::Disconnected(id) => {
+                        let was_registered = clients.get(&id).is_some_and(|c| c.registered);
+                        clients.remove(&id);
+                        if was_registered {
+                            client_count.fetch_sub(1, Ordering::Relaxed);
+                            cf_telemetry::unified_log::info(
+                                "leader.client.disconnected",
+                                None,
+                                Some(serde_json::json!({ "client_id": id.0 })),
+                            );
+                        }
+                        pending_load_by_req.retain(|_, (c, _)| *c != id);
+                        load_live_buffer.retain(|(c, _), _| *c != id);
+                        load_replay_max_seq.retain(|(c, _), _| *c != id);
+                        let outcome = hub.disconnect(id);
+                        for (session_id, new_driver) in &outcome.transferred_drivers {
+                            debug!(
+                                session_id = %session_id,
+                                old_driver = id.0,
+                                new_driver = new_driver.0,
+                                "Transferred session driver after disconnect"
+                            );
+                        }
+                        if !outcome.evicted_sessions.is_empty() {
+                            send_agent_best_effort(
+                                &acp_tx,
+                                evict_sessions_payload(&outcome.evicted_sessions),
+                            );
+                            info!(
+                                client_id = id.0,
+                                session_count = outcome.evicted_sessions.len(),
+                                "Sent client-disconnect detach notification for disconnected client"
+                            );
+                        }
+                        if last_active_client == Some(id) {
+                            last_active_client = None;
+                        }
+                        debug!(client_id = id.0, "Client removed");
+                        if clients.is_empty() && had_clients && !no_exit_on_disconnect {
+                            info!("Leader server shutting down (all clients disconnected)");
+                            break;
+                        }
+                    }
+                    ServerEvent::Message(id, ClientMessage::Control { request_id, command }) => {
+                        let Some(client) = clients.get(&id) else {
+                            continue;
+                        };
+                        let client_tx = client.tx.clone();
+                        let client_cancel = client.cancel.clone();
+                        let control_state = control_state.clone();
+                        let cancel = cancel.clone();
+                        let shutdown_tx = shutdown_tx.clone();
+                        let agent_busy = agent_busy.clone();
+                        let agent_activity = agent_activity.clone();
+                        let relaunching = relaunching.clone();
+                        tokio::spawn(async move {
+                            let result = match command {
+                                ControlCommand::StopCpuProfile => handle_stop_cpu_profile(control_state).await,
+                                ControlCommand::WorkspaceStart { hub_url, cwd } => {
+                                    handle_workspace_start(control_state, hub_url, cwd, cancel.clone()).await
+                                }
+                                ControlCommand::WorkspacePause => handle_workspace_pause(control_state).await,
+                                ControlCommand::WorkspaceResume => handle_workspace_resume(control_state).await,
+                                ControlCommand::WorkspaceStop => handle_workspace_stop(control_state).await,
+                                ControlCommand::WorkspaceStatus => handle_workspace_status(control_state).await,
+                                ControlCommand::RelaunchForUpdate { to_version } => {
+                                    decide_relaunch_for_update(&control_state, to_version, &relaunching)
+                                }
+                                other => handle_control_command(&control_state, other),
+                            };
+                            let arm_relaunch = matches!(result, Ok(ControlPayload::Relaunching { .. }));
+                            match client_tx.try_send(
+                                ServerMessage::ControlResult { request_id, result }.into(),
+                            ) {
+                                Ok(()) => {}
+                                Err(mpsc::error::TrySendError::Full(_)) => client_cancel.cancel(),
+                                Err(mpsc::error::TrySendError::Closed(_)) => {}
+                            }
+                            if arm_relaunch {
+                                spawn_relaunch_drain(shutdown_tx, cancel, agent_busy, agent_activity);
+                            }
+                        });
+                    }
+                    ServerEvent::Message(id, ClientMessage::Acp { payload }) => {
+                        let mut json: Option<serde_json::Value> = serde_json::from_str(&payload).ok();
+                        if !*ready_rx.borrow() {
+                            if let Some(error_payload) = json.as_ref().and_then(make_leader_starting_error) {
+                                let _ = try_send_client(
+                                    &clients,
+                                    id,
+                                    ClientOutbound::Acp(error_payload.into()),
+                                );
+                                trace!(client_id = id.0, "Returned leader_starting error (not yet ready)");
+                            } else {
+                                trace!(client_id = id.0, "Dropped pre-ready notification (leader not yet ready)");
+                            }
+                            continue;
+                        }
+                        let Some(client) = clients.get(&id) else {
+                            continue;
+                        };
+                        if client.mode == ClientMode::Stdio {
+                            last_active_client = Some(id);
+                        }
+
+                        let method = json.as_ref().and_then(method_of).map(str::to_owned);
+                        let denied_request = if let Some(client) = clients.get_mut(&id) {
+                            if let Some(json) = json.as_mut() {
+                                if let Some(yolo_mode) = extract_yolo_mode_change(json) {
+                                    client.capabilities.yolo_mode = yolo_mode;
+                                    debug!(client_id = id.0, yolo_mode, "Updated client yolo_mode from notification");
+                                }
+                                if let Some(auto_mode) = extract_auto_mode_change(json) {
+                                    client.capabilities.auto_mode = auto_mode;
+                                    debug!(client_id = id.0, auto_mode, "Updated client auto_mode from notification");
+                                }
+                                if let Some(new_model) = extract_model_id_from_set_model(json) {
+                                    debug!(client_id = id.0, model = %new_model, "Updated client default_model from session/setModel");
+                                    client.capabilities.default_model = Some(new_model);
+                                }
+                                if method.as_deref() == Some(acp::AGENT_METHOD_NAMES.initialize) {
+                                    if let Some(capabilities) = mobile_capabilities_from_initialize(json) {
+                                        client.mobile_capabilities = Some(capabilities);
+                                    }
+                                    None
+                                } else if let Some(method) = method.as_deref()
+                                    && !client_allows_agent_method(client, method)
+                                {
+                                    Some((
+                                        true,
+                                        json.get("id").filter(|v| !v.is_null()).cloned(),
+                                    ))
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some((_, request_id)) = denied_request {
+                            if let Some(request_id) = request_id {
+                                let _ = try_send_client(
+                                    &clients,
+                                    id,
+                                    ClientOutbound::Acp(
+                                        json_rpc_error_payload(
+                                            &request_id,
+                                            -32601,
+                                            "Method not supported by this client's capabilities",
+                                        )
+                                        .into(),
+                                    ),
+                                );
+                            }
+                            continue;
+                        }
+
+                        if let Some(json) = json.as_ref()
+                            && json.get("method").is_none()
+                            && let Some(request_id) = json.get("id")
+                            && hub.has_interaction_response(request_id)
+                        {
+                            if hub.claim_interaction_response(request_id) {
+                                if let Err(error) = acp_tx.try_send_agent(payload) {
+                                    warn!(client_id = id.0, ?error, "Agent queue rejected interaction response");
+                                }
+                            } else {
+                                trace!(
+                                    client_id = id.0,
+                                    "Dropped duplicate interaction response (first-answer-wins)"
+                                );
+                            }
+                            continue;
+                        }
+
+                        let mut skip_subscribe = false;
+                        if let Some(json) = json.as_ref() {
+                            if method.as_deref() == Some("x.ai/session/detach") {
+                                if let Some(session_id) = extract_session_id(json) {
+                                    let outcome = hub.detach(id, &session_id);
+                                    pending_load_by_req.retain(|_, (c, sid)| !(*c == id && sid == &session_id));
+                                    load_live_buffer.remove(&(id, session_id.clone()));
+                                    load_replay_max_seq.remove(&(id, session_id));
+                                    if !outcome.evicted_sessions.is_empty() {
+                                        send_agent_best_effort(
+                                            &acp_tx,
+                                            evict_sessions_payload(&outcome.evicted_sessions),
+                                        );
+                                    }
+                                    for (session_id, new_driver) in outcome.transferred_drivers {
+                                        debug!(
+                                            session_id = %session_id,
+                                            old_driver = id.0,
+                                            new_driver = new_driver.0,
+                                            "Transferred session driver after detach"
+                                        );
+                                    }
+                                }
+                                if let Some(request_id) = json.get("id").filter(|v| !v.is_null()) {
+                                    let response = serde_json::json!({
+                                        "jsonrpc": "2.0",
+                                        "id": request_id,
+                                        "result": { "success": true },
+                                    });
+                                    let _ = try_send_client(
+                                        &clients,
+                                        id,
+                                        ClientOutbound::Acp(response.to_string().into()),
+                                    );
+                                }
+                                continue;
+                            }
+                            if method.as_deref() == Some("x.ai/session/close") {
+                                let session_id = extract_session_id(json);
+                                let authorized = session_id
+                                    .as_ref()
+                                    .is_some_and(|sid| hub.driver(sid) == Some(id));
+                                if !authorized {
+                                    if let Some(request_id) = json.get("id").filter(|v| !v.is_null()) {
+                                        let _ = try_send_client(
+                                            &clients,
+                                            id,
+                                            ClientOutbound::Acp(
+                                                json_rpc_error_payload(
+                                                    request_id,
+                                                    -32601,
+                                                    "Only the session driver may close a session",
+                                                )
+                                                .into(),
+                                            ),
+                                        );
+                                    }
+                                    continue;
+                                }
+                                let session_id = session_id.expect("authorized close has a session id");
+                                hub.close_session(&session_id);
+                                pending_load_by_req.retain(|_, (_, sid)| sid != &session_id);
+                                load_live_buffer.retain(|(_, sid), _| sid != &session_id);
+                                load_replay_max_seq.retain(|(_, sid), _| sid != &session_id);
+                                skip_subscribe = true;
+                            }
+                        }
+
+                        if !skip_subscribe
+                            && let Some(session_id) = json.as_ref().and_then(extract_session_id)
+                        {
+                            hub.subscribe(id, &session_id);
+                        }
+
+                        let mut payload_mutated = false;
+                        if let (Some(json), Some(client)) = (json.as_mut(), clients.get_mut(&id)) {
+                            let (injected, _) =
+                                inject_client_identity_into_initialize(json, &client.client_type);
+                            payload_mutated |= injected;
+                            payload_mutated |= inject_capabilities_into_session_new(
+                                json,
+                                &client.capabilities,
+                                &client.client_type,
+                                id,
+                            );
+                            payload_mutated |= inject_client_identity_into_yolo_notification(
+                                json,
+                                &client.client_type,
+                            );
+                        }
+
+                        let rewritten = json.as_mut().and_then(|j| rewrite_request_id(j, id));
+                        payload_mutated |= rewritten.is_some();
+                        let is_initialize_request = rewritten.is_some()
+                            && json.as_ref().is_some_and(|j| {
+                                j.get("method").and_then(|m| m.as_str())
+                                    == Some(acp::AGENT_METHOD_NAMES.initialize)
+                            });
+                        if is_initialize_request {
+                            let (namespaced_id, original_id) = rewritten.expect("initialize request id");
+                            let (default_model, mcp_apps) = clients
+                                .get(&id)
+                                .map(|client| {
+                                    (
+                                        client.capabilities.default_model.clone(),
+                                        mcp_apps_from_initialize(
+                                            json.as_ref().expect("initialize json"),
+                                        ),
+                                    )
+                                })
+                                .expect("initialize client");
+                            let route = initialize.route(
+                                id,
+                                original_id,
+                                &namespaced_id,
+                                default_model,
+                                mcp_apps,
+                            );
+                            match route {
+                                InitializeRoute::Forward => {
+                                    let outbound = select_outbound_payload(
+                                        json.as_ref(),
+                                        payload_mutated,
+                                        payload,
+                                    );
+                                    pending_requests += 1;
+                                    agent_busy.store(true, Ordering::Relaxed);
+                                    if let Err(error) = acp_tx.try_send_agent(outbound) {
+                                        warn!(client_id = id.0, ?error, "Agent queue rejected initialize");
+                                        pending_requests = pending_requests.saturating_sub(1);
+                                        agent_busy.store(pending_requests > 0, Ordering::Relaxed);
+                                        let mut failure = serde_json::json!({
+                                            "jsonrpc": "2.0",
+                                            "id": serde_json::Value::Null,
+                                            "error": { "code": -32000, "message": "Leader agent queue full" },
+                                        });
+                                        if let Some(responses) =
+                                            initialize.complete(&mut failure, &namespaced_id)
+                                        {
+                                            for (client_id, response) in responses {
+                                                let _ = try_send_client(
+                                                    &clients,
+                                                    client_id,
+                                                    ClientOutbound::Acp(response.into()),
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                                InitializeRoute::Wait => {}
+                                InitializeRoute::Replay(response) => {
+                                    let _ = try_send_client(
+                                        &clients,
+                                        id,
+                                        ClientOutbound::Acp(response.into()),
+                                    );
+                                }
+                            }
+                            continue;
+                        }
+
+                        if let Some(json) = json.as_ref()
+                            && is_session_load_request(json)
+                            && let Some(load_sid) = extract_session_id(json)
+                            && let Some((ns_id, _)) = rewritten.as_ref()
+                        {
+                            pending_load_by_req.insert(ns_id.clone(), (id, load_sid.clone()));
+                            load_live_buffer.entry((id, load_sid)).or_default();
+                        }
+                        let outbound = select_outbound_payload(json.as_ref(), payload_mutated, payload);
+                        if let Err(error) = acp_tx.try_send_agent(outbound) {
+                            if let Some(json) = json.as_ref()
+                                && let Some(request_id) = json.get("id").filter(|v| !v.is_null())
+                            {
+                                let _ = try_send_client(
+                                    &clients,
+                                    id,
+                                    ClientOutbound::Acp(
+                                        json_rpc_error_payload(
+                                            request_id,
+                                            -32000,
+                                            "Leader agent queue full",
+                                        )
+                                        .into(),
+                                    ),
+                                );
+                            }
+                            warn!(client_id = id.0, ?error, "Agent queue rejected client message");
+                        } else if rewritten.is_some() {
+                            pending_requests += 1;
+                            agent_busy.store(true, Ordering::Relaxed);
+                        }
+                    }
+                    ServerEvent::Message(_, _) => {}
+                }
+            }
+            Some(payload) = response_rx.recv_agent() => {
+                let mut json: Option<serde_json::Value> = serde_json::from_str(&payload).ok();
+                let parsed_response = json.as_mut().and_then(parse_response_id);
+                if let Some((client_id, raw_response_id)) = parsed_response {
+                    pending_requests = pending_requests.saturating_sub(1);
+                    agent_busy.store(pending_requests > 0, Ordering::Relaxed);
+                    if initialize.is_in_flight()
+                        && let Some(responses) = initialize.complete(
+                            json.as_mut().expect("parsed response json"),
+                            &raw_response_id,
+                        )
+                    {
+                        for (target, response) in responses {
+                            let _ = try_send_client(
+                                &clients,
+                                target,
+                                ClientOutbound::Acp(response.into()),
+                            );
+                        }
+                        continue;
+                    }
+                    if !clients.contains_key(&client_id) {
+                        warn!(
+                            client_id = client_id.0,
+                            request_id = raw_response_id.as_str(),
+                            "Dropping RPC response: requesting client disconnected (response orphaned)"
+                        );
+                        cf_telemetry::unified_log::warn(
+                            "leader.response.orphaned",
+                            None,
+                            Some(serde_json::json!({
+                                "client_id": client_id.0,
+                                "request_id": &raw_response_id,
+                            })),
+                        );
+                    }
+                    if clients.contains_key(&client_id)
+                        && let Some(json) = json.as_mut()
+                    {
+                        if let Some(session_id) = extract_session_id_from_result(json) {
+                            hub.subscribe(client_id, &session_id);
+                            trace!(
+                                client_id = client_id.0,
+                                session_id,
+                                "Subscribed client to session from response"
+                            );
+                        }
+                        let restored_payload: Arc<str> = json.to_string().into();
+                        if !try_send_client(
+                            &clients,
+                            client_id,
+                            ClientOutbound::Acp(restored_payload),
+                        ) {
+                            cf_telemetry::unified_log::warn(
+                                "leader.response.send_failed",
+                                None,
+                                Some(serde_json::json!({
+                                    "client_id": client_id.0,
+                                    "reason": "channel_full_or_closed",
+                                })),
+                            );
+                        }
+                    }
+                    if let Some((buf_client, buf_sid)) = pending_load_by_req.remove(&raw_response_id) {
+                        let replay_cutoff = load_replay_max_seq.remove(&(buf_client, buf_sid.clone()));
+                        if let Some(buffered) = load_live_buffer.remove(&(buf_client, buf_sid.clone()))
+                            && clients.contains_key(&buf_client)
+                        {
+                            let mut count = 0usize;
+                            let mut deduped = 0usize;
+                            for (buffered_payload, buffered_seq) in buffered {
+                                if let Some(cutoff) = replay_cutoff
+                                    && buffered_seq.is_some_and(|seq| seq <= cutoff)
+                                {
+                                    deduped += 1;
+                                    continue;
+                                }
+                                if !try_send_client(
+                                    &clients,
+                                    buf_client,
+                                    ClientOutbound::Acp(buffered_payload),
+                                ) {
+                                    break;
+                                }
+                                count += 1;
+                            }
+                            if count > 0 || deduped > 0 {
+                                trace!(
+                                    client_id = buf_client.0,
+                                    count,
+                                    deduped,
+                                    "Flushed buffered live notifications after load (replay-overlap dropped)"
+                                );
+                            }
+                        }
+                        if clients.contains_key(&buf_client) {
+                            let mut count = 0usize;
+                            for request in hub.pending_interactions(&buf_sid) {
+                                let allowed = request
+                                    .as_ref()
+                                    .parse::<serde_json::Value>()
+                                    .ok()
+                                    .as_ref()
+                                    .and_then(|json| method_of(json))
+                                    .map_or(true, |method| {
+                                        clients.get(&buf_client).is_some_and(|client| {
+                                            client_allows_agent_method(client, method)
+                                        })
+                                    });
+                                if !allowed {
+                                    continue;
+                                }
+                                if !try_send_client(
+                                    &clients,
+                                    buf_client,
+                                    ClientOutbound::Acp(request),
+                                ) {
+                                    break;
+                                }
+                                count += 1;
+                            }
+                            if count > 0 {
+                                trace!(
+                                    client_id = buf_client.0,
+                                    count,
+                                    session_id = buf_sid.as_str(),
+                                    "Replayed pending interaction modals to newly-attached client"
+                                );
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                let payload: Arc<str> = payload.into();
+                let json = json;
+                if json.as_ref().is_some_and(is_machine_wide_broadcast_notification) {
+                    let method = json.as_ref().and_then(method_of).unwrap_or_default();
+                    for (&client_id, client) in &clients {
+                        if client_allows_agent_method(client, method) {
+                            let _ = try_send_client(
+                                &clients,
+                                client_id,
+                                ClientOutbound::Acp(payload.clone()),
+                            );
+                        }
+                    }
+                    trace!("Broadcast machine-wide notification to all clients");
+                    continue;
+                }
+                if let Some(target) = json.as_ref().and_then(extract_target_client_id) {
+                    if let Some(client) = clients.get(&target) {
+                        match json.as_ref().and_then(extract_child_session_event) {
+                            Some(ChildSessionEvent::Spawned(child_sid)) => {
+                                if let Some(parent) = json.as_ref().and_then(extract_session_id) {
+                                    hub.child_replayed(&parent, &child_sid, target);
+                                }
+                                debug!(
+                                    client_id = target.0,
+                                    child_session_id = %child_sid,
+                                    "Registered child route from replayed SubagentSpawned"
+                                );
+                            }
+                            Some(ChildSessionEvent::Finished(child_sid)) => {
+                                if hub.subscribers(&child_sid).is_empty() {
+                                    hub.child_finished(&child_sid);
+                                }
+                            }
+                            None => {}
+                        }
+                        let method = json.as_ref().and_then(method_of).unwrap_or_default();
+                        if client_allows_agent_method(client, method) {
+                            let replay_seq = json
+                                .as_ref()
+                                .and_then(extract_session_id)
+                                .zip(json.as_ref().and_then(event_seq_of));
+                            if try_send_client(
+                                &clients,
+                                target,
+                                ClientOutbound::Acp(payload),
+                            ) {
+                                if let Some((sid, seq)) = replay_seq {
+                                    let entry = load_replay_max_seq.entry((target, sid)).or_insert(0);
+                                    *entry = (*entry).max(seq);
+                                }
+                                trace!(client_id = target.0, "Unicast replay notification to loading client");
+                            }
+                        }
+                    } else {
+                        if let Some(ChildSessionEvent::Finished(child_sid)) =
+                            json.as_ref().and_then(extract_child_session_event)
+                            && hub.subscribers(&child_sid).is_empty()
+                        {
+                            hub.child_finished(&child_sid);
+                        }
+                        if orphan_replay_warned.insert(target) {
+                            warn!(
+                                client_id = target.0,
+                                "Dropping targeted replay notification: loading client disconnected mid-replay (rest of burst logged at trace)"
+                            );
+                        } else {
+                            trace!(
+                                client_id = target.0,
+                                "Dropping targeted replay notification: loading client disconnected mid-replay"
+                            );
+                        }
+                    }
+                    continue;
+                }
+
+                let session_id = json
+                    .as_ref()
+                    .and_then(extract_session_id)
+                    .or_else(|| json.as_ref().and_then(extract_session_id_from_prompt_complete));
+                if let Some(ref sid) = session_id
+                    && let Some(tcid) = json.as_ref().and_then(extract_interaction_resolved_tool_call_id)
+                {
+                    hub.resolve_interaction(sid, &tcid);
+                }
+                let is_reverse_request = json.as_ref().is_some_and(|j| {
+                    j.get("id").is_some() && j.get("method").is_some()
+                });
+                let is_inject_prompt = json.as_ref().is_some_and(is_scheduled_task_inject_prompt);
+                let is_interaction = is_reverse_request
+                    && json.as_ref().is_some_and(is_interaction_request);
+                let interaction_tool_call_id = if is_interaction {
+                    json.as_ref().and_then(extract_interaction_tool_call_id)
+                } else {
+                    None
+                };
+                if is_interaction
+                    && let Some(ref sid) = session_id
+                    && let Some(tcid) = interaction_tool_call_id.as_deref()
+                {
+                    hub.cache_interaction_with_id(
+                        sid,
+                        tcid,
+                        json.as_ref().and_then(|json| json.get("id")),
+                        payload.clone(),
+                    );
+                }
+
+                if let Some(ref sid) = session_id {
+                    if hub.has_session(sid) {
+                        if (is_reverse_request && !is_interaction) || is_inject_prompt {
+                            if let Some(driver_id) = hub.driver(sid)
+                                && clients.get(&driver_id).is_some_and(|client| {
+                                    let method = json.as_ref().and_then(method_of).unwrap_or_default();
+                                    client_allows_agent_method(client, method)
+                                })
+                            {
+                                if !try_send_client(
+                                    &clients,
+                                    driver_id,
+                                    ClientOutbound::Acp(payload.clone()),
+                                ) && is_reverse_request
+                                {
+                                    send_agent_method_not_found(
+                                        &acp_tx,
+                                        json.as_ref().expect("driver request json"),
+                                    );
+                                }
+                            } else if is_reverse_request {
+                                send_agent_method_not_found(
+                                    &acp_tx,
+                                    json.as_ref().expect("driver request json"),
+                                );
+                            }
+                        } else if is_interaction {
+                            let method = json.as_ref().and_then(method_of).unwrap_or_default();
+                            let mut sent = 0usize;
+                            for cid in hub.subscribers(sid) {
+                                if clients.get(&cid).is_some_and(|client| {
+                                    client_allows_agent_method(client, method)
+                                }) && try_send_client(
+                                    &clients,
+                                    cid,
+                                    ClientOutbound::Acp(payload.clone()),
+                                ) {
+                                    sent += 1;
+                                }
+                            }
+                            if is_reverse_request && sent == 0 {
+                                if let Some(tcid) = interaction_tool_call_id.as_deref() {
+                                    hub.reject_interaction_with_id(
+                                        sid,
+                                        tcid,
+                                        json.as_ref().and_then(|json| json.get("id")),
+                                    );
+                                }
+                                send_agent_method_not_found(
+                                    &acp_tx,
+                                    json.as_ref().expect("interaction json"),
+                                );
+                            }
+                        } else {
+                            let event_seq = json.as_ref().and_then(event_seq_of);
+                            for cid in hub.subscribers(sid) {
+                                let Some(client) = clients.get(&cid) else {
+                                    continue;
+                                };
+                                let method = json.as_ref().and_then(method_of).unwrap_or_default();
+                                if !client_allows_agent_method(client, method) {
+                                    continue;
+                                }
+                                if let Some(buffer) = load_live_buffer.get_mut(&(cid, sid.clone())) {
+                                    if buffer.len() < MAX_BUFFERED_LIVE_PER_LOAD {
+                                        buffer.push((payload.clone(), event_seq));
+                                        trace!(
+                                            client_id = cid.0,
+                                            session_id = sid.as_str(),
+                                            "Buffered live notification during in-flight load"
+                                        );
+                                        continue;
+                                    }
+                                    warn!(
+                                        client_id = cid.0,
+                                        session_id = sid.as_str(),
+                                        "Live buffer for in-flight load exceeded cap; forwarding live (ordering not guaranteed)"
+                                    );
+                                }
+                                if try_send_client(
+                                    &clients,
+                                    cid,
+                                    ClientOutbound::Acp(payload.clone()),
+                                ) {
+                                    trace!(
+                                        client_id = cid.0,
+                                        session_id = sid.as_str(),
+                                        "Broadcast notification to subscriber"
+                                    );
+                                }
+                            }
+                        }
+                        match json.as_ref().and_then(extract_child_session_event) {
+                            Some(ChildSessionEvent::Spawned(child_sid)) => {
+                                let subscriber_count = hub.subscribers(sid).len();
+                                info!(
+                                    child_session_id = %child_sid,
+                                    subscriber_count,
+                                    "Registered child session from SubagentSpawned"
+                                );
+                                hub.child_spawned(sid, &child_sid);
+                            }
+                            Some(ChildSessionEvent::Finished(child_sid)) => {
+                                debug!(
+                                    child_session_id = %child_sid,
+                                    "Deregistered child session from SubagentFinished"
+                                );
+                                hub.child_finished(&child_sid);
+                            }
+                            None => {}
+                        }
+                        continue;
+                    }
+
+                    if is_reverse_request && !is_interaction {
+                        send_agent_method_not_found(
+                            &acp_tx,
+                            json.as_ref().expect("driver request json"),
+                        );
+                    } else if is_reverse_request && is_interaction {
+                        if let Some(tcid) = interaction_tool_call_id.as_deref() {
+                            hub.reject_interaction_with_id(
+                                sid,
+                                tcid,
+                                json.as_ref().and_then(|json| json.get("id")),
+                            );
+                        }
+                        send_agent_method_not_found(
+                            &acp_tx,
+                            json.as_ref().expect("interaction json"),
+                        );
+                    }
+                    if let Some(ChildSessionEvent::Finished(child_sid)) =
+                        json.as_ref().and_then(extract_child_session_event)
+                    {
+                        hub.child_finished(&child_sid);
+                    }
+                    trace!(
+                        session_id = sid.as_str(),
+                        "Dropping notification for relay-owned session (already delivered via WS)"
+                    );
+                    continue;
+                }
+
+                let is_notification = json.as_ref().is_some_and(|j| j.get("id").is_none());
+                if !is_notification {
+                    trace!("Dropping non-routable response (likely relay-originated)");
+                } else if let Some(client_id) = last_active_client
+                    && let Some(client) = clients.get(&client_id)
+                {
+                    let method = json.as_ref().and_then(method_of).unwrap_or_default();
+                    if client_allows_agent_method(client, method) {
+                        debug!(client_id = client_id.0, "Using fallback routing to last active client");
+                        let _ = try_send_client(
+                            &clients,
+                            client_id,
+                            ClientOutbound::Acp(payload),
+                        );
+                    }
+                } else {
+                    debug!("No client available for notification routing, message dropped");
+                }
+            }
         }
     }
     finalize_workspace_on_shutdown(control_state.clone()).await;
@@ -1825,11 +2986,21 @@ pub async fn run_leader_server(
     let _ = std::fs::remove_file(&socket_path);
     Ok(())
 }
+
+fn evict_sessions_payload(session_ids: &[String]) -> String {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "x.ai/internal/evict_sessions",
+        "params": { "sessionIds": session_ids },
+    })
+    .to_string()
+}
+
 fn spawn_client_handler(
     client_id: ClientId,
     stream: LeaderStream,
-    server_rx: AsyncReceiver<ClientOutbound>,
-    event_tx: AsyncSender<ServerEvent>,
+    mut server_rx: mpsc::Receiver<ClientOutbound>,
+    event_tx: mpsc::Sender<ServerEvent>,
     cancel: CancellationToken,
     ready_rx: watch::Receiver<bool>,
     control_state: LeaderServerControlState,
@@ -1838,7 +3009,7 @@ fn spawn_client_handler(
         let result = run_client_session(
             client_id,
             stream,
-            server_rx,
+            &mut server_rx,
             event_tx.clone(),
             cancel,
             ready_rx,
@@ -1846,16 +3017,17 @@ fn spawn_client_handler(
         )
         .await;
         if let Err(e) = &result {
-            debug!(client_id = client_id.0, error = % e, "Client session ended");
+            debug!(client_id = client_id.0, error = %e, "Client session ended");
         }
         let _ = event_tx.send(ServerEvent::Disconnected(client_id)).await;
     });
 }
+
 async fn run_client_session(
     client_id: ClientId,
     stream: LeaderStream,
-    server_rx: AsyncReceiver<ClientOutbound>,
-    event_tx: AsyncSender<ServerEvent>,
+    server_rx: &mut mpsc::Receiver<ClientOutbound>,
+    event_tx: mpsc::Sender<ServerEvent>,
     cancel: CancellationToken,
     mut ready_rx: watch::Receiver<bool>,
     control_state: LeaderServerControlState,
@@ -1865,7 +3037,7 @@ async fn run_client_session(
         match tokio::time::timeout(REGISTRATION_TIMEOUT, read_message(&mut reader)).await {
             Ok(Ok(msg)) => msg,
             Ok(Err(e)) => {
-                warn!(client_id = client_id.0, error = % e, "Registration failed");
+                warn!(client_id = client_id.0, error = %e, "Registration failed");
                 return Err(e);
             }
             Err(_) => {
@@ -1926,11 +3098,27 @@ async fn run_client_session(
         );
         while !*ready_rx.borrow() {
             tokio::select! {
-                biased; _ = cancel.cancelled() => { for _ in 0..10 { if ! server_rx
-                .is_empty() { break; } tokio::task::yield_now(). await; } while let
-                Ok(Some(msg)) = server_rx.try_recv() { if write_outbound(& mut writer, &
-                msg). await .is_err() { break; } } return Ok(()); } result = ready_rx
-                .changed() => { if result.is_err() { return Ok(()); } }
+                biased;
+                _ = cancel.cancelled() => {
+                    drain_client_outbound(&mut writer, server_rx).await;
+                    return Ok(());
+                }
+                result = ready_rx.changed() => {
+                    if result.is_err() {
+                        return Ok(());
+                    }
+                }
+                message = server_rx.recv() => {
+                    let Some(message) = message else {
+                        return Ok(());
+                    };
+                    if write_outbound_with_timeout(&mut writer, &message)
+                        .await
+                        .is_err()
+                    {
+                        return Ok(());
+                    }
+                }
             }
         }
         write_message(&mut writer, &ServerMessage::LeaderReady).await?;
@@ -1939,70 +3127,101 @@ async fn run_client_session(
             "Leader ready; sent LeaderReady to client"
         );
     }
-    let _ = event_tx
+    if event_tx
         .send(ServerEvent::Registered(
             client_id,
             mode,
             capabilities.clone(),
             client_type.clone(),
         ))
-        .await;
+        .await
+        .is_err()
+    {
+        return Ok(());
+    }
     info!(
-        client_id = client_id.0, client_type = % client_type, ? mode, yolo_mode =
-        capabilities.yolo_mode, client_version = ? capabilities.client_version,
+        client_id = client_id.0,
+        client_type = %client_type,
+        ?mode,
+        yolo_mode = capabilities.yolo_mode,
+        client_version = ?capabilities.client_version,
         "Client registered"
     );
     loop {
         tokio::select! {
-            biased; _ = cancel.cancelled() => { for _ in 0..10 { if ! server_rx
-            .is_empty() { break; } tokio::task::yield_now(). await; } while let
-            Ok(Some(msg)) = server_rx.try_recv() { if write_outbound(& mut writer, & msg)
-            . await .is_err() { break; } } break; } Ok(msg) = server_rx.recv() => { if
-            write_outbound(& mut writer, & msg). await .is_err() { break; } } msg_result
-            = read_message::< _, ClientMessage > (& mut reader) => { match msg_result {
-            Ok(msg @ (ClientMessage::Acp { .. } | ClientMessage::Control { .. })) => {
-            let _ = event_tx.send(ServerEvent::Message(client_id, msg)). await; }
-            Ok(ClientMessage::Ping) => { write_message(& mut writer, &
-            ServerMessage::Pong). await ?; } Ok(ClientMessage::Disconnect) |
-            Err(ProtocolError::ConnectionClosed) => { info!(client_id = client_id.0,
-            "Client disconnected"); break; } Ok(ClientMessage::Register { .. }) => {
-            write_message(& mut writer, & ServerMessage::Error { code : 2, message :
-            "Already registered".into(), }). await ?; } Err(e) => { warn!(client_id =
-            client_id.0, error = % e, "Protocol error"); break; } } }
+            biased;
+            _ = cancel.cancelled() => {
+                drain_client_outbound(&mut writer, server_rx).await;
+                break;
+            }
+            message = server_rx.recv() => {
+                let Some(message) = message else {
+                    break;
+                };
+                if write_outbound_with_timeout(&mut writer, &message)
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            msg_result = read_message::<_, ClientMessage>(&mut reader) => {
+                match msg_result {
+                    Ok(msg @ (ClientMessage::Acp { .. } | ClientMessage::Control { .. })) => {
+                        if event_tx
+                            .send(ServerEvent::Message(client_id, msg))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Ok(ClientMessage::Ping) => {
+                        write_message(&mut writer, &ServerMessage::Pong).await?;
+                    }
+                    Ok(ClientMessage::Disconnect) | Err(ProtocolError::ConnectionClosed) => {
+                        info!(client_id = client_id.0, "Client disconnected");
+                        break;
+                    }
+                    Ok(ClientMessage::Register { .. }) => {
+                        write_message(
+                            &mut writer,
+                            &ServerMessage::Error {
+                                code: 2,
+                                message: "Already registered".into(),
+                            },
+                        )
+                        .await?;
+                    }
+                    Err(e) => {
+                        warn!(client_id = client_id.0, error = %e, "Protocol error");
+                        break;
+                    }
+                }
+            }
         }
     }
     Ok(())
 }
-/// Broadcast a planned shutdown to all connected clients.
-///
-/// Sends `ShuttingDown` (advance notice with reason and `delay_ms: 0`)
-/// followed immediately by `Shutdown`. Both messages are sent before the
-/// server exits, so clients that process the channel quickly will see both.
-///
-/// `delay_ms` is set to 0 because the server sends `Shutdown` immediately
-/// after `ShuttingDown` — there is no actual grace period. The cancel token
-/// propagates to client session handlers simultaneously, so a sleep between
-/// the two messages would allow session writers to exit before `Shutdown`
-/// is delivered. Clients should treat `ShuttingDown` as a signal that
-/// `Shutdown` is imminent and pre-arm their reconnection handlers.
-async fn broadcast_shutdown(
+
+/// Broadcast a planned shutdown to all connected clients without blocking on
+/// a slow peer. Both messages are best-effort because the socket is closing.
+fn broadcast_shutdown(
     clients: &HashMap<ClientId, ClientState>,
     reason: super::protocol::ShutdownReason,
 ) {
     for client in clients.values() {
-        let _ = client
-            .tx
-            .send(
-                ServerMessage::ShuttingDown {
-                    reason: reason.clone(),
-                    delay_ms: 0,
-                }
-                .into(),
-            )
-            .await;
-        let _ = client.tx.send(ServerMessage::Shutdown.into()).await;
+        let _ = client.tx.try_send(
+            ServerMessage::ShuttingDown {
+                reason: reason.clone(),
+                delay_ms: 0,
+            }
+            .into(),
+        );
+        let _ = client.tx.try_send(ServerMessage::Shutdown.into());
     }
 }
+
 pub struct ServerHandle {
     pub cancel: CancellationToken,
     /// Receive ACP messages from clients (server routes them here)
@@ -3138,9 +4357,10 @@ mod tests {
         ));
         assert_eq!(json["params"]["_meta"]["autoMode"], true);
     }
-    /// Yolo suppresses autoMode injection even when auto_mode capability is set.
+    /// Explicit auto mode is preserved even when yolo is also enabled; the
+    /// agent applies the client's explicit `_meta.autoMode` value.
     #[test]
-    fn inject_capabilities_yolo_suppresses_auto_mode() {
+    fn inject_capabilities_preserves_explicit_auto_mode_with_yolo() {
         let payload = format!(
             r#"{{"jsonrpc":"2.0","method":"{}","id":1,"params":{{"cwd":"/tmp"}}}}"#,
             AGENT_METHOD_NAMES.session_new
@@ -3158,9 +4378,9 @@ mod tests {
             ClientId(1)
         ));
         assert_eq!(json["params"]["_meta"]["yoloMode"], true);
-        assert!(
-            json["params"]["_meta"].get("autoMode").is_none(),
-            "yolo must not also inject autoMode"
+        assert_eq!(
+            json["params"]["_meta"]["autoMode"], true,
+            "explicit auto mode must be preserved alongside yolo"
         );
     }
     #[test]

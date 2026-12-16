@@ -25,6 +25,9 @@ use crate::util::grok_home;
 use dirs;
 
 const MAX_BUFFER_SIZE: usize = 8 * 1024 * 1024;
+/// Bounded IPC↔agent queues. Backpressure is surfaced by the leader router
+/// instead of allowing one burst to allocate memory without limit.
+const LEADER_AGENT_QUEUE_CAPACITY: usize = 1024;
 
 use indexmap::IndexMap;
 
@@ -993,8 +996,9 @@ pub async fn run_leader(
     // client connections immediately, before auth/prefetch begin.
 
     // IPC ↔ agent channels
-    let (ipc_to_agent_tx, mut ipc_to_agent_rx) = mpsc::unbounded_channel::<String>();
-    let (agent_to_ipc_tx, agent_to_ipc_rx) = mpsc::unbounded_channel::<String>();
+    let (ipc_to_agent_tx, mut ipc_to_agent_rx) =
+        mpsc::channel::<String>(LEADER_AGENT_QUEUE_CAPACITY);
+    let (agent_to_ipc_tx, agent_to_ipc_rx) = mpsc::channel::<String>(LEADER_AGENT_QUEUE_CAPACITY);
 
     // WS ↔ agent channel
     let (ws_to_agent_tx, mut ws_to_agent_rx) = mpsc::unbounded_channel::<String>();
@@ -1343,7 +1347,10 @@ pub async fn run_leader(
                                     let _ = tx.send(msg.clone());
                                 }
                                 drop(maybe_tx);
-                                let _ = agent_to_ipc_tx_clone.send(msg);
+                                if let Err(error) = agent_to_ipc_tx_clone.send(msg).await {
+                                    warn!(?error, "IPC response queue closed; dropping agent message");
+                                    break;
+                                }
                             }
                         }
                         Err(e) => {

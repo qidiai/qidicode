@@ -186,6 +186,10 @@ pub struct LeaderCapabilities {
     /// client falls back to advising a manual restart (graceful degradation).
     #[serde(default)]
     pub relaunch_v1: bool,
+    /// Additive I2 capability: the leader owns a multi-client `SessionHub`,
+    /// coalesces initialize, and supports detach plus capability-aware routing.
+    #[serde(default)]
+    pub session_hub_v1: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -533,6 +537,7 @@ mod tests {
                 profile_formats: vec![ProfileArtifactFormat::Svg],
                 workspace_exposure: true,
                 relaunch_v1: true,
+                session_hub_v1: true,
             }),
         };
 
@@ -551,6 +556,7 @@ mod tests {
                     profile_formats,
                     workspace_exposure: true,
                     relaunch_v1: true,
+                    session_hub_v1: true,
                 }),
             } if profile_formats == vec![ProfileArtifactFormat::Svg]
         ));
@@ -685,6 +691,13 @@ mod tests {
         let json = r#"{"control_v1":true,"runtime_cpu_profile":false,"profile_formats":[]}"#;
         let caps: LeaderCapabilities = serde_json::from_str(json).unwrap();
         assert!(!caps.workspace_exposure);
+    }
+
+    #[test]
+    fn session_hub_capability_defaults_false_for_old_leaders() {
+        let json = r#"{"control_v1":true,"runtime_cpu_profile":false,"profile_formats":[],"workspace_exposure":false,"relaunch_v1":true}"#;
+        let caps: LeaderCapabilities = serde_json::from_str(json).unwrap();
+        assert!(!caps.session_hub_v1);
     }
 
     #[test]

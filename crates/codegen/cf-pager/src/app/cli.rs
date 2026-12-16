@@ -1,5 +1,8 @@
 //! CLI argument parsing for the pager.
 pub use crate::headless::OutputFormat;
+use cf_shell::agent::{
+    DEFAULT_CHANNEL_CAPACITY, DEFAULT_PONG_TIMEOUT_SECS, DEFAULT_WRITE_TIMEOUT_SECS,
+};
 use clap::{ArgAction, Parser, Subcommand, ValueHint};
 use clap_complete::Shell;
 use std::net::SocketAddr;
@@ -334,6 +337,81 @@ pub enum AgentCmd {
     Serve(ServeArgs),
     /// Run as the shared leader process for other clients
     Leader(LeaderArgs),
+    /// Manage per-device tokens for `agent serve`
+    Devices(DevicesArgs),
+    /// Mint one-time pairing codes for `agent serve`
+    Pairing(PairingArgs),
+}
+
+/// Arguments for `qidi agent devices`.
+#[derive(Debug, clap::Args, Clone)]
+pub struct DevicesArgs {
+    /// Device token table to operate on.
+    ///
+    /// Defaults to `<QIDI_HOME>/agent_devices.json`, the same file
+    /// `agent serve` reads. Never prints token material.
+    #[arg(long = "device-store", value_name = "PATH", global = true)]
+    pub device_store: Option<PathBuf>,
+    /// What to do with the device table.
+    #[command(subcommand)]
+    pub action: DevicesCmd,
+}
+
+/// `qidi agent devices` subcommands.
+#[derive(Debug, Subcommand, Clone)]
+pub enum DevicesCmd {
+    /// List enrolled devices (never prints tokens)
+    List,
+    /// Enroll a device and print its token exactly once
+    Create {
+        /// Human-readable device name, e.g. "Pixel 8".
+        #[arg(long, value_name = "NAME")]
+        name: String,
+        /// Emit machine-readable JSON (still contains the plaintext token once).
+        #[arg(long)]
+        json: bool,
+    },
+    /// Revoke a device token (idempotent); new connections are rejected at once
+    Revoke {
+        /// Device id from `qidi agent devices list`.
+        #[arg(value_name = "DEVICE-ID")]
+        device_id: String,
+    },
+}
+/// Arguments for `qidi agent pairing`.
+#[derive(Debug, clap::Args, Clone)]
+pub struct PairingArgs {
+    /// Pairing code table to operate on.
+    ///
+    /// Defaults to `<QIDI_HOME>/agent_pairing.json`, the same file `agent
+    /// serve` reads. A running server re-reads it whenever it changes, so a
+    /// code minted here works without a restart.
+    #[arg(long = "pairing-store", value_name = "PATH", global = true)]
+    pub pairing_store: Option<PathBuf>,
+    /// What to do with the pairing table.
+    #[command(subcommand)]
+    pub action: PairingCmd,
+}
+/// `qidi agent pairing` subcommands.
+#[derive(Debug, Subcommand, Clone)]
+pub enum PairingCmd {
+    /// Mint a one-time code and print it exactly once
+    Create {
+        /// Lifetime of the code in seconds (60–3600).
+        #[arg(
+            long,
+            value_name = "SECONDS",
+            default_value_t = 300,
+            value_parser = clap::value_parser!(u64).range(60..=3600)
+        )]
+        ttl: u64,
+        /// Device label to suggest to the phone (e.g. "Pixel 8").
+        #[arg(long = "device-name", value_name = "NAME")]
+        device_name: Option<String>,
+        /// Emit machine-readable JSON (still contains the plaintext code once).
+        #[arg(long)]
+        json: bool,
+    },
 }
 /// WebSocket URL override arguments, used by headless / leader / serve modes.
 #[derive(Debug, clap::Args, Clone, Default)]
@@ -350,12 +428,70 @@ pub struct HeadlessArgs {
 /// Arguments for the `agent serve` subcommand.
 #[derive(Debug, clap::Args, Clone)]
 pub struct ServeArgs {
+    /// Attach to an existing session-hub leader instead of starting an agent.
+    ///
+    /// The leader must already be running and advertise `session_hub_v1`.
+    /// Attach mode never spawns a leader or takes the leader lock.
+    #[arg(long)]
+    pub attach: bool,
     /// Address for the server to listen on
     #[arg(long, default_value = "127.0.0.1:2419")]
     pub bind: SocketAddr,
-    /// Secret token for client authentication (auto-generated if not provided)
+    /// Secret token for client authentication (required, min 32 bytes).
+    ///
+    /// Can also be supplied via the `QIDI_AGENT_SECRET` environment variable.
+    /// Never generated automatically and never echoed back. With per-device
+    /// tokens enrolled this is only the escape hatch — see `--no-legacy-secret`.
     #[arg(long, env = "QIDI_AGENT_SECRET")]
     pub secret: Option<String>,
+    /// Path of the per-device token table.
+    ///
+    /// Defaults to `<QIDI_HOME>/agent_devices.json`. The table is re-read when
+    /// it changes on disk, so `qidi agent devices revoke` takes effect on the
+    /// next connection without restarting the server.
+    #[arg(long = "device-store", value_name = "PATH")]
+    pub device_store: Option<PathBuf>,
+    /// Path of the one-time pairing code table.
+    ///
+    /// Defaults to `<QIDI_HOME>/agent_pairing.json`, the file
+    /// `qidi agent pairing create` writes. Re-read whenever it changes on disk.
+    #[arg(long = "pairing-store", value_name = "PATH")]
+    pub pairing_store: Option<PathBuf>,
+    /// Disable the legacy shared-secret fallback: only device tokens may
+    /// authenticate.
+    ///
+    /// Without this flag an unmatched device token falls back to `--secret`, so
+    /// existing deployments keep working. `--secret` stays mandatory either way
+    /// (it is the recovery credential).
+    #[arg(long = "no-legacy-secret")]
+    pub no_legacy_secret: bool,
+    /// Additional browser origin allowed to open the WebSocket (repeatable).
+    ///
+    /// Non-browser clients (no `Origin` header) and the Android WebView origin
+    /// `https://appassets.androidplatform.net` are always allowed.
+    #[arg(long = "allowed-origin", value_name = "ORIGIN")]
+    pub allowed_origin: Vec<String>,
+    /// Maximum number of concurrent WebSocket connections.
+    #[arg(long = "max-connections", default_value_t = 32)]
+    pub max_connections: usize,
+    /// Capacity of the bounded queues between each WebSocket and the agent.
+    ///
+    /// A full queue makes the server drop the connection instead of buffering
+    /// without limit. `0` is invalid and falls back to `DEFAULT_CHANNEL_CAPACITY`.
+    #[arg(long = "channel-capacity", default_value_t = DEFAULT_CHANNEL_CAPACITY)]
+    pub channel_capacity: usize,
+    /// Timeout in seconds for a single queue send or WebSocket write.
+    ///
+    /// `0` is invalid and falls back to `DEFAULT_WRITE_TIMEOUT_SECS`.
+    #[arg(long = "write-timeout-secs", default_value_t = DEFAULT_WRITE_TIMEOUT_SECS)]
+    pub write_timeout_secs: u64,
+    /// Close a connection that has not answered a keepalive ping with a pong
+    /// within this many seconds (dead-peer detection).
+    ///
+    /// Defaults to `DEFAULT_PONG_TIMEOUT_SECS` seconds, i.e. three 15-second
+    /// keepalive periods. `0` is invalid and falls back to that default.
+    #[arg(long = "pong-timeout-secs", default_value_t = DEFAULT_PONG_TIMEOUT_SECS)]
+    pub pong_timeout_secs: u64,
     /// Remote agent URL for proxy mode
     #[arg(long)]
     pub remote: Option<String>,
@@ -363,19 +499,7 @@ pub struct ServeArgs {
     #[command(flatten)]
     pub headless: HeadlessArgs,
 }
-impl ServeArgs {
-    /// Get the secret, generating a random one if not provided.
-    pub fn get_secret(&self) -> String {
-        self.secret
-            .clone()
-            .unwrap_or_else(|| generate_random_key(12))
-    }
-}
-/// Generate a random alphanumeric key of the given length.
-fn generate_random_key(len: usize) -> String {
-    let raw = uuid::Uuid::new_v4().to_string().replace('-', "");
-    raw.chars().cycle().take(len).collect()
-}
+
 /// Arguments for the `agent leader` subcommand.
 #[derive(Debug, clap::Args, Clone)]
 pub struct LeaderArgs {
@@ -868,6 +992,114 @@ impl PagerArgs {
         }
         Ok(args)
     }
+
+    /// Leader-owned policy flags that are invalid with `agent serve --attach`.
+    ///
+    /// Attach is a transport, not a second agent launcher. Rejecting these
+    /// flags is safer than silently ignoring them while the leader continues
+    /// to run with its own model, approval, plugin and endpoint policy.
+    pub fn attach_policy_conflicts(&self) -> Vec<&'static str> {
+        let Some(Command::Agent(agent_args)) = &self.command else {
+            return Vec::new();
+        };
+        let Some(AgentCmd::Serve(serve_args)) = &agent_args.mode else {
+            return Vec::new();
+        };
+        if !serve_args.attach {
+            return Vec::new();
+        }
+
+        let mut conflicts = Vec::new();
+        if self.model.is_some() {
+            conflicts.push("--model");
+        }
+        if self.reasoning_effort.is_some() {
+            conflicts.push("--reasoning-effort");
+        }
+        if self.yolo {
+            conflicts.push("--yolo");
+        }
+        if !self.yolo_tools.is_empty() {
+            conflicts.push("--yolo-tools");
+        }
+        if !self.allow_rules.is_empty() {
+            conflicts.push("--allow");
+        }
+        if !self.deny_rules.is_empty() {
+            conflicts.push("--deny");
+        }
+        if self.rules.is_some() {
+            conflicts.push("--rules");
+        }
+        if self.system_prompt_override.is_some() {
+            conflicts.push("--system-prompt-override");
+        }
+        if self.agent.is_some() {
+            conflicts.push("--agent");
+        }
+        if self.agents_json.is_some() {
+            conflicts.push("--agents");
+        }
+        if self.cli_tools.is_some() {
+            conflicts.push("--tools");
+        }
+        if self.cli_disallowed_tools.is_some() {
+            conflicts.push("--disallowed-tools");
+        }
+        if self.permission_mode_flag.is_some() {
+            conflicts.push("--permission-mode");
+        }
+        if self.disable_web_search {
+            conflicts.push("--disable-web-search");
+        }
+        if self.terminal || self.fs_read || self.fs_write {
+            conflicts.push("--terminal/--fs-read/--fs-write");
+        }
+
+        if agent_args.model.is_some() {
+            conflicts.push("--model");
+        }
+        if agent_args.reasoning_effort.is_some() {
+            conflicts.push("--reasoning-effort");
+        }
+        if agent_args.yolo {
+            conflicts.push("--yolo");
+        }
+        if !agent_args.yolo_tools.is_empty() {
+            conflicts.push("--yolo-tools");
+        }
+        if agent_args.reauthenticate {
+            conflicts.push("--reauth");
+        }
+        if agent_args.agent_profile.is_some() {
+            conflicts.push("--agent-profile");
+        }
+        if !agent_args.plugin_dirs.is_empty() {
+            conflicts.push("--plugin-dir");
+        }
+        if agent_args.cli_chat_proxy_base_url.is_some() {
+            conflicts.push("--cli-chat-proxy-base-url");
+        }
+        if agent_args.cf_api_base_url.is_some() {
+            conflicts.push("--xai-api-base-url");
+        }
+        if agent_args.headless.grok_ws_url.is_some() {
+            conflicts.push("--grok-ws-url");
+        }
+        if agent_args.headless.grok_ws_origin.is_some() {
+            conflicts.push("--grok-ws-origin");
+        }
+        if serve_args.headless.grok_ws_url.is_some() {
+            conflicts.push("--grok-ws-url");
+        }
+        if serve_args.headless.grok_ws_origin.is_some() {
+            conflicts.push("--grok-ws-origin");
+        }
+        conflicts.sort_unstable();
+        conflicts.dedup();
+        conflicts
+    }
+
     /// Optional-flag accessor; always `false` in builds without the optional
     /// feature, so call sites need no `cfg` of their own.
     pub fn chat(&self) -> bool {
@@ -1419,5 +1651,372 @@ mod tests {
             .expect("missing --cwd must still yield Some");
         assert!(resolved.is_absolute(), "got non-absolute {resolved:?}");
         assert!(resolved.ends_with(&missing), "got {resolved:?}");
+
+    #[test]
+    fn serve_attach_flag_parses_and_defaults_off() {
+        let attached = PagerArgs::try_parse_from(["grok", "agent", "serve", "--attach"])
+            .expect("serve --attach parses");
+        let Some(Command::Agent(agent)) = attached.command else {
+            panic!("expected agent subcommand");
+        };
+        let Some(AgentCmd::Serve(serve)) = agent.mode else {
+            panic!("expected serve subcommand");
+        };
+        assert!(serve.attach);
+
+        let direct =
+            PagerArgs::try_parse_from(["grok", "agent", "serve"]).expect("direct serve parses");
+        let Some(Command::Agent(agent)) = direct.command else {
+            panic!("expected agent subcommand");
+        };
+        let Some(AgentCmd::Serve(serve)) = agent.mode else {
+            panic!("expected serve subcommand");
+        };
+        assert!(!serve.attach);
+    }
+
+    #[test]
+    fn devices_subcommands_parse() {
+        let listed = PagerArgs::try_parse_from(["grok", "agent", "devices", "list"])
+            .expect("devices list parses");
+        let Some(Command::Agent(agent)) = listed.command else {
+            panic!("expected agent subcommand");
+        };
+        let Some(AgentCmd::Devices(devices)) = agent.mode else {
+            panic!("expected devices subcommand");
+        };
+        assert!(matches!(devices.action, DevicesCmd::List));
+        assert!(devices.device_store.is_none());
+
+        let created = PagerArgs::try_parse_from([
+            "grok", "agent", "devices", "create", "--name", "Pixel 8", "--json",
+        ])
+        .expect("devices create parses");
+        let Some(Command::Agent(agent)) = created.command else {
+            panic!("expected agent subcommand");
+        };
+        let Some(AgentCmd::Devices(devices)) = agent.mode else {
+            panic!("expected devices subcommand");
+        };
+        match devices.action {
+            DevicesCmd::Create { name, json } => {
+                assert_eq!(name, "Pixel 8");
+                assert!(json);
+            }
+            other => panic!("expected create, got {other:?}"),
+        }
+
+        let revoked = PagerArgs::try_parse_from([
+            "grok",
+            "agent",
+            "devices",
+            "--device-store",
+            "/tmp/devices.json",
+            "revoke",
+            "dev_01J",
+        ])
+        .expect("devices revoke parses");
+        let Some(Command::Agent(agent)) = revoked.command else {
+            panic!("expected agent subcommand");
+        };
+        let Some(AgentCmd::Devices(devices)) = agent.mode else {
+            panic!("expected devices subcommand");
+        };
+        assert_eq!(
+            devices.device_store.as_deref(),
+            Some(std::path::Path::new("/tmp/devices.json"))
+        );
+        match devices.action {
+            DevicesCmd::Revoke { device_id } => assert_eq!(device_id, "dev_01J"),
+            other => panic!("expected revoke, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pairing_create_parses_with_defaults_and_overrides() {
+        let default = PagerArgs::try_parse_from(["grok", "agent", "pairing", "create"])
+            .expect("pairing create parses");
+        let Some(Command::Agent(agent)) = default.command else {
+            panic!("expected agent subcommand");
+        };
+        let Some(AgentCmd::Pairing(pairing)) = agent.mode else {
+            panic!("expected pairing subcommand");
+        };
+        assert!(pairing.pairing_store.is_none());
+        match pairing.action {
+            PairingCmd::Create {
+                ttl,
+                device_name,
+                json,
+            } => {
+                assert_eq!(ttl, 300, "default TTL is five minutes");
+                assert!(device_name.is_none());
+                assert!(!json);
+            }
+            other => panic!("expected create, got {other:?}"),
+        }
+
+        let explicit = PagerArgs::try_parse_from([
+            "grok",
+            "agent",
+            "pairing",
+            "--pairing-store",
+            "/tmp/pairing.json",
+            "create",
+            "--ttl",
+            "60",
+            "--device-name",
+            "Pixel 8",
+            "--json",
+        ])
+        .expect("pairing create with overrides parses");
+        let Some(Command::Agent(agent)) = explicit.command else {
+            panic!("expected agent subcommand");
+        };
+        let Some(AgentCmd::Pairing(pairing)) = agent.mode else {
+            panic!("expected pairing subcommand");
+        };
+        assert_eq!(
+            pairing.pairing_store.as_deref(),
+            Some(std::path::Path::new("/tmp/pairing.json"))
+        );
+        match pairing.action {
+            PairingCmd::Create {
+                ttl,
+                device_name,
+                json,
+            } => {
+                assert_eq!(ttl, 60);
+                assert_eq!(device_name.as_deref(), Some("Pixel 8"));
+                assert!(json);
+            }
+            other => panic!("expected create, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pairing_ttl_outside_60_3600_is_rejected() {
+        for ttl in ["59", "0", "3601"] {
+            assert!(
+                PagerArgs::try_parse_from(["grok", "agent", "pairing", "create", "--ttl", ttl])
+                    .is_err(),
+                "ttl {ttl} must be rejected by the CLI range check"
+            );
+        }
+        for ttl in ["60", "300", "3600"] {
+            assert!(
+                PagerArgs::try_parse_from(["grok", "agent", "pairing", "create", "--ttl", ttl])
+                    .is_ok(),
+                "ttl {ttl} must be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn serve_pairing_store_flag_parses() {
+        let default =
+            PagerArgs::try_parse_from(["grok", "agent", "serve"]).expect("direct serve parses");
+        let Some(Command::Agent(agent)) = default.command else {
+            panic!("expected agent subcommand");
+        };
+        let Some(AgentCmd::Serve(serve)) = agent.mode else {
+            panic!("expected serve subcommand");
+        };
+        assert!(serve.pairing_store.is_none());
+
+        let explicit = PagerArgs::try_parse_from([
+            "grok",
+            "agent",
+            "serve",
+            "--pairing-store",
+            "/tmp/pairing.json",
+        ])
+        .expect("serve --pairing-store parses");
+        let Some(Command::Agent(agent)) = explicit.command else {
+            panic!("expected agent subcommand");
+        };
+        let Some(AgentCmd::Serve(serve)) = agent.mode else {
+            panic!("expected serve subcommand");
+        };
+        assert_eq!(
+            serve.pairing_store.as_deref(),
+            Some(std::path::Path::new("/tmp/pairing.json"))
+        );
+    }
+
+    #[test]
+    fn serve_device_flags_parse_and_default_to_legacy_friendly() {
+        let default =
+            PagerArgs::try_parse_from(["grok", "agent", "serve"]).expect("direct serve parses");
+        let Some(Command::Agent(agent)) = default.command else {
+            panic!("expected agent subcommand");
+        };
+        let Some(AgentCmd::Serve(serve)) = agent.mode else {
+            panic!("expected serve subcommand");
+        };
+        assert!(serve.device_store.is_none());
+        assert!(!serve.no_legacy_secret, "legacy fallback is the default");
+
+        let hardened = PagerArgs::try_parse_from([
+            "grok",
+            "agent",
+            "serve",
+            "--device-store",
+            "/tmp/devices.json",
+            "--no-legacy-secret",
+        ])
+        .expect("hardened serve parses");
+        let Some(Command::Agent(agent)) = hardened.command else {
+            panic!("expected agent subcommand");
+        };
+        let Some(AgentCmd::Serve(serve)) = agent.mode else {
+            panic!("expected serve subcommand");
+        };
+        assert_eq!(
+            serve.device_store.as_deref(),
+            Some(std::path::Path::new("/tmp/devices.json"))
+        );
+        assert!(serve.no_legacy_secret);
+    }
+
+    #[test]
+    fn serve_attach_reports_leader_owned_policy_flags() {
+        let cases: &[(&[&str], &[&str])] = &[
+            (
+                &[
+                    "grok",
+                    "--model",
+                    "leader-model",
+                    "agent",
+                    "serve",
+                    "--attach",
+                ],
+                &["--model"],
+            ),
+            (
+                &[
+                    "grok",
+                    "agent",
+                    "--model",
+                    "leader-model",
+                    "serve",
+                    "--attach",
+                ],
+                &["--model"],
+            ),
+            (
+                &["grok", "agent", "--yolo", "serve", "--attach"],
+                &["--yolo"],
+            ),
+            (
+                &[
+                    "grok",
+                    "--permission-mode",
+                    "auto",
+                    "agent",
+                    "serve",
+                    "--attach",
+                ],
+                &["--permission-mode"],
+            ),
+            (
+                &[
+                    "grok",
+                    "agent",
+                    "--plugin-dir",
+                    "/tmp/plugin",
+                    "serve",
+                    "--attach",
+                ],
+                &["--plugin-dir"],
+            ),
+            (
+                &[
+                    "qidi",
+                    "agent",
+                    "--grok-ws-url",
+                    "wss://leader",
+                    "serve",
+                    "--attach",
+                ],
+                &["--grok-ws-url"],
+            ),
+            (
+                &[
+                    "qidi",
+                    "agent",
+                    "--grok-ws-origin",
+                    "https://leader",
+                    "serve",
+                    "--attach",
+                ],
+                &["--grok-ws-origin"],
+            ),
+            (
+                &[
+                    "grok",
+                    "agent",
+                    "serve",
+                    "--attach",
+                    "--grok-ws-url",
+                    "wss://leader",
+                ],
+                &["--grok-ws-url"],
+            ),
+            (
+                &[
+                    "grok",
+                    "agent",
+                    "serve",
+                    "--attach",
+                    "--grok-ws-origin",
+                    "https://leader",
+                ],
+                &["--grok-ws-origin"],
+            ),
+        ];
+        for (argv, expected) in cases {
+            let args = PagerArgs::try_parse_from(*argv).expect("case should parse");
+            let conflicts = args.attach_policy_conflicts();
+            for flag in *expected {
+                assert!(
+                    conflicts.contains(flag),
+                    "{argv:?}: expected {flag} in {conflicts:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn direct_serve_keeps_leader_owned_policy_flags() {
+        let args = PagerArgs::try_parse_from([
+            "grok",
+            "agent",
+            "--model",
+            "direct-model",
+            "serve",
+            "--grok-ws-url",
+            "wss://direct",
+        ])
+        .expect("direct serve policy flags parse");
+        assert!(args.attach_policy_conflicts().is_empty());
+    }
+
+    #[test]
+    fn serve_attach_allows_transport_and_leader_socket_flags() {
+        let args = PagerArgs::try_parse_from([
+            "grok",
+            "agent",
+            "serve",
+            "--attach",
+            "--leader-socket",
+            "/tmp/leader-test.sock",
+            "--bind",
+            "127.0.0.1:2420",
+            "--channel-capacity",
+            "8",
+        ])
+        .expect("attach transport flags parse");
+        assert!(args.attach_policy_conflicts().is_empty());
     }
 }

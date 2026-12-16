@@ -1,4 +1,8 @@
-use std::{borrow::Borrow, fmt, ops::Deref};
+use std::{
+    borrow::{Borrow, Cow},
+    fmt,
+    ops::Deref,
+};
 
 use agent_client_protocol as acp;
 use derive_more::From;
@@ -9,7 +13,10 @@ use crate::common::AcpResult;
 
 pub use self::{
     agent::{AcpAgentMessage, AcpAgentMessageBox, AcpAgentMessageGeneric},
-    client::{AcpClientMessage, AcpClientMessageBox, AcpClientMessageGeneric},
+    client::{
+        AcpClientMessage, AcpClientMessageBox, AcpClientMessageGeneric,
+        client_message_effective_method, client_message_method_name,
+    },
 };
 
 /// Marker trait representing one side of the ACP connection.
@@ -195,6 +202,49 @@ mod client {
     pub type AcpClientMessage = AcpClientMessageGeneric<Unboxed>;
     #[allow(type_alias_bounds)]
     pub type AcpClientMessageBox = AcpClientMessageGeneric<Boxed>;
+
+    /// Return the ACP method name for a standard message, or the extension
+    /// request's own method for `ExtMethod` / `ExtNotification`.
+    pub fn client_message_method_name(message: &AcpClientMessage) -> &str {
+        match message {
+            AcpClientMessage::RequestPermission(args) => args.method_name(),
+            AcpClientMessage::ReadTextFile(args) => args.method_name(),
+            AcpClientMessage::WriteTextFile(args) => args.method_name(),
+            AcpClientMessage::SessionNotification(args) => args.method_name(),
+            AcpClientMessage::CreateTerminal(args) => args.method_name(),
+            AcpClientMessage::TerminalOutput(args) => args.method_name(),
+            AcpClientMessage::ReleaseTerminal(args) => args.method_name(),
+            AcpClientMessage::WaitForTerminalExit(args) => args.method_name(),
+            AcpClientMessage::KillTerminalCommand(args) => args.method_name(),
+            AcpClientMessage::ExtMethod(args) => args.request.method.as_ref(),
+            AcpClientMessage::ExtNotification(args) => args.request.method.as_ref(),
+        }
+    }
+
+    #[derive(Deserialize)]
+    struct WrappedClientMessage<'a> {
+        method: &'a str,
+    }
+
+    /// Return the method a client will actually handle, including the one
+    /// nested inside a gateway extension wrapper.
+    pub fn client_message_effective_method(message: &AcpClientMessage) -> Cow<'_, str> {
+        let method = client_message_method_name(message);
+        let params = match message {
+            AcpClientMessage::ExtMethod(args) => Some(args.request.params.get()),
+            AcpClientMessage::ExtNotification(args) => Some(args.request.params.get()),
+            _ => None,
+        };
+
+        if let Some(params) = params
+            && let Ok(wrapped) = serde_json::from_str::<WrappedClientMessage<'_>>(params)
+            && !wrapped.method.is_empty()
+        {
+            return Cow::Borrowed(wrapped.method.strip_prefix('_').unwrap_or(wrapped.method));
+        }
+
+        Cow::Borrowed(method.strip_prefix('_').unwrap_or(method))
+    }
 
     impl<S: StorageMarker> AcpMethod for AcpClientMessageGeneric<S> {
         fn method_name(&self) -> &'static str {
@@ -630,5 +680,66 @@ mod agent {
                 ),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tokio::sync::oneshot;
+
+    fn raw_json(value: serde_json::Value) -> std::sync::Arc<serde_json::value::RawValue> {
+        serde_json::value::to_raw_value(&value)
+            .expect("test JSON should serialize")
+            .into()
+    }
+
+    #[test]
+    fn client_message_method_name_uses_standard_and_extension_methods() {
+        let (response_tx, _response_rx) = oneshot::channel();
+        let notification = serde_json::from_value(json!({
+            "sessionId": "s",
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "hello" }
+            }
+        }))
+        .expect("session notification should deserialize");
+        let standard = AcpClientMessage::SessionNotification(AcpArgs {
+            request: notification,
+            response_tx,
+        });
+        assert_eq!(
+            client_message_method_name(&standard),
+            acp::CLIENT_METHOD_NAMES.session_update
+        );
+
+        let (response_tx, _response_rx) = oneshot::channel();
+        let extension = AcpClientMessage::ExtMethod(AcpArgs {
+            request: acp::ExtRequest::new("x.ai/example", raw_json(json!({}))),
+            response_tx,
+        });
+        assert_eq!(client_message_method_name(&extension), "x.ai/example");
+    }
+
+    #[test]
+    fn client_message_effective_method_unwraps_gateway_extension() {
+        let (response_tx, _response_rx) = oneshot::channel();
+        let wrapped = AcpClientMessage::ExtNotification(AcpArgs {
+            request: acp::ExtNotification::new(
+                "x.ai/session_notification",
+                raw_json(json!({
+                    "method": "x.ai/session/interjection",
+                    "params": {}
+                })),
+            ),
+            response_tx,
+        });
+
+        assert_eq!(
+            client_message_effective_method(&wrapped),
+            "x.ai/session/interjection"
+        );
     }
 }

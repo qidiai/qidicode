@@ -1,4 +1,4 @@
-﻿use std::collections::HashMap;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -64,6 +64,51 @@ impl LeaderRegistration {
             .as_ref()
             .is_some_and(|c| c.relaunch_v1)
     }
+
+    /// Whether the connected leader supports the I2 multi-client session hub.
+    pub fn supports_session_hub(&self) -> bool {
+        self.leader_capabilities
+            .as_ref()
+            .is_some_and(|c| c.session_hub_v1)
+    }
+}
+
+/// Queue and write bounds for one leader attachment.
+///
+/// `inbound_capacity` bounds ACP payloads queued from the leader to this
+/// client, `outbound_capacity` bounds ACP payloads queued from this client to
+/// the leader, and `write_timeout` bounds each socket write (and a blocked
+/// outbound enqueue). Capacities are clamped to at least one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeaderClientPolicy {
+    pub inbound_capacity: usize,
+    pub outbound_capacity: usize,
+    pub write_timeout: Duration,
+}
+
+impl Default for LeaderClientPolicy {
+    fn default() -> Self {
+        Self {
+            inbound_capacity: 1024,
+            outbound_capacity: 1024,
+            write_timeout: Duration::from_secs(10),
+        }
+    }
+}
+
+/// A leader connection with bounded ACP queues and bounded socket writes.
+///
+/// This is the transport used by the I2 WebSocket adapter: one slow attachment
+/// can apply backpressure to, or be disconnected from, its own queues without
+/// creating an unbounded per-client buffer in the leader.
+pub struct BoundedLeaderClient {
+    outbound_tx: mpsc::Sender<ClientMessage>,
+    acp_rx: mpsc::Receiver<String>,
+    registration: LeaderRegistration,
+    policy: LeaderClientPolicy,
+    cancel: CancellationToken,
+    disconnect_rx: watch::Receiver<DisconnectReason>,
+    shutting_down_rx: watch::Receiver<Option<super::protocol::ShutdownReason>>,
 }
 
 type ControlResponse = Result<ControlPayload, ControlError>;
@@ -143,6 +188,7 @@ impl LeaderClient {
             cancel.clone(),
             disconnect_tx,
             shutting_down_tx,
+            None,
         )
         .await?;
         debug!(
@@ -157,6 +203,56 @@ impl LeaderClient {
             pending_control,
             next_request_id: Arc::new(AtomicU64::new(1)),
             registration,
+            cancel,
+            disconnect_rx,
+            shutting_down_rx,
+        })
+    }
+
+    /// Connect with bounded ACP queues and bounded socket writes.
+    pub async fn connect_bounded(
+        socket_path: PathBuf,
+        client_type: &str,
+        mode: ClientMode,
+        capabilities: ClientCapabilities,
+        policy: LeaderClientPolicy,
+    ) -> Result<BoundedLeaderClient, ClientError> {
+        let stream = connect_with_retry(&socket_path).await?;
+        let (reader, writer) = tokio::io::split(stream);
+
+        let (outbound_tx, outbound_rx) = mpsc::channel(policy.outbound_capacity.max(1));
+        let (from_server_tx, from_server_rx) = mpsc::channel(policy.inbound_capacity.max(1));
+        let pending_control = Arc::new(Mutex::new(HashMap::new()));
+        let cancel = CancellationToken::new();
+        let (disconnect_tx, disconnect_rx) = watch::channel(DisconnectReason::Connected);
+        let (shutting_down_tx, shutting_down_rx) =
+            watch::channel::<Option<super::protocol::ShutdownReason>>(None);
+        let (registration, _leader_ready_at_registration) = register(
+            writer,
+            reader,
+            client_type,
+            mode,
+            capabilities,
+            outbound_rx,
+            from_server_tx,
+            pending_control,
+            cancel.clone(),
+            disconnect_tx,
+            shutting_down_tx,
+            Some(policy),
+        )
+        .await?;
+        debug!(
+            client_id = registration.client_id,
+            ?mode,
+            "Connected to leader with bounded queues"
+        );
+
+        Ok(BoundedLeaderClient {
+            outbound_tx,
+            acp_rx: from_server_rx,
+            registration,
+            policy,
             cancel,
             disconnect_rx,
             shutting_down_rx,
@@ -305,6 +401,41 @@ impl LeaderClient {
     }
 }
 
+impl BoundedLeaderClient {
+    /// Queue one ACP payload for the leader, applying the configured write
+    /// timeout if the bounded outbound queue is full.
+    pub async fn send(&self, payload: String) -> Result<(), ClientError> {
+        tokio::time::timeout(
+            self.policy.write_timeout,
+            self.outbound_tx.send(ClientMessage::Acp { payload }),
+        )
+        .await
+        .map_err(|_| ClientError::Timeout(self.policy.write_timeout))?
+        .map_err(|_| ClientError::ConnectionClosed)
+    }
+
+    /// Receive the next ACP payload from the leader.
+    pub async fn recv(&mut self) -> Option<String> {
+        self.acp_rx.recv().await
+    }
+
+    pub fn registration(&self) -> &LeaderRegistration {
+        &self.registration
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+    }
+
+    pub fn disconnect_reason(&self) -> watch::Receiver<DisconnectReason> {
+        self.disconnect_rx.clone()
+    }
+
+    pub fn shutting_down_reason(&self) -> watch::Receiver<Option<super::protocol::ShutdownReason>> {
+        self.shutting_down_rx.clone()
+    }
+}
+
 async fn connect_with_retry<P: AsRef<Path>>(socket_path: P) -> Result<LeaderStream, ClientError> {
     let mut attempts = 0;
     loop {
@@ -329,19 +460,81 @@ async fn connect_with_retry<P: AsRef<Path>>(socket_path: P) -> Result<LeaderStre
     }
 }
 
-async fn register(
+trait ClientOutboundReceiver {
+    fn recv_client_message(
+        &mut self,
+    ) -> impl std::future::Future<Output = Option<ClientMessage>> + Send;
+}
+
+impl ClientOutboundReceiver for mpsc::UnboundedReceiver<ClientMessage> {
+    async fn recv_client_message(&mut self) -> Option<ClientMessage> {
+        self.recv().await
+    }
+}
+
+impl ClientOutboundReceiver for mpsc::Receiver<ClientMessage> {
+    async fn recv_client_message(&mut self) -> Option<ClientMessage> {
+        self.recv().await
+    }
+}
+
+trait ClientInboundSender {
+    fn send_acp(&self, payload: String)
+    -> impl std::future::Future<Output = Result<(), ()>> + Send;
+}
+
+impl ClientInboundSender for mpsc::UnboundedSender<String> {
+    async fn send_acp(&self, payload: String) -> Result<(), ()> {
+        self.send(payload).map_err(|_| ())
+    }
+}
+
+impl ClientInboundSender for mpsc::Sender<String> {
+    async fn send_acp(&self, payload: String) -> Result<(), ()> {
+        self.send(payload).await.map_err(|_| ())
+    }
+}
+
+async fn write_with_policy<W>(
+    writer: &mut W,
+    message: &ClientMessage,
+    policy: Option<LeaderClientPolicy>,
+) -> Result<(), ProtocolError>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    match policy {
+        Some(policy) => {
+            match tokio::time::timeout(policy.write_timeout, write_message(writer, message)).await {
+                Ok(result) => result,
+                Err(_) => Err(ProtocolError::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "leader socket write timed out",
+                ))),
+            }
+        }
+        None => write_message(writer, message).await,
+    }
+}
+
+async fn register<O, I>(
     mut writer: WriteHalf<LeaderStream>,
     mut reader: ReadHalf<LeaderStream>,
     client_type: &str,
     mode: ClientMode,
     capabilities: ClientCapabilities,
-    mut outbound_rx: mpsc::UnboundedReceiver<ClientMessage>,
-    from_server_tx: mpsc::UnboundedSender<String>,
+    mut outbound_rx: O,
+    from_server_tx: I,
     pending_control: Arc<Mutex<HashMap<String, oneshot::Sender<ControlResponse>>>>,
     cancel: CancellationToken,
     disconnect_tx: watch::Sender<DisconnectReason>,
     shutting_down_tx: watch::Sender<Option<super::protocol::ShutdownReason>>,
-) -> Result<(LeaderRegistration, bool), ClientError> {
+    policy: Option<LeaderClientPolicy>,
+) -> Result<(LeaderRegistration, bool), ClientError>
+where
+    O: ClientOutboundReceiver + Send + 'static,
+    I: ClientInboundSender + Send + 'static,
+{
     // Send registration
     write_message(
         &mut writer,
@@ -440,8 +633,18 @@ async fn register(
                 msg_result = read_message::<_, ServerMessage>(&mut reader) => {
                     match msg_result {
                         Ok(ServerMessage::Acp { payload }) => {
-                            if from_server_tx.send(payload).is_err() {
-                                break DisconnectReason::ClientInitiated;
+                            let sent = match policy {
+                                Some(policy) => tokio::time::timeout(
+                                    policy.write_timeout,
+                                    from_server_tx.send_acp(payload),
+                                )
+                                .await
+                                .ok()
+                                .and_then(|result| result.ok()),
+                                None => from_server_tx.send_acp(payload).await.ok(),
+                            };
+                            if sent.is_none() {
+                                break DisconnectReason::ConnectionLost;
                             }
                         }
                         Ok(ServerMessage::ControlResult { request_id, result }) => {
@@ -504,17 +707,17 @@ async fn register(
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => {
-                    let _ = write_message(&mut writer, &ClientMessage::Disconnect).await;
+                    let _ = write_with_policy(&mut writer, &ClientMessage::Disconnect, policy).await;
                     break DisconnectReason::ClientInitiated;
                 }
-                Some(msg) = outbound_rx.recv() => {
-                    if write_message(&mut writer, &msg).await.is_err() {
+                Some(msg) = outbound_rx.recv_client_message() => {
+                    if write_with_policy(&mut writer, &msg, policy).await.is_err() {
                         break DisconnectReason::ConnectionLost;
                     }
                 }
                 _ = keepalive.tick() => {
                     trace!("Sending keepalive ping to server");
-                    if write_message(&mut writer, &ClientMessage::Ping).await.is_err() {
+                    if write_with_policy(&mut writer, &ClientMessage::Ping, policy).await.is_err() {
                         debug!("Failed to send keepalive ping, connection may be dead");
                         break DisconnectReason::ConnectionLost;
                     }
@@ -531,7 +734,6 @@ async fn register(
 
     Ok((registration, leader_ready_at_registration))
 }
-
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
