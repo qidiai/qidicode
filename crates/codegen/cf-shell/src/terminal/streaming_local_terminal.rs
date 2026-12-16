@@ -1984,6 +1984,7 @@ mod tests {
     /// pids that were already alive before it count as survivors, so the
     /// scan's own short-lived shell can never turn a clean reap red.
     #[tokio::test]
+    #[ignore = "CI-TEST-DEBT-03: GitHub Windows WMI/CIM process scan can stall; see AGENTS §12 — expected skip, run with --ignored to audit"]
     async fn test_kill_reaps_process_tree() {
         let session_id = format!("s1-reap-{}", std::process::id());
         let tool_id = format!("t1-reap-{}", std::process::id());

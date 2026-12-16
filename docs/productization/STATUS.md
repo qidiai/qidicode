@@ -29,7 +29,7 @@ v0.2.0 tag：`148cfe6d`；GitHub Release 已发布（Windows/macOS/Linux + `.sig
 - Windows `test_install_internal` 2/0；`test_install_sh` 编译通过（Unix blitz 留 CI）
 - `cf-shell doctor` 8/0；`cf-pager telemetry_cmd` 7/0；`cf-pager docs` 19/0
 - T-06 6.5：terminal 37/0/17 ignored；bash 2/0/3 ignored
-- AGENTS §12 已回写 13 项预期 skip 基线
+- AGENTS §12 已回写 14 项预期 skip 基线（新增 `CI-TEST-DEBT-03`: cf-shell `test_kill_reaps_process_tree`，GitHub Windows WMI/CIM 变慢/挂起）
 - release YAML 解析通过；`cargo metadata` 0.2.0；OpenSSL 签名 64 字节
 - GitHub secret `QIDI_UPDATE_SIGNING_KEY` 已设置（2026-12-15T11:20:23Z）
 - C 盘曾清理至约 60.79GB 可用；无关脏文件未提交

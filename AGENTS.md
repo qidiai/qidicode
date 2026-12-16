@@ -154,7 +154,7 @@
 
 - release冷编30–90分钟，先改名运行中exe，长构建用WMI；完成后 `qidi --version` 与SHA256双核验。macOS走 `.github/workflows/ci.yml`，依赖cfg不得窄于代码使用面。
 - cf-shell环境失败族skip串见 `docs/orchestra/派工.md`，`--skip` 必须用 `--`；测试基线是历史快照，回归判断先在当前HEAD复跑。C盘热target低于约20GB先精准清 `incremental/`，不动deps。
-- **cf-tools 环境债 skip 基线（2026-12-16 实测，13 项）**：`computer::local::terminal::tests` 10 项（`CI-TEST-DEBT-01`）+ `bash_streaming_progress` 3 项（`CI-TEST-DEBT-02`），均已 `#[ignore = "CI-TEST-DEBT-0x: ..."]` 登记；原因是 real-process 退出码/流式输出在 CI/Windows 不稳定，属**预期 skip 名单，不是产品回归，不得静默放过**。`bash_streaming_progress_includes_final_drain` 通过、不 ignore；terminal 历史 7 个 `#[ignore]` 保留。复跑：`cargo test -p cf-tools --lib 'computer::local::terminal::tests'` 与 `cargo test -p cf-tools --lib bash_streaming_progress`。
+- **环境债 skip 基线（2026-12-16 实测，14 项）**：`cf-tools` terminal 10 项（`CI-TEST-DEBT-01`）+ `bash_streaming_progress` 3 项（`CI-TEST-DEBT-02`）+ `cf-shell test_kill_reaps_process_tree` 1 项（`CI-TEST-DEBT-03`，GitHub Windows WMI/CIM 变慢/挂起），均已 `#[ignore = "CI-TEST-DEBT-0x: ..."]` 登记；原因是 real-process 退出码/流式输出在 CI/Windows 不稳定，属**预期 skip 名单，不是产品回归，不得静默放过**。`bash_streaming_progress_includes_final_drain` 通过、不 ignore；terminal 历史 7 个 `#[ignore]` 保留。复跑：`cargo test -p cf-tools --lib 'computer::local::terminal::tests'` 与 `cargo test -p cf-tools --lib bash_streaming_progress`。
 
 ### 12.1 Windows 进程树测试三事实
 1. `/proc/<pid>/cmdline` 只匹配第一段，特征串挂最终exec进程argv。
