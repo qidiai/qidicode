@@ -1011,7 +1011,7 @@ fn update_mobile_capabilities_from_frame(state: &MobileClientCapabilitiesState, 
     let capabilities = MobileClientCapabilities::from_initialize_params(&params);
     *state
         .write()
-        .expect("mobile client capabilities lock poisoned") = capabilities;
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = capabilities;
 }
 
 /// Apply the per-connection capability gate to an agent-to-client message.
@@ -1021,8 +1021,8 @@ fn mobile_client_message_allowed(
 ) -> bool {
     let capabilities = state
         .read()
-        .expect("mobile client capabilities lock poisoned");
-    capabilities.as_ref().map_or(true, |capabilities| {
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    capabilities.as_ref().is_none_or(|capabilities| {
         let method = client_message_effective_method(message);
         capabilities.allows_method(method.as_ref())
     })

@@ -552,13 +552,13 @@ impl CancelOnDrop {
     fn as_ref(&self) -> &BoundedLeaderClient {
         self.0
             .as_ref()
-            .expect("leader client is present until drop")
+            .unwrap_or_else(|| unreachable!("leader client is present until drop"))
     }
 
     fn as_mut(&mut self) -> &mut BoundedLeaderClient {
         self.0
             .as_mut()
-            .expect("leader client is present until drop")
+            .unwrap_or_else(|| unreachable!("leader client is present until drop"))
     }
 }
 

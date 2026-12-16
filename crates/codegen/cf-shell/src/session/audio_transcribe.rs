@@ -158,15 +158,15 @@ pub fn resolve_audio_voice_config(root: Option<&toml::Table>) -> Result<AudioVoi
         }
     };
     if local.engine == LocalSttEngine::FasterWhisper {
-        if local.binary_path.as_os_str().is_empty() {
-            if let Some(python) = cf_voice::stt::local::find_faster_whisper_python() {
-                local.binary_path = python;
-            }
+        if local.binary_path.as_os_str().is_empty()
+            && let Some(python) = cf_voice::stt::local::find_faster_whisper_python()
+        {
+            local.binary_path = python;
         }
-        if local.model_dir.as_os_str().is_empty() {
-            if let Some(model_dir) = cf_voice::stt::local::find_faster_whisper_model_dir() {
-                local.model_dir = model_dir;
-            }
+        if local.model_dir.as_os_str().is_empty()
+            && let Some(model_dir) = cf_voice::stt::local::find_faster_whisper_model_dir()
+        {
+            local.model_dir = model_dir;
         }
     }
     if local.timeout_secs < PHONE_AUDIO_TIMEOUT_SECS {

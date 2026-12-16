@@ -915,7 +915,8 @@ impl SessionHub {
         let sessions: Vec<String> = self
             .subscribers
             .iter()
-            .filter_map(|(sid, subs)| subs.contains(&client_id).then(|| sid.clone()))
+            .filter(|(_, subs)| subs.contains(&client_id))
+            .map(|(sid, _)| sid.clone())
             .collect();
         self.remove_client_from_sessions(client_id, &sessions)
     }
@@ -938,7 +939,8 @@ impl SessionHub {
         let closed_response_ids: Vec<String> = self
             .interaction_response_routes
             .iter()
-            .filter_map(|(id, (sid, _))| closed.contains(sid).then(|| id.clone()))
+            .filter(|(_, (sid, _))| closed.contains(sid))
+            .map(|(id, _)| id.clone())
             .collect();
         for id in closed_response_ids {
             self.interaction_response_routes.remove(&id);
@@ -1330,7 +1332,7 @@ fn client_allows_agent_method(client: &ClientState, method: &str) -> bool {
     client
         .mobile_capabilities
         .as_ref()
-        .map_or(true, |capabilities| capabilities.allows_method(method))
+        .is_none_or(|capabilities| capabilities.allows_method(method))
 }
 
 fn json_id_key(id: &serde_json::Value) -> String {
@@ -1545,11 +1547,17 @@ async fn wait_for_leader_auth(
 ) -> Result<Arc<dyn AuthProvider>, ControlError> {
     let mut rx = ws.auth.subscribe();
     tokio::select! {
-        result = rx.wait_for(| v | v.is_some()) => match result { Ok(guard) => Ok(guard
-        .clone().expect("waited for Some")), Err(_) =>
-        Err(workspace_err("leader is shutting down; cannot expose workspace to the hub",)),
-        }, _ = cancel.cancelled() =>
-        Err(workspace_err("leader is shutting down; cannot expose workspace to the hub",)),
+        result = rx.wait_for(|v| v.is_some()) => match result {
+            Ok(guard) => guard.clone().ok_or_else(|| {
+                workspace_err("leader auth changed while waiting for workspace exposure")
+            }),
+            Err(_) => Err(workspace_err(
+                "leader is shutting down; cannot expose workspace to the hub",
+            )),
+        },
+        _ = cancel.cancelled() => Err(workspace_err(
+            "leader is shutting down; cannot expose workspace to the hub",
+        )),
     }
 }
 fn workspace_server_id() -> String {
@@ -2066,6 +2074,9 @@ fn make_version_mismatch_notification(
 ///   integration tests to bypass the `"unknown"` constant that appears in dev builds
 ///   where `VERSION_WITH_COMMIT` is not set.
 /// * `control_state` - Leader-local control metadata and CPU profiling state
+// The JSON-RPC state machine validates these optionals before every access;
+// keeping `expect` documents those protocol invariants without extra noise.
+#[allow(clippy::expect_used)]
 pub async fn run_leader_server<A, R>(
     socket_path: std::path::PathBuf,
     acp_tx: A,
@@ -2678,7 +2689,7 @@ where
                                     .ok()
                                     .as_ref()
                                     .and_then(|json| method_of(json))
-                                    .map_or(true, |method| {
+                                    .is_none_or(|method| {
                                         clients.get(&buf_client).is_some_and(|client| {
                                             client_allows_agent_method(client, method)
                                         })
@@ -2737,11 +2748,12 @@ where
                                     "Registered child route from replayed SubagentSpawned"
                                 );
                             }
-                            Some(ChildSessionEvent::Finished(child_sid)) => {
-                                if hub.subscribers(&child_sid).is_empty() {
-                                    hub.child_finished(&child_sid);
-                                }
+                            Some(ChildSessionEvent::Finished(child_sid))
+                                if hub.subscribers(&child_sid).is_empty() =>
+                            {
+                                hub.child_finished(&child_sid);
                             }
+                            Some(ChildSessionEvent::Finished(_)) => {}
                             None => {}
                         }
                         let method = json.as_ref().and_then(method_of).unwrap_or_default();

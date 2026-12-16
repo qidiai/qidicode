@@ -1342,11 +1342,12 @@ pub async fn run_leader(
                         Ok(_) => {
                             let msg = line.trim_end_matches(['\r', '\n']).to_string();
                             if !msg.is_empty() {
-                                let maybe_tx = agent_to_ws_tx_clone.lock();
-                                if let Some(ref tx) = *maybe_tx {
-                                    let _ = tx.send(msg.clone());
+                                {
+                                    let maybe_tx = agent_to_ws_tx_clone.lock();
+                                    if let Some(tx) = maybe_tx.as_ref() {
+                                        let _ = tx.send(msg.clone());
+                                    }
                                 }
-                                drop(maybe_tx);
                                 if let Err(error) = agent_to_ipc_tx_clone.send(msg).await {
                                     warn!(?error, "IPC response queue closed; dropping agent message");
                                     break;
@@ -1652,7 +1653,9 @@ pub async fn run_leader(
                                     }
                                 }
                             });
-                            let _ = ipc_tx_for_config.send(notification.to_string());
+                            if let Err(error) = ipc_tx_for_config.send(notification.to_string()).await {
+                                warn!(?error, "UI config broadcast queue closed");
+                            }
                         }
                     }
                 }
