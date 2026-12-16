@@ -1479,7 +1479,7 @@ mod tests {
             "needle must be a plain tag, got {needle:?}"
         );
         let query = format!(
-            "Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains('{needle}') -and $_.CommandLine -notlike '*Get-CimInstance Win32_Process*' }} | ForEach-Object {{ $_.ProcessId }}"
+            "Get-CimInstance Win32_Process -OperationTimeoutSec 5 | Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains('{needle}') -and $_.CommandLine -notlike '*Get-CimInstance Win32_Process*' }} | ForEach-Object {{ $_.ProcessId }}"
         );
         let output = match std::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", &query])
