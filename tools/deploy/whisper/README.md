@@ -27,7 +27,7 @@
 ## 安装
 
 ```bash
-cd <repo>/deploy/whisper
+cd <repo>/tools/deploy/whisper
 bash install.sh                 # 全量安装 + 启动 + 健康检查
 bash install.sh --no-start      # 只安装，不启动
 bash install.sh --force-deps    # 强制重装 Python 依赖
@@ -138,7 +138,7 @@ curl -sS -X POST --data-binary @voice.webm \
 
 ```bash
 HF_ENDPOINT=https://hf-mirror.com ~/.venvs/qidi-whisper/bin/python \
-  deploy/whisper/transcribe_service.py --host 127.0.0.1 --port 18423
+  tools/deploy/whisper/transcribe_service.py --host 127.0.0.1 --port 18423
 ```
 
 ## 隐私说明
@@ -195,11 +195,11 @@ ss -ltnp | grep 18423
 ## 自测（本机实测）
 
 ```bash
-python3 -m py_compile deploy/whisper/transcribe_service.py
-bash -n deploy/whisper/install.sh
+python3 -m py_compile tools/deploy/whisper/transcribe_service.py
+bash -n tools/deploy/whisper/install.sh
 
 # 前台起服务后用 fixture 打一发
-curl -sS -X POST --data-binary @deploy/whisper/fixtures/voice-test.mp3 \
+curl -sS -X POST --data-binary @tools/deploy/whisper/fixtures/voice-test.mp3 \
   -H 'Content-Type: audio/mpeg' http://127.0.0.1:18423/transcribe
 # -> {"text":"你好,这是语音输入测试。", ...}
 ```

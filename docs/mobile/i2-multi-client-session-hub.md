@@ -199,8 +199,8 @@ Detach 使用独立扩展方法，避免与 terminal close 混淆：
 - `crates/codegen/cf-shell/tests/test_leader_hub_policy.rs`
 - `crates/codegen/cf-shell/tests/test_agent_serve_multiclient.rs`
 - `crates/codegen/cf-shell/tests/test_agent_serve_backpressure.rs`
-- `scripts/acceptance/lib/acp_client.mjs`
-- `scripts/acceptance/mobile_multiclient_accept.mjs`
+- `tools/acceptance/lib/acp_client.mjs`
+- `tools/acceptance/mobile_multiclient_accept.mjs`
 
 ### 覆盖矩阵
 
@@ -223,7 +223,7 @@ Detach 使用独立扩展方法，避免与 terminal close 混淆：
 - 所有新增测试可重复、无外部网络依赖。
 - `cargo test -p cf-shell --test test_leader_hub_*` 通过。
 - `cargo test -p cf-shell --test test_agent_serve_*` 通过。
-- `node --check scripts/acceptance/mobile_multiclient_accept.mjs` 通过。
+- `node --check tools/acceptance/mobile_multiclient_accept.mjs` 通过。
 
 ---
 

@@ -2,7 +2,7 @@
 # ===========================================================================
 # QIDI Code 遥控 APK —— 唯一构建入口（I4-B）
 #
-#   bash deploy/android/build-apk-linux.sh [--debug|--release] \
+#   bash tools/deploy/android/build-apk-linux.sh [--debug|--release] \
 #        [--version-code N] [--version-name X]
 #
 # 约定（见 docs/mobile/i4-device-token-release.md §2.2）：

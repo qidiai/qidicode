@@ -404,7 +404,7 @@ done
 ## v10 更新（2026-12-02 · I4-A4 二维码直接唤起 App）
 
 - **二维码主链接改为 `qidi://pair#` scheme**：`start-server.sh` / `start-server.ps1` /
-  `deploy/linux/install.sh` / `deploy/linux/rotate-secret.sh` 打印的链接统一为
+  `tools/deploy/linux/install.sh` / `tools/deploy/linux/rotate-secret.sh` 打印的链接统一为
   `qidi://pair#u=<ws地址>&p=<配对码>&c=<会话目录>&go=1`。手机扫码**直接唤起已安装的 QIDI App**
   （Manifest 注册 `qidi` scheme + `pair` host），打开即兑换配对码并自动连接，不再手填三项。
 - **原生层只做转发**：App 的 `MainActivity` 取 `intent.data` 的 fragment（优先）或 query，

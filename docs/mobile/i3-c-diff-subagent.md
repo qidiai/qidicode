@@ -76,7 +76,7 @@
 - 新增测试：`mobile/test/diff.test.js`、`mobile/test/subagent.test.js`
 - 修改测试：`mobile/test/app.integration.test.js`
 
-**不要修改**：`crates/**`、`android/**`、`scripts/acceptance/**`、`resumeSession`/fork 既有语义。
+**不要修改**：`crates/**`、`android/**`、`tools/acceptance/**`、`resumeSession`/fork 既有语义。
 
 ## 4. 验收标准
 

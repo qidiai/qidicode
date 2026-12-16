@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # QIDI Code 阶段 0：把手机遥控服务装成 Linux 系统级 systemd 常驻服务。
-# 用法：sudo -E bash deploy/linux/install.sh
+# 用法：sudo -E bash tools/deploy/linux/install.sh
 #       （-E 很重要：模型 key 从当前 shell 环境复制，sudo 默认会清空环境）
 set -euo pipefail
 
@@ -8,11 +8,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 # unit 文件里写死的仓库根（从其它路径安装时会被替换成实际 REPO_ROOT）
-UNIT_DEFAULT_ROOT='/media/qidiai/1C8834DF8834B8DA/程序开发/qidicode/qidicode-portable-windows-x64/qidicode-portable'
+UNIT_DEFAULT_ROOT='/opt/qidicode'
 
 UNIT_DIR=/etc/systemd/system
 ENV_FILE=/etc/qidi-remote.env
-SERVICE_USER=qidiai
+SERVICE_USER="${QIDI_SERVICE_USER:-qidi}"
 WS_PORT=2419
 WEB_PORT=8419
 LOGS=(
@@ -21,21 +21,22 @@ LOGS=(
   /var/log/qidi-remote-web.log
   /var/log/qidi-remote-web.err
 )
-KEY_VARS=(CODELY_PROXY_API_KEY ANTHROPIC_API_KEY MOONSHOT_API_KEY OPENAI_API_KEY)
+KEY_VARS=(ANTHROPIC_API_KEY MOONSHOT_API_KEY OPENAI_API_KEY)
+if [ -n "${QIDI_REMOTE_KEY_VARS:-}" ]; then
+  read -r -a KEY_VARS <<< "$QIDI_REMOTE_KEY_VARS"
+fi
+QIDI_BIN="${QIDI_BIN:-$(command -v qidi || true)}"
 
 info() { printf '==> %s\n' "$*"; }
 warn() { printf '[警告] %s\n' "$*" >&2; }
 die()  { printf '[错误] %s\n' "$*" >&2; exit 1; }
 
-[ "${EUID:-$(id -u)}" -eq 0 ] || die "需要 root：sudo -E bash deploy/linux/install.sh"
+[ "${EUID:-$(id -u)}" -eq 0 ] || die "需要 root：sudo -E bash tools/deploy/linux/install.sh"
 
 # ── 1. 必要检查 ─────────────────────────────────────────────────────────────
-[ -x /home/qidiai/.local/bin/qidi ] || die "找不到 /home/qidiai/.local/bin/qidi（先按 AGENTS.md §9.2 装 wrapper）"
+[ -n "$QIDI_BIN" ] && [ -x "$QIDI_BIN" ] || die "找不到 qidi 可执行文件（设置 QIDI_BIN 或先把 qidi 加入 PATH）"
 [ -f "$REPO_ROOT/mobile/index.html" ] || die "$REPO_ROOT/mobile/index.html 不存在，mobile/ 目录不完整"
-
-if [ -z "${CODELY_PROXY_API_KEY:-}" ]; then
-  die "CODELY_PROXY_API_KEY 未设置。请用 sudo -E 运行，或在 root shell 里先 export 该变量（AGENTS.md §9.4：key 在 ~/.bashrc）"
-fi
+id -u "$SERVICE_USER" >/dev/null 2>&1 || die "系统用户 $SERVICE_USER 不存在（先创建用户，或通过 QIDI_SERVICE_USER 指定已有用户）"
 
 port_owner() { ss -tlnp 2>/dev/null | awk -v p=":${1}$" '$4 ~ p'; }
 for port in "$WS_PORT" "$WEB_PORT"; do
@@ -62,8 +63,8 @@ fi
 umask 077
 env_tmp="$(mktemp)"
 {
-  echo "# 由 deploy/linux/install.sh 生成于 $(date -Is)"
-  echo "# 权限必须 root:root 0600；轮换密钥用 deploy/linux/rotate-secret.sh"
+  echo "# 由 tools/deploy/linux/install.sh 生成于 $(date -Is)"
+  echo "# 权限必须 root:root 0600；轮换密钥用 tools/deploy/linux/rotate-secret.sh"
   echo "QIDI_AGENT_SECRET=${secret}"
   for var in "${KEY_VARS[@]}"; do
     value="${!var:-}"
@@ -96,10 +97,8 @@ info "已准备日志文件（600 ${SERVICE_USER}）"
 for unit in qidi-remote.service qidi-remote-web.service; do
   [ -f "$SCRIPT_DIR/$unit" ] || die "缺少 $SCRIPT_DIR/$unit"
   install -m 644 -o root -g root "$SCRIPT_DIR/$unit" "$UNIT_DIR/$unit"
-  if [ "$REPO_ROOT" != "$UNIT_DEFAULT_ROOT" ]; then
-    sed -i "s|${UNIT_DEFAULT_ROOT}|${REPO_ROOT}|g" "$UNIT_DIR/$unit"
-    info "unit 内仓库路径已改写为 $REPO_ROOT"
-  fi
+  sed -i "s|${UNIT_DEFAULT_ROOT}|${REPO_ROOT}|g; s|/home/qidi/.local/bin/qidi|${QIDI_BIN}|g; s|User=qidi|User=${SERVICE_USER}|g; s|Group=qidi|Group=${SERVICE_USER}|g" "$UNIT_DIR/$unit"
+  info "unit 已适配仓库路径 $REPO_ROOT（用户 ${SERVICE_USER}，qidi ${QIDI_BIN}）"
 done
 systemctl daemon-reload
 # 显式失败分支：systemctl 非 0 时若裸跑会被 set -e 直接中断，用户看不到任何排查线索。
@@ -110,8 +109,8 @@ fi
 info "已 enable --now qidi-remote.service qidi-remote-web.service"
 
 # ── 5. 等真正就绪：/ready 返回 200（端口监听 ≠ agent 可用）────────────────────
-WAIT_READY="$REPO_ROOT/deploy/linux/wait-ready.sh"
-[ -f "$WAIT_READY" ] || die "缺少 $WAIT_READY（deploy/linux 目录不完整）"
+WAIT_READY="$REPO_ROOT/tools/deploy/linux/wait-ready.sh"
+[ -f "$WAIT_READY" ] || die "缺少 $WAIT_READY（tools/deploy/linux 目录不完整）"
 
 if ! bash "$WAIT_READY" "http://127.0.0.1:${WS_PORT}/ready" 60; then
   printf '\n排查命令：\n  systemctl status qidi-remote --no-pager\n  journalctl -u qidi-remote -n 100 --no-pager\n  tail -n 50 /var/log/qidi-remote.err\n' >&2
@@ -126,7 +125,7 @@ fi
 info "qidi-remote-web 已就绪：http://127.0.0.1:${WEB_PORT}/ 返回 200"
 
 # ── 5b. 公网 wss 反向隧道（首尔中转）────────────────────────────────────────
-# 预检与转发检查都必须以服务用户身份跑：密钥在 /home/qidiai/.ssh，用 root 测会误判。
+# 预检与转发检查都必须以服务用户身份跑：密钥在 /home/qidi/.ssh，用 root 测会误判。
 TUNNEL_UNIT=qidi-remote-tunnel.service
 tunnel_ready=0
 PROBE_DESC="（未执行）"
@@ -152,8 +151,8 @@ else
 fi
 
 if [ "$tunnel_ready" -eq 1 ]; then
-  WAIT_FORWARD="$REPO_ROOT/deploy/linux/wait-remote-forward.sh"
-  [ -f "$WAIT_FORWARD" ] || die "缺少 $WAIT_FORWARD（deploy/linux 目录不完整）"
+  WAIT_FORWARD="$REPO_ROOT/tools/deploy/linux/wait-remote-forward.sh"
+  [ -f "$WAIT_FORWARD" ] || die "缺少 $WAIT_FORWARD（tools/deploy/linux 目录不完整）"
   install -m 644 -o root -g root "$SCRIPT_DIR/$TUNNEL_UNIT" "$UNIT_DIR/$TUNNEL_UNIT"
   systemctl daemon-reload
   # enable --now 会等 unit 的 ExecStartPost（真实转发检查）跑完；
@@ -172,9 +171,9 @@ if [ "$tunnel_ready" -eq 1 ]; then
   fi
 else
   warn "已跳过 ${TUNNEL_UNIT} 安装——局域网遥控仍可用，公网链接暂不可用。排查三步："
-  warn "  ① ls -l ~qidiai/.ssh/qidi_seoul（须存在、600、属主 qidiai）"
-  warn "  ② 手动跑 runuser -u qidiai -- ssh seoul true（或 su - qidiai -c 'ssh seoul true'）"
-  warn "  ③ 首尔 sshd 是否允许该密钥登录（ubuntu@43.155.167.164）"
+  warn "  ① ls -l ~qidi/.ssh/qidi_seoul（须存在、600、属主 qidi）"
+  warn "  ② 手动跑 runuser -u qidi -- ssh seoul true（或 su - qidi -c 'ssh seoul true'）"
+  warn "  ③ 首尔 sshd 是否允许该密钥登录（ubuntu@<seoul-server-ip>）"
 fi
 
 # ── 6. 生成一次性配对码并打印连接方式 ────────────────────────────────────────
@@ -186,7 +185,7 @@ LAN_IP="$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="
 [ -n "$LAN_IP" ] || LAN_IP=127.0.0.1
 LAN_CIDR="$(printf '%s' "$LAN_IP" | awk -F. '{print $1"."$2"."$3".0/24"}')"
 
-QIDI_BIN=/home/qidiai/.local/bin/qidi
+# QIDI_BIN 已在文件顶部按 PATH / QIDI_BIN 解析。
 
 # 生成一个一次性配对码；成功时设置全局 PAIR_CODE / PAIR_EXPIRES，失败即 die。
 # 失败分支绝不打印任何旧式链接，只给手动补码命令。
@@ -262,6 +261,6 @@ cat <<EOF
   systemctl status qidi-remote qidi-remote-web
   journalctl -u qidi-remote -f
   tail -f /var/log/qidi-remote.err     # serve 的 stderr（600；T2a 后不再含 secret）
-${tunnel_ops}  轮换密钥: sudo bash deploy/linux/rotate-secret.sh
-  卸载:     sudo bash deploy/linux/uninstall.sh
+${tunnel_ops}  轮换密钥: sudo bash tools/deploy/linux/rotate-secret.sh
+  卸载:     sudo bash tools/deploy/linux/uninstall.sh
 EOF

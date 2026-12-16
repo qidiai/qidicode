@@ -179,8 +179,8 @@ JSON-RPC `result` 实际为 `ExtMethodResult` 包装：
 
 ### 改动范围
 
-- `scripts/acceptance/mobile_multiclient_accept.mjs`
-- 如需，`scripts/acceptance/lib/acp_client.mjs`
+- `tools/acceptance/mobile_multiclient_accept.mjs`
+- 如需，`tools/acceptance/lib/acp_client.mjs`
 
 不要修改：生产代码、手机 UI、Rust 测试。
 
@@ -204,8 +204,8 @@ JSON-RPC `result` 实际为 `ExtMethodResult` 包装：
 
 ### 验收标准
 
-- [ ] `node --check scripts/acceptance/mobile_multiclient_accept.mjs` 通过。
-- [ ] `node scripts/acceptance/mobile_multiclient_accept.mjs` 6/6 PASS。
+- [ ] `node --check tools/acceptance/mobile_multiclient_accept.mjs` 通过。
+- [ ] `node tools/acceptance/mobile_multiclient_accept.mjs` 6/6 PASS。
 - [ ] 真实 `qidi` 二进制模式 6/6 PASS（由指挥官终检执行）。
 - [ ] `git diff --check` 通过。
 

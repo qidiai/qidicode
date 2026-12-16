@@ -8,18 +8,18 @@ T2b2a 已提供 `/health`、`/ready` 和优雅退出，但部署层仍只检查 
 
 ### 新增
 
-- `deploy/linux/wait-ready.sh`
-- `deploy/linux/wait-remote-forward.sh`
+- `tools/deploy/linux/wait-ready.sh`
+- `tools/deploy/linux/wait-remote-forward.sh`
 - `docs/mobile/i0-t2b2b-deploy-hardening.md`
 
 ### 修改
 
-- `deploy/linux/qidi-remote.service`
-- `deploy/linux/qidi-remote-web.service`
-- `deploy/linux/qidi-remote-tunnel.service`
-- `deploy/linux/install.sh`
-- `deploy/linux/rotate-secret.sh`
-- `deploy/linux/README.md`
+- `tools/deploy/linux/qidi-remote.service`
+- `tools/deploy/linux/qidi-remote-web.service`
+- `tools/deploy/linux/qidi-remote-tunnel.service`
+- `tools/deploy/linux/install.sh`
+- `tools/deploy/linux/rotate-secret.sh`
+- `tools/deploy/linux/README.md`
 
 ### 明确不要动
 
@@ -67,7 +67,7 @@ T2b2a 已提供 `/health`、`/ready` 和优雅退出，但部署层仍只检查 
 约束：
 
 - `qidi-remote` 需要写 QIDI_HOME（位于 `/media/...`）与 `/var/log/qidi-remote.*`，`ProtectSystem=full` 不阻断这些路径。
-- `qidi-remote-tunnel` 需要只读访问 `/home/qidiai/.ssh`，`ProtectHome=read-only` 必须保留可读性。
+- `qidi-remote-tunnel` 需要只读访问 `/home/qidi/.ssh`，`ProtectHome=read-only` 必须保留可读性。
 - 不添加 `MemoryDenyWriteExecute`、`SystemCallFilter` 等可能破坏 Rust/SSH/Python 的高风险选项。
 
 ### 3. 主服务 readiness
@@ -77,7 +77,7 @@ T2b2a 已提供 `/health`、`/ready` 和优雅退出，但部署层仍只检查 
 - 将 `StartLimitBurst=5` 从 `[Service]` 移到 `[Unit]`，并增加 `StartLimitIntervalSec=60`。
 - `TimeoutStartSec=90`。
 - 增加：
-  - `ExecStartPost=/usr/bin/bash <repo>/deploy/linux/wait-ready.sh http://127.0.0.1:2419/ready 60`
+  - `ExecStartPost=/usr/bin/bash <repo>/tools/deploy/linux/wait-ready.sh http://127.0.0.1:2419/ready 60`
 - `Restart=always` 保持不变。
 
 ### 4. Web 服务健康检查
@@ -85,7 +85,7 @@ T2b2a 已提供 `/health`、`/ready` 和优雅退出，但部署层仍只检查 
 `qidi-remote-web.service`：
 
 - 增加：
-  - `ExecStartPost=/usr/bin/bash <repo>/deploy/linux/wait-ready.sh http://127.0.0.1:8419/ 30`
+  - `ExecStartPost=/usr/bin/bash <repo>/tools/deploy/linux/wait-ready.sh http://127.0.0.1:8419/ 30`
 - `Restart=always` 保持不变。
 
 ### 5. 隧道真实转发检查
@@ -93,7 +93,7 @@ T2b2a 已提供 `/health`、`/ready` 和优雅退出，但部署层仍只检查 
 `qidi-remote-tunnel.service`：
 
 - 增加：
-  - `ExecStartPost=/usr/bin/bash <repo>/deploy/linux/wait-remote-forward.sh seoul 24190 30`
+  - `ExecStartPost=/usr/bin/bash <repo>/tools/deploy/linux/wait-remote-forward.sh seoul 24190 30`
 - `Restart=always` 保持不变。
 - 若 `ExecStartPost` 失败，systemd 必须把启动视为失败并按 `Restart=always` 重试，不能出现“unit active 但远端 24190 不存在”。
 
@@ -118,7 +118,7 @@ T2b2a 已提供 `/health`、`/ready` 和优雅退出，但部署层仍只检查 
 
 ### 8. README
 
-更新 `deploy/linux/README.md`：
+更新 `tools/deploy/linux/README.md`：
 
 - 增加 `/health`、`/ready` 说明。
 - 说明 systemd 加固项与 `ProtectHome=read-only` 的原因。
@@ -136,8 +136,8 @@ T2b2a 已提供 `/health`、`/ready` 和优雅退出，但部署层仍只检查 
 
 ## 验收标准
 
-- [ ] `bash -n deploy/linux/*.sh` 通过。
-- [ ] `systemd-analyze verify deploy/linux/qidi-remote.service deploy/linux/qidi-remote-web.service deploy/linux/qidi-remote-tunnel.service` 通过。
+- [ ] `bash -n tools/deploy/linux/*.sh` 通过。
+- [ ] `systemd-analyze verify tools/deploy/linux/qidi-remote.service tools/deploy/linux/qidi-remote-web.service tools/deploy/linux/qidi-remote-tunnel.service` 通过。
 - [ ] 三个 unit 均包含规定的 hardening 指令；`StartLimitBurst` 位于 `[Unit]`。
 - [ ] `wait-ready.sh` 对临时 `/ready` 服务返回 0；对关闭端口在少量 attempts 后返回非 0。
 - [ ] `wait-remote-forward.sh` 使用临时 fake `ssh` 分别验证成功/失败分支。

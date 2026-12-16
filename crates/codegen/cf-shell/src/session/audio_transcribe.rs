@@ -132,7 +132,7 @@ fn audio_extension(mime: &str) -> &'static str {
 /// * Present-but-invalid `[voice]` fails closed (returns `Err`), matching the
 ///   pager voice gate so we never silently switch to a different engine.
 /// * When `[voice.local]` is absent, phone messages default to the
-///   `faster-whisper` local engine (auto-detecting the `deploy/whisper`
+///   `faster-whisper` local engine (auto-detecting the `tools/deploy/whisper`
 ///   venv Python when `binary_path` is unset; an empty `model_dir` lets the
 ///   embedded script use the cached `small` model).
 /// * An explicit `[voice.local]` table is respected as-is; its timeout is

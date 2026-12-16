@@ -9,10 +9,10 @@
 #   5) daemon-reload + enable（默认再 start 并做健康检查）
 #
 # 用法：
-#   bash deploy/whisper/install.sh              # 全量安装并启动
-#   bash deploy/whisper/install.sh --no-start   # 只安装，不启动服务
-#   bash deploy/whisper/install.sh --force-deps # 强制重装 Python 依赖
-#   bash deploy/whisper/install.sh --no-warm    # 跳过模型预热（首请求时才下载）
+#   bash tools/deploy/whisper/install.sh              # 全量安装并启动
+#   bash tools/deploy/whisper/install.sh --no-start   # 只安装，不启动服务
+#   bash tools/deploy/whisper/install.sh --force-deps # 强制重装 Python 依赖
+#   bash tools/deploy/whisper/install.sh --no-warm    # 跳过模型预热（首请求时才下载）
 #
 # 可用环境变量覆盖：
 #   QIDI_WHISPER_VENV=/path/to/venv      （默认 $HOME/.venvs/qidi-whisper）
@@ -93,7 +93,7 @@ done
 
 log "QIDI Whisper sidecar 安装"
 
-[ -f "$SERVICE_SCRIPT" ] || die "缺少 $SERVICE_SCRIPT（请在仓库 deploy/whisper 目录下运行）"
+[ -f "$SERVICE_SCRIPT" ] || die "缺少 $SERVICE_SCRIPT（请在仓库 tools/deploy/whisper 目录下运行）"
 [ -f "$UNIT_TEMPLATE" ] || die "缺少 $UNIT_TEMPLATE"
 
 command -v python3 >/dev/null 2>&1 || die "找不到 python3，请先安装 python3（>=3.10）"

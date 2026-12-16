@@ -102,7 +102,7 @@ qidi agent devices revoke <device-id>
 
 ### 2.2 统一构建入口
 
-`deploy/android/build-apk-linux.sh` 成为唯一入口，支持：
+`tools/deploy/android/build-apk-linux.sh` 成为唯一入口，支持：
 
 ```text
 build-apk-linux.sh [--debug|--release] [--version-code N] [--version-name X]
@@ -125,7 +125,7 @@ build-apk-linux.sh [--debug|--release] [--version-code N] [--version-name X]
     apkSha256=...
     signerSha256=...
     ```
-- 不创建 `android/build.sh`；`~/qidi-android-build/build.sh` 视为副本，README 明确“唯一源在 deploy/android/”。
+- 不创建 `android/build.sh`；`~/qidi-android-build/build.sh` 视为副本，README 明确“唯一源在 tools/deploy/android/”。
 
 ### 2.3 CI 发布
 
@@ -163,7 +163,7 @@ build-apk-linux.sh [--debug|--release] [--version-code N] [--version-name X]
 ### I4-B（构建/CI/文档）
 
 - `android/app/build.gradle.kts`
-- `deploy/android/build-apk-linux.sh`
+- `tools/deploy/android/build-apk-linux.sh`
 - `.github/workflows/android-apk.yml`
 - `android/README.md`
 - `docs/mobile/i0-t1-android-release.md`

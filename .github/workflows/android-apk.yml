@@ -5,7 +5,7 @@ on:
     paths:
       - 'android/**'
       - 'mobile/**'
-      - 'deploy/android/**'
+      - 'tools/deploy/android/**'
   push:
     branches: [main]
     # tag 推送发布正式包：mobile-v0.4.0 之类（注：GitHub 对 tag 推送不评估 paths 过滤器）
@@ -14,7 +14,7 @@ on:
     paths:
       - 'android/**'
       - 'mobile/**'
-      - 'deploy/android/**'
+      - 'tools/deploy/android/**'
   workflow_dispatch:
 
 permissions:
@@ -38,6 +38,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Verify Gradle wrapper jar checksum
+        working-directory: ${{ github.workspace }}
+        run: echo "2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046 *android/gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -63,7 +67,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         env:
           QIDI_GIT_COMMIT: ${{ github.sha }}
-        run: bash deploy/android/build-apk-linux.sh --debug
+        run: bash tools/deploy/android/build-apk-linux.sh --debug
 
       # ---- 以下 release 步骤只在「非 PR」且 release 签名 secret 存在时执行 ----
       # PR（含 fork PR）不会读取、也不会输出任何 secret。
@@ -91,7 +95,7 @@ jobs:
           QIDI_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           QIDI_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           QIDI_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: bash deploy/android/build-apk-linux.sh --release
+        run: bash tools/deploy/android/build-apk-linux.sh --release
 
       - name: Refresh SHA256SUMS over all collected APKs
         working-directory: ${{ github.workspace }}
@@ -184,7 +188,7 @@ jobs:
           set -euo pipefail
           # tag 名即版本名：mobile-v0.4.0 → 0.4.0
           version_name="${GITHUB_REF_NAME#mobile-v}"
-          bash deploy/android/build-apk-linux.sh \
+          bash tools/deploy/android/build-apk-linux.sh \
             --release \
             --version-name "$version_name" \
             --version-code "${QIDI_ANDROID_VERSION_CODE}"

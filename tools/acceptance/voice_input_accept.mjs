@@ -30,9 +30,9 @@
  * hard FAIL that points at the workstream that owes it.
  *
  * Usage:
- *   node scripts/acceptance/voice_input_accept.mjs
- *   node scripts/acceptance/voice_input_accept.mjs --ws-url ws://127.0.0.1:8787/acp
- *   node scripts/acceptance/voice_input_accept.mjs --fixture deploy/whisper/fixtures/voice-test.mp3
+ *   node tools/acceptance/voice_input_accept.mjs
+ *   node tools/acceptance/voice_input_accept.mjs --ws-url ws://127.0.0.1:8787/acp
+ *   node tools/acceptance/voice_input_accept.mjs --fixture tools/deploy/whisper/fixtures/voice-test.mp3
  *
  * WS-01..06 remain in mobile_multiclient_accept.mjs and are untouched here.
  */
@@ -63,11 +63,11 @@ const MIME_BY_EXT = {
 
 function usage() {
   console.log(`Usage:
-  node scripts/acceptance/voice_input_accept.mjs [options]
+  node tools/acceptance/voice_input_accept.mjs [options]
 
 Options:
   --sidecar URL            Whisper sidecar base URL (default http://127.0.0.1:18423).
-  --fixture PATH           Audio fixture (default deploy/whisper/fixtures/voice-test.mp3).
+  --fixture PATH           Audio fixture (default tools/deploy/whisper/fixtures/voice-test.mp3).
   --expect TEXT            Expected transcript substring (default 语音输入测试).
   --transcribe-timeout MS  Timeout for POST /transcribe (default 60000).
   --ws-url URL             Run ACP checks against a running \`qidi agent serve\`
@@ -219,7 +219,7 @@ function mimeForFile(filePath) {
 function readFixture(fixturePath) {
   if (!fs.existsSync(fixturePath)) {
     throw new Error(
-      `fixture 缺失: ${fixturePath} —— Workstream A (deploy/whisper) 尚未提供中文测试音频；不伪造 PASS`,
+      `fixture 缺失: ${fixturePath} —— Workstream A (tools/deploy/whisper) 尚未提供中文测试音频；不伪造 PASS`,
     );
   }
   const stat = fs.statSync(fixturePath);
@@ -242,7 +242,7 @@ async function checkSidecarHealth({ sidecar }) {
   const response = await httpRequest(healthUrl, { timeoutMs: 3_000 });
   if (response.error) {
     throw new Error(
-      `sidecar 未运行: ${healthUrl} -> ${response.error}；先跑 deploy/whisper/install.sh，并确认 \`systemctl --user is-active qidi-whisper.service\` 为 active`,
+      `sidecar 未运行: ${healthUrl} -> ${response.error}；先跑 tools/deploy/whisper/install.sh，并确认 \`systemctl --user is-active qidi-whisper.service\` 为 active`,
     );
   }
   if (response.status !== 200) {

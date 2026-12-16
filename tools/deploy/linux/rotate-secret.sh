@@ -2,7 +2,7 @@
 # 轮换 QIDI_AGENT_SECRET（legacy 逃生口）：重生成密钥 → 保持 env 文件 600 root:root →
 # 重启服务 → /ready 检查 → 为局域网/公网各生成新的一次性配对码，打印 qidi://pair# 深链接
 # （扫码直接唤起已安装的 App；浏览器兜底地址另行打印，不含配对码/密钥）。
-# 用法：sudo bash deploy/linux/rotate-secret.sh
+# 用法：sudo bash tools/deploy/linux/rotate-secret.sh
 # 注意：legacy secret 轮换只影响用旧 secret 直连的老客户端；已配对设备持有的是
 # 每设备令牌，不受影响，无需重新配对。
 set -euo pipefail
@@ -11,15 +11,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 ENV_FILE=/etc/qidi-remote.env
-SERVICE_USER=qidiai
+SERVICE_USER="${QIDI_SERVICE_USER:-qidi}"
 WS_PORT=2419
 WEB_PORT=8419
 
 info() { printf '==> %s\n' "$*"; }
 die()  { printf '[错误] %s\n' "$*" >&2; exit 1; }
 
-[ "${EUID:-$(id -u)}" -eq 0 ] || die "需要 root：sudo bash deploy/linux/rotate-secret.sh"
-[ -f "$ENV_FILE" ] || die "$ENV_FILE 不存在，请先运行 deploy/linux/install.sh"
+[ "${EUID:-$(id -u)}" -eq 0 ] || die "需要 root：sudo bash tools/deploy/linux/rotate-secret.sh"
+[ -f "$ENV_FILE" ] || die "$ENV_FILE 不存在，请先运行 tools/deploy/linux/install.sh"
 command -v openssl >/dev/null 2>&1 || die "缺少 openssl"
 grep -q '^QIDI_AGENT_SECRET=' "$ENV_FILE" || die "$ENV_FILE 里没有 QIDI_AGENT_SECRET 行"
 
@@ -32,8 +32,8 @@ env_perm="$(stat -c '%a %U:%G' "$ENV_FILE")"
 [ "$env_perm" = "600 root:root" ] || die "$ENV_FILE 权限异常（当前 ${env_perm}）"
 info "已写入新密钥（$ENV_FILE 600 root:root）"
 
-WAIT_READY="$REPO_ROOT/deploy/linux/wait-ready.sh"
-[ -f "$WAIT_READY" ] || die "缺少 $WAIT_READY（deploy/linux 目录不完整）"
+WAIT_READY="$REPO_ROOT/tools/deploy/linux/wait-ready.sh"
+[ -f "$WAIT_READY" ] || die "缺少 $WAIT_READY（tools/deploy/linux 目录不完整）"
 
 # 显式失败分支：systemctl 非 0 时若裸跑会被 set -e 直接中断，用户看不到排查线索。
 if ! systemctl restart qidi-remote.service; then
@@ -64,7 +64,11 @@ else
   as_service_user() { su -s /bin/sh "$SERVICE_USER" -c "$(printf '%q ' "$@")"; }
 fi
 
-QIDI_BIN=/home/qidiai/.local/bin/qidi
+QIDI_BIN="${QIDI_BIN:-/home/${SERVICE_USER}/.local/bin/qidi}"
+if [ ! -x "$QIDI_BIN" ]; then
+  QIDI_BIN="$(command -v qidi || true)"
+fi
+[ -n "$QIDI_BIN" ] && [ -x "$QIDI_BIN" ] || die "找不到 qidi 可执行文件（设置 QIDI_BIN 或先把 qidi 加入 PATH）"
 
 create_pairing_code() {
   local json code expires

@@ -75,14 +75,14 @@
 `.github/workflows/android-apk.yml`：
 
 - 触发：
-  - `pull_request`，paths 包含 `android/**`、`mobile/**` 或 `deploy/android/**`
+  - `pull_request`，paths 包含 `android/**`、`mobile/**` 或 `tools/deploy/android/**`
   - `push main`，paths 同上
   - `push tag` `mobile-v*` → 发布正式签名 APK 到 GitHub Release
   - `workflow_dispatch`
 - PR/main 至少执行：
   - `./gradlew :app:lintDebug :app:testDebugUnitTest`
-  - 经统一入口 `deploy/android/build-apk-linux.sh --debug` 出包
-  - `bash deploy/android/build-apk-linux.sh --release` 仅在非 PR 且 release 签名 secrets 存在时执行；
+  - 经统一入口 `tools/deploy/android/build-apk-linux.sh --debug` 出包
+  - `bash tools/deploy/android/build-apk-linux.sh --release` 仅在非 PR 且 release 签名 secrets 存在时执行；
     缺失时输出 `::notice::`
 - tag 构建：`permissions: contents: write`，签名 secrets 缺失**直接失败**，
   上传 APK / `SHA256SUMS` / `signing-cert-sha256.txt` / `BUILDINFO.txt` 到 Release
@@ -95,7 +95,7 @@
 - 上传 debug/release APK、`SHA256SUMS`、签名证书 SHA-256、`BUILDINFO.txt`。
 - PR 不得读取或输出 secrets。
 
-构建入口（I4-B 冻结）：`deploy/android/build-apk-linux.sh` 是唯一入口，
+构建入口（I4-B 冻结）：`tools/deploy/android/build-apk-linux.sh` 是唯一入口，
 产物统一落 `android/dist/`；不创建 `android/build.sh`。
 
 ### 5. Gitignore
@@ -132,8 +132,8 @@
 - [ ] `./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug` 通过。
 - [ ] `./gradlew :app:assembleDebug` 产物可用 `aapt dump badging` 读取，versionCode=3/versionName=0.3.0（缺省值，可由 `QIDI_ANDROID_VERSION_CODE` / `QIDI_ANDROID_VERSION_NAME` 覆盖）。
 - [ ] release 未配置签名环境时 `assembleRelease` 失败并给出明确错误。
-- [ ] `bash deploy/android/build-apk-linux.sh --debug` 成功，`android/dist/` 含 APK / `SHA256SUMS` / `BUILDINFO.txt`。
-- [ ] `bash deploy/android/build-apk-linux.sh --release` 在缺少 4 个 `QIDI_ANDROID_*` 时失败且信息可读。
+- [ ] `bash tools/deploy/android/build-apk-linux.sh --debug` 成功，`android/dist/` 含 APK / `SHA256SUMS` / `BUILDINFO.txt`。
+- [ ] `bash tools/deploy/android/build-apk-linux.sh --release` 在缺少 4 个 `QIDI_ANDROID_*` 时失败且信息可读。
 - [ ] 使用临时测试 keystore 配置环境后 `assembleRelease` 成功，`apksigner verify --print-certs` 不是 Android Debug 证书。
 - [ ] release APK manifest 不含 `usesCleartextTraffic=true`，不新增权限。
 - [ ] `git diff --check` 通过，`git status` 无 keystore/local.properties 被跟踪。

@@ -81,7 +81,7 @@ _archive/
 android/.gradle/
 android/app/build/
 android/build/
-# 构建入口 deploy/android/build-apk-linux.sh 的产物归集目录（APK/SHA256SUMS/BUILDINFO 等）
+# 构建入口 tools/deploy/android/build-apk-linux.sh 的产物归集目录（APK/SHA256SUMS/BUILDINFO 等）
 android/dist/
 
 # Android 发布工程：本地路径与签名材料一律不入库（T1）

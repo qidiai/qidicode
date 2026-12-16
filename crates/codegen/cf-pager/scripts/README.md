@@ -6,7 +6,8 @@ Public releases are published on GitHub Releases:
 <https://github.com/qidiai/qidicode/releases>
 
 Release assets are named `qidi-<version>-<platform>` (`qidi-<version>-linux-x86_64`,
-`qidi-<version>-windows-x86_64.exe`, `qidi-<version>-macos-aarch64`), each with a raw
+`qidi-<version>-linux-aarch64`, `qidi-<version>-windows-x86_64.exe`,
+`qidi-<version>-macos-aarch64`), each with a raw
 64-byte Ed25519 detached signature asset `<asset>.sig`, plus a release `SHA256SUMS`
 covering all `qidi-*` binaries.
 

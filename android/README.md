@@ -23,19 +23,19 @@
 
 ## 1. 构建入口（唯一入口）
 
-**`deploy/android/build-apk-linux.sh` 是仓库内唯一的 APK 构建入口**，
+**`tools/deploy/android/build-apk-linux.sh` 是仓库内唯一的 APK 构建入口**，
 本地与 CI 都走它（`~/qidi-android-build/build.sh` 只是历史副本，**不再维护**；
 本仓库不会再有 `android/build.sh`）。
 
 ```bash
 # debug（默认；AGP debug 签名，可连 ws://）
-bash deploy/android/build-apk-linux.sh --debug
+bash tools/deploy/android/build-apk-linux.sh --debug
 
 # release（必须提供 4 个 QIDI_ANDROID_* 签名变量，缺失立即失败）
-bash deploy/android/build-apk-linux.sh --release
+bash tools/deploy/android/build-apk-linux.sh --release
 
 # 覆盖版本号
-bash deploy/android/build-apk-linux.sh --release --version-code 4 --version-name 0.4.0
+bash tools/deploy/android/build-apk-linux.sh --release --version-code 4 --version-name 0.4.0
 ```
 
 参数：
@@ -155,7 +155,7 @@ export QIDI_ANDROID_KEYSTORE_FILE=/secure/path/release.jks
 export QIDI_ANDROID_KEYSTORE_PASSWORD='...'
 export QIDI_ANDROID_KEY_ALIAS='...'
 export QIDI_ANDROID_KEY_PASSWORD='...'
-bash deploy/android/build-apk-linux.sh --release
+bash tools/deploy/android/build-apk-linux.sh --release
 # 产物：android/dist/qidicode-remote-release-v0.3.0-3.apk + SHA256SUMS
 #       + signing-cert-sha256.txt + BUILDINFO.txt
 ```
@@ -190,13 +190,13 @@ GitHub Actions 使用仓库 Secrets（名称与本地环境变量不同，workfl
 
 `.github/workflows/android-apk.yml` 触发条件：
 
-- `pull_request`：改动落在 `android/**`、`mobile/**` 或 `deploy/android/**`
+- `pull_request`：改动落在 `android/**`、`mobile/**` 或 `tools/deploy/android/**`
 - `push` 到 `main`：同上（GitHub 对 tag 推送不评估 `paths` 过滤）
 - `push` **tag** `mobile-v*`（如 `mobile-v0.4.0`）→ **发布正式签名 APK 到 GitHub Release**
 - `workflow_dispatch`（手动）
 
 **PR / main**：执行 `./gradlew :app:lintDebug :app:testDebugUnitTest`，再用
-`deploy/android/build-apk-linux.sh --debug` 出包；release 步骤**只在非 PR 且
+`tools/deploy/android/build-apk-linux.sh --debug` 出包；release 步骤**只在非 PR 且
 `ANDROID_KEYSTORE_BASE64` 等 secrets 齐全时**执行，缺失时输出
 `::notice::` 明示「跳过 release 签名」。构建完成后在对应 run 的 **Artifacts**
 里下载 `qidicode-remote-apk`（APK + `SHA256SUMS` + `signing-cert-sha256.txt` + `BUILDINFO.txt`）。
@@ -270,7 +270,7 @@ window.QidiSecureStore = {
 ### 6.2 真机手测步骤（debug 包）
 
 ```bash
-bash deploy/android/build-apk-linux.sh --debug   # 产物 android/dist/qidicode-remote-debug-*.apk
+bash tools/deploy/android/build-apk-linux.sh --debug   # 产物 android/dist/qidicode-remote-debug-*.apk
 adb install -r android/dist/qidicode-remote-debug-*.apk
 ```
 
@@ -332,7 +332,7 @@ window.__qidiVoiceResult(text: string | null, error: string | null)
 #### 6.3.1 真机验证步骤
 
 ```bash
-bash deploy/android/build-apk-linux.sh --debug
+bash tools/deploy/android/build-apk-linux.sh --debug
 adb install -r android/dist/qidicode-remote-debug-*.apk
 # 确认设备至少有一个语音识别器（无则走降级分支，见 6.3.2）
 adb shell pm list packages | grep -iE "speech|googlequicksearchbox|iflytek|xiaomi"
@@ -440,7 +440,7 @@ $ adb logcat -d | grep -iE "FATAL EXCEPTION|ANR in com.qidicode.voicesmoke"   # 
 ##### 真机验证步骤（UX-2.1）
 
 ```bash
-bash deploy/android/build-apk-linux.sh --debug
+bash tools/deploy/android/build-apk-linux.sh --debug
 adb install -r android/dist/qidicode-remote-debug-*.apk
 # 确保权限处于"未授予"状态（首次安装天然如此；重复验证时先撤销）
 adb shell pm revoke com.qidicode.remote android.permission.RECORD_AUDIO
@@ -527,7 +527,7 @@ window.QidiBackground.stop();   // 用户主动断开（onDisconnect 时调）
 #### 6.4.5 真机验证步骤
 
 ```bash
-bash deploy/android/build-apk-linux.sh --debug
+bash tools/deploy/android/build-apk-linux.sh --debug
 adb install -r android/dist/qidicode-remote-debug-*.apk
 adb logcat -c
 ```
@@ -606,7 +606,7 @@ adb logcat -c
 #### 6.5.2 真机验证步骤
 
 ```bash
-bash deploy/android/build-apk-linux.sh --debug
+bash tools/deploy/android/build-apk-linux.sh --debug
 adb install -r android/dist/qidicode-remote-debug-*.apk
 adb logcat -c
 ```
@@ -647,7 +647,7 @@ adb logcat -c
 电脑端启动脚本生成的二维码内容就是一条深链接（不再需要手填三项）：
 
 ```text
-qidi://pair#u=ws%3A%2F%2F192.168.1.222%3A2419%2Fws&p=<pairCode>&c=<urlencoded-cwd>&go=1
+qidi://pair#u=ws%3A%2F%2F192.0.2.10%3A2419%2Fws&p=<pairCode>&c=<urlencoded-cwd>&go=1
 ```
 
 | 参数 | 含义 |
@@ -679,7 +679,7 @@ qidi://pair#u=ws%3A%2F%2F192.168.1.222%3A2419%2Fws&p=<pairCode>&c=<urlencoded-cw
 
 ### 7.2 扫码流程（真机）
 
-1. 电脑：`bash mobile/start-server.sh`（或 `deploy/linux/install.sh`）→ 终端打印
+1. 电脑：`bash mobile/start-server.sh`（或 `tools/deploy/linux/install.sh`）→ 终端打印
    `qidi://pair#…` 链接与 `qidi-*.png` 二维码（另有浏览器兜底地址 `http://<lan>:8419/`）。
 2. 手机：系统相机 / 扫码应用识别二维码 → 系统弹「用 QIDI 打开」→ 允许。
    App 未安装时该二维码无法处理，请先装 APK（见 §5）。
@@ -691,12 +691,12 @@ qidi://pair#u=ws%3A%2F%2F192.168.1.222%3A2419%2Fws&p=<pairCode>&c=<urlencoded-cw
 ```bash
 # 冷启动（App 未运行），等同于扫码
 adb shell "am start -a android.intent.action.VIEW \
-  -d 'qidi://pair#u=ws%3A%2F%2F192.168.1.222%3A2419%2Fws&p=ABCD1234&c=%2Fhome%2Fme%2Fproj&go=1' \
+  -d 'qidi://pair#u=ws%3A%2F%2F192.0.2.10%3A2419%2Fws&p=ABCD1234&c=%2Fhome%2Fme%2Fproj&go=1' \
   com.qidicode.remote"
 
 # 已在前台：应走 onNewIntent 重新加载带 hash 的页面（不新开 Activity 实例）
 adb shell "am start -a android.intent.action.VIEW \
-  -d 'qidi://pair#u=ws%3A%2F%2F192.168.1.222%3A2419%2Fws&p=EFGH5678&c=%2Fhome%2Fme%2Fproj&go=1' \
+  -d 'qidi://pair#u=ws%3A%2F%2F192.0.2.10%3A2419%2Fws&p=EFGH5678&c=%2Fhome%2Fme%2Fproj&go=1' \
   com.qidicode.remote"
 
 # 只带 query 的容错形态（等价于 #u=…&p=…）
@@ -786,5 +786,5 @@ android/
 - `android/.qidi-signing/`（本地签名工作目录）
 - `android/dist/`（构建产物：APK 与校验/追溯文件，由脚本生成并随 GitHub Release 分发）
 
-构建入口脚本本身位于仓库的 `deploy/android/build-apk-linux.sh`（唯一源，
+构建入口脚本本身位于仓库的 `tools/deploy/android/build-apk-linux.sh`（唯一源，
 `android/` 下不会再有 `build.sh`）。

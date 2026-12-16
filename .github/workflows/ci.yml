@@ -233,6 +233,7 @@ jobs:
 
   test-isolated-linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_TERM_COLOR: never

@@ -12,7 +12,7 @@
 唯一推荐二维码：
 
 ```text
-qidi://pair#u=ws%3A%2F%2F192.168.1.222%3A2419%2Fws&p=<pairCode>&c=<urlencoded-cwd>&go=1
+qidi://pair#u=ws%3A%2F%2F192.0.2.10%3A2419%2Fws&p=<pairCode>&c=<urlencoded-cwd>&go=1
 ```
 
 - `u`：WebSocket URL
@@ -47,7 +47,7 @@ qidi://pair#u=ws%3A%2F%2F192.168.1.222%3A2419%2Fws&p=<pairCode>&c=<urlencoded-cw
 ### 1.3 脚本行为
 
 - `mobile/start-server.sh`、`start-server.ps1`
-- `deploy/linux/install.sh`、`rotate-secret.sh`
+- `tools/deploy/linux/install.sh`、`rotate-secret.sh`
 
 全部把二维码/深链接变量改为：
 
@@ -80,13 +80,13 @@ qidi://pair#u=...&p=...&c=...&go=1
 - `mobile/start-server.sh`
 - `mobile/start-server.ps1`
 - `mobile/README.md`
-- `deploy/linux/install.sh`
-- `deploy/linux/rotate-secret.sh`
-- `deploy/linux/README.md`
+- `tools/deploy/linux/install.sh`
+- `tools/deploy/linux/rotate-secret.sh`
+- `tools/deploy/linux/README.md`
 
 ### Acceptance
 
-- `scripts/acceptance/pairing_link_accept.sh`：新增断言输出含 `qidi://pair#`，且不含 `&k=`/`server-key=`。
+- `tools/acceptance/pairing_link_accept.sh`：新增断言输出含 `qidi://pair#`，且不含 `&k=`/`server-key=`。
 
 三组文件零重叠。
 

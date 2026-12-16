@@ -18,27 +18,25 @@
 | `uninstall.sh` | 停服务 + 删 unit / env / 日志 |
 | `README.md` | 本文件 |
 
-验收脚本在 `scripts/acceptance/mobile_remote_accept.mjs`（Node ≥ 22，零依赖）。
+验收脚本在 `tools/acceptance/mobile_remote_accept.mjs`（Node ≥ 22，零依赖）。
 
 ## 1. 安装
 
 ```bash
-sudo -E bash deploy/linux/install.sh
+sudo -E bash tools/deploy/linux/install.sh
 ```
 
-`-E` 不可省：`install.sh` 会把当前 shell 里已设置的模型 key（`CODELY_PROXY_API_KEY` 必需，
-`ANTHROPIC_API_KEY` / `MOONSHOT_API_KEY` / `OPENAI_API_KEY` 有则带上）复制进
-`/etc/qidi-remote.env`；`sudo` 默认清空环境，会报 “CODELY_PROXY_API_KEY 未设置” 并退出。
+`-E` 不可省：`install.sh` 会把当前 shell 里已设置的常见模型 key（`ANTHROPIC_API_KEY` / `MOONSHOT_API_KEY` /
+`OPENAI_API_KEY`）复制进 `/etc/qidi-remote.env`；`sudo` 默认清空环境。需要额外变量时用
+`QIDI_REMOTE_KEY_VARS="VAR1 VAR2"` 指定。
 
 `install.sh` 会做：
 
-1. 校验 `/home/qidiai/.local/bin/qidi` 与 `mobile/index.html` 存在；
+1. 校验 `qidi` 可执行文件（`QIDI_BIN` 或 PATH 中的 `qidi`）与 `mobile/index.html` 存在；
 2. 检查 `2419`/`8419` 未被占用（占用则打印占用者并退出——重装前先 `sudo systemctl stop qidi-remote qidi-remote-web`）。
-   **注意：若这两个端口被旧版 `mobile/start-server.sh` 拉起的进程占着，`install.sh` 会按设计直接拒绝安装**，
-   需先停掉旧进程再装（本机 2026-11-21 实况即如此：`qidi` pid 781275 占 2419、`python3` pid 788539 占 8419）。
-   核对占用者：`ss -tlnp | grep -E '2419|8419'`；确认是自己拉起的旧服务再 `kill <pid>`（别误杀别的会话的进程，见 AGENTS.md §9.14）；
+   核对占用者：`ss -tlnp | grep -E '2419|8419'`；确认是自己拉起的旧服务再 `kill <pid>`（别误杀别的会话的进程）；
 3. 生成 `/etc/qidi-remote.env`（`QIDI_AGENT_SECRET=$(openssl rand -hex 24)`，已有文件则复用），**校验 600 root:root**；
-4. `touch` 并 `chmod 600` 四个日志文件（属主 `qidiai`，服务进程要能写）；
+4. `touch` 并 `chmod 600` 四个日志文件（属主 `qidi`，服务进程要能写）；
 5. 安装两个 unit 到 `/etc/systemd/system/`、`daemon-reload`、`enable --now`；
 6. 等**真正就绪**而不是"端口在监听"：`wait-ready.sh http://127.0.0.1:2419/ready 60`
    与 `wait-ready.sh http://127.0.0.1:8419/ 30` 都必须返回 200；任一失败即中止安装，
@@ -91,7 +89,7 @@ sudo systemctl restart qidi-remote      # 改完 .qidi/config.toml 后需要重�
 sudo systemctl stop qidi-remote qidi-remote-web
 ```
 
-服务配置要点：`User=qidiai`（系统级 unit，避免 `systemctl --user` 的 linger 问题）；
+服务配置要点：`User=qidi`（系统级 unit，避免 `systemctl --user` 的 linger 问题）；
 `Environment=QIDI_HOME=<repo>/.qidi`（不设会落到 `~/.qidi`，缺 `[permission]` 与会话历史）；
 `StandardInput=null`（脱离终端的 serve 会阻塞在 stdin，这是必须的兜底）；
 `Restart=always` / `RestartSec=3`；重启风暴上限 `StartLimitIntervalSec=60` + `StartLimitBurst=5`
@@ -136,7 +134,7 @@ sudo systemctl stop qidi-remote qidi-remote-web
 | `RemoveIPC=true` | 服务退出时清掉该用户的 SysV/POSIX IPC 对象 |
 
 **`ProtectHome=read-only` 的原因**：三个服务都只需要 *读* home——
-主服务的 wrapper 在 `/home/qidiai/.local/bin`、隧道要读 `~/.ssh/config` 与 `~/.ssh/qidi_seoul`，
+主服务的 wrapper 在 `/home/qidi/.local/bin`、隧道要读 `~/.ssh/config` 与 `~/.ssh/qidi_seoul`，
 web 根本不需要 home。可写没有任何必要，收紧后"服务进程写坏用户文件 / 篡改 `~/.ssh`"的攻击面直接消失。
 注意 **只读 ≠ 不可读**：隧道仍能正常读密钥完成认证（`known_hosts` 已存在，无需写）。
 
@@ -146,7 +144,7 @@ web 根本不需要 home。可写没有任何必要，收紧后"服务进程写�
 ## 3. 密钥轮换
 
 ```bash
-sudo bash deploy/linux/rotate-secret.sh
+sudo bash tools/deploy/linux/rotate-secret.sh
 ```
 
 重生成 `QIDI_AGENT_SECRET`（保持 env 文件 600 root:root）→ `systemctl restart qidi-remote` →
@@ -225,7 +223,7 @@ qidi://pair#u=wss%3A%2F%2Fba.qidiai.ltd%2Fws&p=<配对码>&c=<仓库绝对路径
   **fragment** 里（`#` 之后），不会作为 query 发给首尔 nginx 的 access log；且配对码本身
   5 分钟即过期、单次使用——自用服务器、沿原设计接受，日志不要外发；
 - 家里 2419 **只监听局域网**，不要在路由器上做 2419 端口映射；
-- 隧道进程以 `qidiai` 用户运行（用其 `~/.ssh/qidi_seoul`），不要改成 root（root 没有该密钥）。
+- 隧道进程以 `qidi` 用户运行（用其 `~/.ssh/qidi_seoul`），不要改成 root（root 没有该密钥）。
 
 ### 5.4 运维
 
@@ -238,8 +236,8 @@ ssh seoul "ss -tln | grep 24190"           # 首尔侧监听是否建立（有�
 `Restart=always` + `RestartSec=5` 即 watchdog（等价 `bin/remote/qidi_tunnel.bat` 的 5 秒循环重连），不引入 autossh。
 
 **真实转发检查（T2b2b）**：unit 的
-`ExecStartPost=/usr/bin/bash <repo>/deploy/linux/wait-remote-forward.sh seoul 24190 30`
-会在启动后以 `qidiai` 身份反复确认首尔 `127.0.0.1:24190` 是否在监听（远端 `ss -ltn | grep`，
+`ExecStartPost=/usr/bin/bash <repo>/tools/deploy/linux/wait-remote-forward.sh seoul 24190 30`
+会在启动后以 `qidi` 身份反复确认首尔 `127.0.0.1:24190` 是否在监听（远端 `ss -ltn | grep`，
 最多 30 次尝试，每次 ssh 另带 `ConnectTimeout=5`，故 unit 的 `TimeoutStartSec=240`）。
 检查不过 → systemd 判 unit 启动失败 → `Restart=always` 重连；
 **不会出现 unit active 但远端 24190 不存在**的假绿。
@@ -247,7 +245,7 @@ ssh seoul "ss -tln | grep 24190"           # 首尔侧监听是否建立（有�
 `install.sh` 在同一判据上更硬：`enable --now` 后跑 `wait-remote-forward.sh seoul 24190 30`，
 失败就 `systemctl disable --now qidi-remote-tunnel`，**降级为局域网可用**并打告警。
 所以"公网遥控已启用"这句话只在首尔 24190 确认监听后才打印。
-手工复验：`runuser -u qidiai -- ssh seoul "ss -ltn | grep 24190"`。
+手工复验：`runuser -u qidi -- ssh seoul "ss -ltn | grep 24190"`。
 
 ### 5.5 已知限制
 
@@ -259,9 +257,9 @@ ssh seoul "ss -tln | grep 24190"           # 首尔侧监听是否建立（有�
 
 `install.sh` 预检失败会**跳过隧道安装但不中断局域网部署**（只 warn），按三步查：
 
-1. **密钥是否存在**：`ls -l ~qidiai/.ssh/qidi_seoul` 须存在、`600`、属主 `qidiai`；
-2. **手动 ssh 是否通**：`runuser -u qidiai -- ssh -o BatchMode=yes seoul true`（与 install.sh 预检同一条）；不通就看 `ssh -v seoul true` 卡在哪个认证阶段；
-3. **服务器 sshd**：首尔 `ubuntu@43.155.167.164` 是否允许该公钥登录（`PubkeyAuthentication` / `AllowUsers`），以及 fail2ban 是否封了本机出口 IP。
+1. **密钥是否存在**：`ls -l ~qidi/.ssh/qidi_seoul` 须存在、`600`、属主 `qidi`；
+2. **手动 ssh 是否通**：`runuser -u qidi -- ssh -o BatchMode=yes seoul true`（与 install.sh 预检同一条）；不通就看 `ssh -v seoul true` 卡在哪个认证阶段；
+3. **服务器 sshd**：首尔 `ubuntu@<seoul-server-ip>` 是否允许该公钥登录（`PubkeyAuthentication` / `AllowUsers`），以及 fail2ban 是否封了本机出口 IP。
 
 `~/.ssh/config` 的 `Host seoul` 已提供 HostName / User / IdentityFile / `ServerAliveInterval 30` / `ServerAliveCountMax 3` / `ExitOnForwardFailure yes` / `ConnectTimeout 15`，unit 里因此**不重复**这些参数（单一真源）。
 
@@ -324,7 +322,7 @@ sudo ufw allow from 192.168.1.0/24 to any port 2419,8419 proto tcp   # CIDR 换�
 ## 9. 卸载
 
 ```bash
-sudo bash deploy/linux/uninstall.sh
+sudo bash tools/deploy/linux/uninstall.sh
 ```
 
 会先打印将要删除的路径（两个 unit、`/etc/qidi-remote.env`、四个日志），再删除并 `daemon-reload`；
@@ -334,23 +332,23 @@ sudo bash deploy/linux/uninstall.sh
 
 ```bash
 # 1) 静态检查（三个 unit 都要过）
-bash -n deploy/linux/*.sh
-systemd-analyze verify deploy/linux/qidi-remote.service \
-  deploy/linux/qidi-remote-web.service deploy/linux/qidi-remote-tunnel.service
-node --check scripts/acceptance/mobile_remote_accept.mjs
+bash -n tools/deploy/linux/*.sh
+systemd-analyze verify tools/deploy/linux/qidi-remote.service \
+  tools/deploy/linux/qidi-remote-web.service tools/deploy/linux/qidi-remote-tunnel.service
+node --check tools/acceptance/mobile_remote_accept.mjs
 
 # 2) 安装验收 = /ready 返回 200（不再以"端口在监听"为准）
-bash deploy/linux/wait-ready.sh http://127.0.0.1:2419/ready 60   # 退出 0 才算过
-bash deploy/linux/wait-ready.sh http://127.0.0.1:8419/ 30        # 静态托管首页
+bash tools/deploy/linux/wait-ready.sh http://127.0.0.1:2419/ready 60   # 退出 0 才算过
+bash tools/deploy/linux/wait-ready.sh http://127.0.0.1:8419/ 30        # 静态托管首页
 curl -i -s http://127.0.0.1:2419/ready | head -1                 # 期望 HTTP/1.1 200 OK
 
 # 3) 隧道验收 = 首尔侧真实监听
-runuser -u qidiai -- bash deploy/linux/wait-remote-forward.sh seoul 24190 30
+runuser -u qidi -- bash tools/deploy/linux/wait-remote-forward.sh seoul 24190 30
 
 # 4) 起一个临时 serve（不碰 2419），跑四用例
 QIDI_HOME="$PWD/.qidi" QIDI_AGENT_SECRET=test-secret-123456 \
   qidi agent --yolo-tools read_file,grep,search_replace serve --bind 127.0.0.1:24199 &
-node scripts/acceptance/mobile_remote_accept.mjs \
+node tools/acceptance/mobile_remote_accept.mjs \
   --url ws://127.0.0.1:24199 --secret test-secret-123456 --cwd /tmp/qidi-accept
 kill %1
 ```

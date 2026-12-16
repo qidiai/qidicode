@@ -68,7 +68,7 @@ android {
         versionCode = qidiVersionCode
         versionName = qidiVersionName
 
-        // 让 APK 可反查构建来源：BuildConfig.GIT_COMMIT（见 deploy/android/build-apk-linux.sh
+        // 让 APK 可反查构建来源：BuildConfig.GIT_COMMIT（见 tools/deploy/android/build-apk-linux.sh
         // 与 .github/workflows/android-apk.yml 的注入逻辑）
         buildConfigField("String", "GIT_COMMIT", "\"$qidiGitCommitLiteral\"")
     }

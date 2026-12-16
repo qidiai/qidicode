@@ -147,7 +147,7 @@ pub fn find_faster_whisper_model_dir() -> Option<PathBuf> {
 /// Returns the first existing interpreter from:
 /// 1. `QIDI_VOICE_LOCAL_PYTHON` (explicit override)
 /// 2. `QIDI_WHISPER_VENV` (`<venv>/bin/python` or `Scripts/python.exe`)
-/// 3. `~/.venvs/qidi-whisper` (the path created by `deploy/whisper/install.sh`)
+/// 3. `~/.venvs/qidi-whisper` (the path created by `tools/deploy/whisper/install.sh`)
 ///
 /// Callers use this only as a fallback when `[voice.local].binary_path` is
 /// empty; explicit config always wins.

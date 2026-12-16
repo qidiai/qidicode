@@ -2,7 +2,7 @@
 # 验证 ssh 反向转发"真实建立"（T2b2b）：远端 127.0.0.1:<port> 必须在监听。
 # 用法：wait-remote-forward.sh <ssh-host> <remote-port> [attempts]   # attempts 默认 30
 # 退出码：0=远端已监听；1=用尽尝试次数仍未监听；2=参数/依赖错误。
-# 必须以服务用户（qidiai）运行：复用其 ~/.ssh/config 与密钥（root 没有该密钥）。
+# 必须以服务用户（默认 qidi）运行：复用其 ~/.ssh/config 与密钥（root 没有该密钥）。
 # 远端只用既有的 ss + grep，不引入 autossh 之类的新依赖。
 set -euo pipefail
 

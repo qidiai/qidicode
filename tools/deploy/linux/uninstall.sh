@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 卸载 QIDI Code 手机遥控服务：停服务 → 删 unit / env / 日志（删除前打印路径）。
-# 用法：sudo bash deploy/linux/uninstall.sh
+# 用法：sudo bash tools/deploy/linux/uninstall.sh
 # 不会动仓库文件，不会动 .qidi/config.toml 的 [permission] 段。
 set -euo pipefail
 
@@ -20,7 +20,7 @@ TARGETS=(
 info() { printf '==> %s\n' "$*"; }
 die()  { printf '[错误] %s\n' "$*" >&2; exit 1; }
 
-[ "${EUID:-$(id -u)}" -eq 0 ] || die "需要 root：sudo bash deploy/linux/uninstall.sh"
+[ "${EUID:-$(id -u)}" -eq 0 ] || die "需要 root：sudo bash tools/deploy/linux/uninstall.sh"
 
 # 隧道 unit 可能不存在（预检失败时 install.sh 会跳过安装）：全部 || true 兜底
 systemctl disable --now qidi-remote.service qidi-remote-web.service qidi-remote-tunnel.service 2>/dev/null || true

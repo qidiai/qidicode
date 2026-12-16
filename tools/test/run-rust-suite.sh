@@ -267,8 +267,8 @@ TARGET_DIR=$(cd -- "$TARGET_DIR" && pwd -P)
 export CARGO_TARGET_DIR="$TARGET_DIR"
 PAGER_BINARY="$TARGET_DIR/debug/qidi"
 
-if [[ -x /home/qidiai/vendor/rg-15.0.0/rg ]]; then
-    RG_BIN_PATH=/home/qidiai/vendor/rg-15.0.0/rg
+if [[ -x /home/qidi/vendor/rg-15.0.0/rg ]]; then
+    RG_BIN_PATH=/home/qidi/vendor/rg-15.0.0/rg
 else
     RG_BIN_PATH=$(command -v rg || true)
     [[ -n $RG_BIN_PATH && -x $RG_BIN_PATH ]] || die "rg not found on PATH and vendored rg is unavailable"
@@ -331,7 +331,7 @@ SUMMARY="$OUTPUT_DIR/summary.json"
 mkdir -p -- "$RECORDS_DIR" "$OUTPUT_DIR/logs" "$OUTPUT_DIR/environment"
 
 HOSTILE_SECRET_NAMES=(
-    CODELY_PROXY_API_KEY
+    QIDI_PROXY_API_KEY
     OPENAI_API_KEY
     ANTHROPIC_API_KEY
     XAI_API_KEY

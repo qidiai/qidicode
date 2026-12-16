@@ -31,7 +31,7 @@
 装上本 App 后，可以改扫这种原生深链接（电脑端把链接协议换成 `qidiiphone://config?`）：
 
 ```
-qidiiphone://config?u=ws%3A%2F%2F192.168.1.222%3A2419%2Fws&k=<密钥>&c=<会话目录>&go=1
+qidiiphone://config?u=ws%3A%2F%2F192.0.2.10%3A2419%2Fws&k=<密钥>&c=<会话目录>&go=1
 ```
 
 系统相机/微信扫到 `qidiiphone://` 会直接用本 App 打开，`QidiPhoneApp.application(_:open:)`

@@ -790,7 +790,7 @@ impl SessionActor {
                 .map_err(|e| {
                     acp::Error::internal_error().data(format!(
                         "audio transcription failed for voice message {} ({}): {e}. \
-Configure [voice.local] in config.toml (or run `bash deploy/whisper/install.sh` for the faster-whisper environment).",
+Configure [voice.local] in config.toml (or run `bash tools/deploy/whisper/install.sh` for the faster-whisper environment).",
                         i + 1,
                         p.path.display(),
                     ))

@@ -115,8 +115,8 @@ Mobile model picker
 ### 改动范围
 
 - 新增 `crates/codegen/cf-shell/tests/test_leader_hub_models.rs`
-- `scripts/acceptance/mobile_multiclient_accept.mjs`
-- 如需，修改 `scripts/acceptance/lib/acp_client.mjs`
+- `tools/acceptance/mobile_multiclient_accept.mjs`
+- 如需，修改 `tools/acceptance/lib/acp_client.mjs`
 
 不要修改：生产代码、手机 UI、其他测试文件。
 
@@ -138,8 +138,8 @@ Mobile model picker
 ### 验收标准
 
 - [ ] `cargo test -p cf-shell --test test_leader_hub_models -j 4` 通过。
-- [ ] `node --check scripts/acceptance/mobile_multiclient_accept.mjs` 通过。
-- [ ] `node scripts/acceptance/mobile_multiclient_accept.mjs` 4/4 PASS。
+- [ ] `node --check tools/acceptance/mobile_multiclient_accept.mjs` 通过。
+- [ ] `node tools/acceptance/mobile_multiclient_accept.mjs` 4/4 PASS。
 - [ ] 测试不使用 sleep 作为唯一同步手段，使用有界等待。
 
 ## 5. 共同约束

@@ -11,7 +11,7 @@
  * 零依赖：只用 Node >= 22 的全局 WebSocket（undici）。
  *
  * 用法：
- *   node scripts/acceptance/mobile_remote_accept.mjs \
+ *   node tools/acceptance/mobile_remote_accept.mjs \
  *     --url ws://127.0.0.1:24199 --secret <secret> [--cwd /tmp/qidi-accept]
  *
  * 退出码：四用例全 PASS 为 0，任一条失败为非 0。
@@ -30,7 +30,7 @@ const DEADLINE = START + TOTAL_BUDGET_MS;
 // ── 参数 ────────────────────────────────────────────────────────────────────
 function usage() {
   console.log(`用法:
-  node scripts/acceptance/mobile_remote_accept.mjs --url ws://HOST:PORT --secret SECRET [--cwd DIR]
+  node tools/acceptance/mobile_remote_accept.mjs --url ws://HOST:PORT --secret SECRET [--cwd DIR]
 
 说明:
   --url     服务端 WebSocket 地址，默认 ws://127.0.0.1:24199

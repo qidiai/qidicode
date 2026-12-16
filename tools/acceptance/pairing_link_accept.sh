@@ -7,17 +7,17 @@
 #   （二维码主链接不得回退成 http 浏览器 URL）；浏览器兜底 URL 仍可打印，但不得携带
 #   配对码/密钥；静态/动态两侧继续禁止 `&k=`、`server-key=`。
 # 用法:
-#   bash scripts/acceptance/pairing_link_accept.sh
-#   KEEP_TMP=1 bash scripts/acceptance/pairing_link_accept.sh   # 保留动态检查临时目录以便排查
+#   bash tools/acceptance/pairing_link_accept.sh
+#   KEEP_TMP=1 bash tools/acceptance/pairing_link_accept.sh   # 保留动态检查临时目录以便排查
 # 退出码: 0 = 全部 PASS；非 0 = 存在 FAIL。CI / 本地均可重复运行，无副作用（不动仓库文件）。
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT"
 
-SHELL_SCRIPTS=(mobile/start-server.sh deploy/linux/install.sh deploy/linux/rotate-secret.sh)
+SHELL_SCRIPTS=(mobile/start-server.sh tools/deploy/linux/install.sh tools/deploy/linux/rotate-secret.sh)
 STATIC_TARGETS=("${SHELL_SCRIPTS[@]}" mobile/start-server.ps1)
-SELF_REL="scripts/acceptance/pairing_link_accept.sh"
+SELF_REL="tools/acceptance/pairing_link_accept.sh"
 LINK_SCRIPT="mobile/start-server.sh"
 QR_SCRIPT="mobile/make-qr.mjs"
 
@@ -156,7 +156,7 @@ if [[ "$DYNAMIC_BLOCKED" == "1" ]]; then
   并按 docs/mobile/i4-a4-qr-deeplink.md §1.3 把二维码主链接改为：
     qidi://pair#u=<urlencoded ws>&p=<code>&c=<urlencoded cwd>&go=1
     同时仍打印浏览器兜底 http://<lan>:8419/（不带 p= / 密钥），且它不得作主链接。
-  补齐后重跑: bash scripts/acceptance/pairing_link_accept.sh
+  补齐后重跑: bash tools/acceptance/pairing_link_accept.sh
 HINT
 fi
 

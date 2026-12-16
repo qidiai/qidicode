@@ -6387,8 +6387,7 @@ reasoning_effort = "low"
         // the first assertion.
         let _byok = EnvGuard::unset("OPENAI_API_KEY");
         let _byok2 = EnvGuard::unset("ANTHROPIC_API_KEY");
-        let _byok3 = EnvGuard::unset("CODELY_PROXY_API_KEY");
-        let _byok4 = EnvGuard::unset("MOONSHOT_API_KEY");
+        let _byok3 = EnvGuard::unset("MOONSHOT_API_KEY");
         let endpoints = EndpointsConfig::default();
         for (model_id, entry) in default_model_entries(&endpoints) {
             assert!(

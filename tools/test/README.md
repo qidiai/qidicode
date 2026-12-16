@@ -18,7 +18,7 @@ The runner is intentionally limited to test infrastructure:
 - Cargo and `rustc` on `PATH`;
 - Git, GNU coreutils, and `timeout`;
 - `rg` on `PATH`, or the vendored binary at
-  `/home/qidiai/vendor/rg-15.0.0/rg`.
+  `/home/qidi/vendor/rg-15.0.0/rg`.
 
 ## Usage
 
@@ -169,7 +169,7 @@ control. `LC_ALL=C` is always set. The default thread count is 2;
 
 Because `env -i` is used, every ambient variable not named above is removed.
 This includes all ambient API keys and secrets, including
-`CODELY_PROXY_API_KEY`, cloud credentials, Git/GitHub tokens, and proxy secrets.
+`QIDI_PROXY_API_KEY`, cloud credentials, Git/GitHub tokens, and proxy secrets.
 For each build/test environment, the runner writes `env -0` output only to a
 short-lived file under `TEMP_ROOT`, validates variable names against the
 allowlist, and immediately deletes the file. No raw environment dump is kept
@@ -187,7 +187,7 @@ Before any Cargo build or test child process starts, `--smoke` exports
 deliberately invalid values for common secret variables, including:
 
 ```text
-CODELY_PROXY_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY XAI_API_KEY
+QIDI_PROXY_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY XAI_API_KEY
 GEMINI_API_KEY GOOGLE_API_KEY AZURE_OPENAI_API_KEY GROQ_API_KEY
 MISTRAL_API_KEY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 GITHUB_TOKEN GH_TOKEN GITLAB_TOKEN HF_TOKEN QIDI_AGENT_SECRET

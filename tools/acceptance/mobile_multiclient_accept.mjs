@@ -9,8 +9,8 @@
  * inference service, npm package, or running user leader is touched.
  *
  * Usage:
- *   node scripts/acceptance/mobile_multiclient_accept.mjs
- *   node scripts/acceptance/mobile_multiclient_accept.mjs --binary ./target/debug/qidi
+ *   node tools/acceptance/mobile_multiclient_accept.mjs
+ *   node tools/acceptance/mobile_multiclient_accept.mjs --binary ./target/debug/qidi
  */
 
 import fs from "node:fs";
@@ -28,7 +28,7 @@ const DEFAULT_TIMEOUT_MS = 8_000;
 
 function usage() {
   console.log(`Usage:
-  node scripts/acceptance/mobile_multiclient_accept.mjs [--binary PATH]
+  node tools/acceptance/mobile_multiclient_accept.mjs [--binary PATH]
 
 Options:
   --binary PATH  Exercise the real qidi agent serve --attach adapter.

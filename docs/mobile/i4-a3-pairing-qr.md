@@ -59,14 +59,14 @@ http://<lan-ip>:8419/#u=ws%3A%2F%2F<host>%3A2419%2Fws&p=<pairCode>&c=<urlencoded
 
 ### 文件
 
-- `deploy/linux/install.sh`
-- `deploy/linux/rotate-secret.sh`
-- `deploy/linux/README.md`
+- `tools/deploy/linux/install.sh`
+- `tools/deploy/linux/rotate-secret.sh`
+- `tools/deploy/linux/README.md`
 
 ### 要求
 
 1. `install.sh`
-   - serve 起来并 `/ready` 后，用 `as_service_user /home/qidiai/.local/bin/qidi agent pairing create --json --device-name ...` 生成配对码。
+   - serve 起来并 `/ready` 后，用 `as_service_user /home/qidi/.local/bin/qidi agent pairing create --json --device-name ...` 生成配对码。
    - 局域网链接用 `p=`；公网链接（若 tunnel_ready）用**另一个** `p=`。
    - 输出不再包含 secret 值/`&k=`/`server-key=`。
    - 若 pairing create 失败：不要打印任何 `k=` 链接；给出明确命令让用户手动生成。
@@ -75,14 +75,14 @@ http://<lan-ip>:8419/#u=ws%3A%2F%2F<host>%3A2419%2Fws&p=<pairCode>&c=<urlencoded
    - 保留 legacy secret 轮换 + 重启 + `/ready` 检查。
    - 重启后为局域网/公网各生成新配对码，打印 `p=` 链接；不打印 secret 值。
    - 明确提示：已配对设备令牌不受 legacy secret 轮换影响。
-3. `deploy/linux/README.md`
+3. `tools/deploy/linux/README.md`
    - 更新所有示例链接为 `p=`；说明“配对码 5 分钟单次、legacy secret 仅逃生口”。
 
 ## 4. Workstream Acceptance
 
 ### 文件
 
-- 新增 `scripts/acceptance/pairing_link_accept.sh`
+- 新增 `tools/acceptance/pairing_link_accept.sh`
 
 ### 要求
 

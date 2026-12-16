@@ -28,12 +28,33 @@ jobs:
           - os: macos-15
             platform: macos-aarch64
             binary: target/release/qidi
+          - os: ubuntu-latest
+            platform: linux-aarch64
+            binary: target/aarch64-unknown-linux-musl/release/qidi
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Add arm64 musl target
+        if: matrix.platform == 'linux-aarch64'
+        run: rustup target add aarch64-unknown-linux-musl
+
+      - name: Install zig and cargo-zigbuild (linux-aarch64)
+        if: matrix.platform == 'linux-aarch64'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq protobuf-compiler qemu-user-static
+          zig_tar="zig-linux-x86_64-0.13.0.tar.xz"
+          curl -fsSL -o "$zig_tar" "https://ziglang.org/download/0.13.0/${zig_tar}"
+          echo "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea  ${zig_tar}" | sha256sum -c -
+          tar -xf "$zig_tar"
+          sudo ln -sf "$PWD/zig-linux-x86_64-0.13.0/zig" /usr/local/bin/zig
+          zig version
+          cargo install --locked cargo-zigbuild --version 0.25.0
 
       - name: Cache cargo registry
         uses: actions/cache@v4
@@ -51,7 +72,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: target
-          key: ${{ runner.os }}-release-cargo-target-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-release-cargo-target-${{ matrix.platform }}-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Validate tag version matches Cargo manifests
         shell: bash
@@ -84,7 +105,25 @@ jobs:
           echo "ASSET_NAME=$asset_name" >> "$GITHUB_ENV"
 
       - name: Build release binary
+        if: matrix.platform != 'linux-aarch64'
         run: cargo build --release -p cf-pager-bin --bin qidi -j 4
+
+      - name: Build release binary (linux-aarch64 zigbuild)
+        if: matrix.platform == 'linux-aarch64'
+        env:
+          CARGO_BUILD_JOBS: "4"
+          PROTOC: /usr/bin/protoc
+        run: |
+          set -euo pipefail
+          cargo zigbuild --release --target aarch64-unknown-linux-musl \
+            -p cf-pager-bin --bin qidi --locked
+
+      - name: Verify linux-aarch64 binary (qemu)
+        if: matrix.platform == 'linux-aarch64'
+        run: |
+          set -euo pipefail
+          file "${{ matrix.binary }}"
+          qemu-aarch64-static "${{ matrix.binary }}" --version
 
       - name: Stage release binary in dist/
         shell: bash
@@ -197,8 +236,8 @@ jobs:
               *) assets+=("$f") ;;
             esac
           done
-          if [ "${#assets[@]}" -ne 3 ]; then
-            echo "::error::Expected 3 qidi-* binaries, found ${#assets[@]}"
+          if [ "${#assets[@]}" -ne 4 ]; then
+            echo "::error::Expected 4 qidi-* binaries, found ${#assets[@]}"
             printf '%s\n' "${assets[@]}"
             exit 1
           fi

@@ -310,7 +310,7 @@ class EnvironmentRedactionTests(unittest.TestCase):
                 f"{name}=value-for-{name}\0".encode("utf-8")
                 for name in sorted(suite_json.REQUIRED_ENV)
             )
-            raw += b"CODELY_PROXY_API_KEY=super-secret-value\0MALFORMED_SECRET_VALUE\0"
+            raw += b"QIDI_PROXY_API_KEY=super-secret-value\0MALFORMED_SECRET_VALUE\0"
             env_file.write_bytes(raw)
             args = argparse.Namespace(
                 env_file=str(env_file),
@@ -323,7 +323,7 @@ class EnvironmentRedactionTests(unittest.TestCase):
             self.assertNotIn("super-secret-value", serialized)
             self.assertNotIn("MALFORMED_SECRET_VALUE", serialized)
             self.assertNotIn("value-for-", serialized)
-            self.assertIn("CODELY_PROXY_API_KEY", serialized)
+            self.assertIn("QIDI_PROXY_API_KEY", serialized)
 
 
 def package_name(package_id: str) -> str:

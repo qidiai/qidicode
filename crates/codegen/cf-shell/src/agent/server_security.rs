@@ -523,14 +523,14 @@ mod tests {
 
     #[test]
     fn origin_policy_allows_explicit_origins() {
-        let policy = OriginPolicy::new(vec!["http://192.168.1.222:8080"]);
-        assert!(policy.is_allowed(Some("http://192.168.1.222:8080")));
+        let policy = OriginPolicy::new(vec!["http://192.0.2.10:8080"]);
+        assert!(policy.is_allowed(Some("http://192.0.2.10:8080")));
         // A non-default port is part of the identity of the origin.
-        assert!(!policy.is_allowed(Some("http://192.168.1.222")));
-        assert!(!policy.is_allowed(Some("http://192.168.1.222:9090")));
+        assert!(!policy.is_allowed(Some("http://192.0.2.10")));
+        assert!(!policy.is_allowed(Some("http://192.0.2.10:9090")));
         // Default ports are normalized away on both sides.
-        let policy_80 = OriginPolicy::new(vec!["http://192.168.1.222:80"]);
-        assert!(policy_80.is_allowed(Some("http://192.168.1.222")));
+        let policy_80 = OriginPolicy::new(vec!["http://192.0.2.10:80"]);
+        assert!(policy_80.is_allowed(Some("http://192.0.2.10")));
         // Android origin still allowed alongside explicit ones.
         assert!(policy.is_allowed(Some(ANDROID_WEBVIEW_ORIGIN)));
         // Duplicates are collapsed.

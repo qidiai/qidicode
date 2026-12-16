@@ -1,8 +1,8 @@
 # Voice-1 — 微信式语音输入与电脑端转写
 
-> 2026-12-16 统一说明：Core 的手机语音转写不再依赖 `deploy/whisper` HTTP sidecar，
+> 2026-12-16 统一说明：Core 的手机语音转写不再依赖 `tools/deploy/whisper` HTTP sidecar，
 > 改为直接调用 `cf-voice` 本地 STT 引擎（`[voice.local]`，默认 faster-whisper；
-> 自动发现 `deploy/whisper/install.sh` 创建的 venv / Hugging Face 模型缓存，
+> 自动发现 `tools/deploy/whisper/install.sh` 创建的 venv / Hugging Face 模型缓存，
 > 自动语言检测）。下文 Workstream A 的 HTTP sidecar 契约仅作为环境安装/遗留参考保留。
 
 - 日期：2026-12-05
@@ -32,10 +32,10 @@
 
 ### 文件
 
-- `deploy/whisper/transcribe_service.py`
-- `deploy/whisper/install.sh`
-- `deploy/whisper/qidi-whisper.service`
-- `deploy/whisper/README.md`
+- `tools/deploy/whisper/transcribe_service.py`
+- `tools/deploy/whisper/install.sh`
+- `tools/deploy/whisper/qidi-whisper.service`
+- `tools/deploy/whisper/README.md`
 
 ### 契约
 
@@ -134,8 +134,8 @@
 
 ### 文件
 
-- `scripts/acceptance/voice_input_accept.mjs`
-- 必要时 `scripts/acceptance/lib/acp_client.mjs`
+- `tools/acceptance/voice_input_accept.mjs`
+- 必要时 `tools/acceptance/lib/acp_client.mjs`
 
 ### 行为
 
@@ -147,7 +147,7 @@
 
 ### 验收
 
-- [ ] `node scripts/acceptance/voice_input_accept.mjs` PASS。
+- [ ] `node tools/acceptance/voice_input_accept.mjs` PASS。
 - [ ] 真实中文音频端到端转写成功。
 
 ## 6. 共同约束

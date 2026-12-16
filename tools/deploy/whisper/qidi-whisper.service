@@ -5,7 +5,7 @@
 # 替换成真实路径，渲染结果写到 ~/.config/systemd/user/qidi-whisper.service
 #
 # 手工安装：
-#   cd deploy/whisper
+#   cd tools/deploy/whisper
 #   sed -e "s|@VENV_PY@|$HOME/.venvs/qidi-whisper/bin/python|g" \
 #       -e "s|@SERVICE_DIR@|$PWD|g" \
 #       qidi-whisper.service > ~/.config/systemd/user/qidi-whisper.service
