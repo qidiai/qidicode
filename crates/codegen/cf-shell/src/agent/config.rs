@@ -62,10 +62,6 @@ pub const XAI_API_BASE_URL_DEFAULT: &str = "https://api.qidiai.ltd/v1";
 /// `QIDI_ASSET_SERVER_URL` still overrides it; the exact asset host is pending
 /// operator confirmation (no pre-existing qidi asset endpoint in the tree).
 pub const ASSET_SERVER_URL_DEFAULT: &str = "https://assets.qidiai.ltd";
-/// Default endpoint of the **local** Whisper transcription sidecar used for
-/// voice messages (see `deploy/whisper/`). Plain loopback HTTP on purpose:
-/// the sidecar runs on the same machine and audio never leaves it.
-pub const AUDIO_TRANSCRIPTION_URL_DEFAULT: &str = "http://127.0.0.1:18423/transcribe";
 /// One or more environment variable names that may hold a model API key.
 ///
 /// Serde `untagged`: accepts a string or an array in TOML/JSON.
@@ -258,16 +254,6 @@ pub struct EndpointsConfig {
     /// Env: `QIDI_ASSET_SERVER_URL`.
     #[serde(default = "default_asset_server_url")]
     pub asset_server_url: String,
-    /// Endpoint of the local Whisper transcription sidecar that turns
-    /// user-supplied `AudioContent` (`session/prompt` `audio` blocks) into
-    /// text. Env: `QIDI_AUDIO_TRANSCRIPTION_URL`.
-    ///
-    /// Defaults to loopback ([`AUDIO_TRANSCRIPTION_URL_DEFAULT`]); a
-    /// non-loopback value is the operator's explicit choice — no scheme gate,
-    /// because this is a plain local service, not a credential-bearing
-    /// firehose (contrast `internal_otlp_endpoint_scheme_allowed`).
-    #[serde(default = "default_audio_transcription_url")]
-    pub audio_transcription_url: String,
     /// Read by `load_management_api_key_sync()`. Declared for `serde_ignored`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub management_api_key: Option<String>,
@@ -277,13 +263,6 @@ pub struct EndpointsConfig {
 }
 pub(crate) fn default_asset_server_url() -> String {
     std::env::var("QIDI_ASSET_SERVER_URL").unwrap_or_else(|_| ASSET_SERVER_URL_DEFAULT.to_owned())
-}
-/// Env-overridable default for [`EndpointsConfig::audio_transcription_url`].
-/// Blank/whitespace values fall through to the loopback default (same
-/// "empty = not configured" rule as the other endpoint resolvers).
-pub(crate) fn default_audio_transcription_url() -> String {
-    env_string("QIDI_AUDIO_TRANSCRIPTION_URL")
-        .unwrap_or_else(|| AUDIO_TRANSCRIPTION_URL_DEFAULT.to_owned())
 }
 /// A blank or whitespace-only override counts as unset. Single source of truth
 /// for the "empty value = not configured" rule shared by the endpoint resolvers.
@@ -641,7 +620,6 @@ impl Default for EndpointsConfig {
             otel_exporter_otlp_timeout: env_string("OTEL_EXPORTER_OTLP_TIMEOUT")
                 .and_then(|s| s.parse().ok()),
             asset_server_url: default_asset_server_url(),
-            audio_transcription_url: default_audio_transcription_url(),
             management_api_key: None,
             gcs_service_account_key: None,
         }
@@ -6409,6 +6387,8 @@ reasoning_effort = "low"
         // the first assertion.
         let _byok = EnvGuard::unset("OPENAI_API_KEY");
         let _byok2 = EnvGuard::unset("ANTHROPIC_API_KEY");
+        let _byok3 = EnvGuard::unset("CODELY_PROXY_API_KEY");
+        let _byok4 = EnvGuard::unset("MOONSHOT_API_KEY");
         let endpoints = EndpointsConfig::default();
         for (model_id, entry) in default_model_entries(&endpoints) {
             assert!(
@@ -8174,48 +8154,6 @@ reasoning_effort = "low"
             "default model should use enterprise cf_api_base_url"
         );
     }
-    /// Voice-1 Workstream B: the audio transcription endpoint defaults to the
-    /// local Whisper sidecar, honours `QIDI_AUDIO_TRANSCRIPTION_URL`, and lets
-    /// an explicit `[endpoints]` value win over the env default.
-    #[test]
-    #[serial]
-    fn audio_transcription_url_defaults_to_local_sidecar_and_reads_env() {
-        unset_endpoint_env_vars();
-        assert_eq!(
-            EndpointsConfig::default().audio_transcription_url,
-            AUDIO_TRANSCRIPTION_URL_DEFAULT,
-        );
-        assert_eq!(
-            AUDIO_TRANSCRIPTION_URL_DEFAULT, "http://127.0.0.1:18423/transcribe",
-            "the frozen Voice-1 sidecar contract listens here"
-        );
-        unsafe { std::env::set_var("QIDI_AUDIO_TRANSCRIPTION_URL", "http://127.0.0.1:9999/x") };
-        assert_eq!(
-            EndpointsConfig::default().audio_transcription_url,
-            "http://127.0.0.1:9999/x"
-        );
-        // Blank = not configured (same rule as the other endpoint resolvers).
-        unsafe { std::env::set_var("QIDI_AUDIO_TRANSCRIPTION_URL", "  ") };
-        assert_eq!(
-            EndpointsConfig::default().audio_transcription_url,
-            AUDIO_TRANSCRIPTION_URL_DEFAULT
-        );
-        unset_endpoint_env_vars();
-        // `[endpoints]` table wins over the env-derived default.
-        unsafe { std::env::set_var("QIDI_AUDIO_TRANSCRIPTION_URL", "http://127.0.0.1:9999/x") };
-        let from_toml = EndpointsConfig::from_config_value(
-            &toml::from_str(
-                r#"[endpoints]
-                audio_transcription_url = "http://10.0.0.5:18423/transcribe""#,
-            )
-            .unwrap(),
-        );
-        assert_eq!(
-            from_toml.audio_transcription_url,
-            "http://10.0.0.5:18423/transcribe"
-        );
-        unset_endpoint_env_vars();
-    }
     /// Unset every env var that `EndpointsConfig::default()` reads for endpoints,
     /// so the cli-chat-proxy resolver tests below are deterministic regardless of
     /// the ambient environment. Gated behind `#[serial]`.
@@ -8234,7 +8172,6 @@ reasoning_effort = "low"
             "QIDI_INTERNAL_OTLP_TRACES_ENDPOINT",
             "QIDI_INTERNAL_OTLP_HEADERS",
             "QIDI_EXTERNAL_OTEL",
-            "QIDI_AUDIO_TRANSCRIPTION_URL",
         ] {
             unsafe { std::env::remove_var(k) };
         }

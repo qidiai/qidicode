@@ -228,7 +228,7 @@ fn faster_whisper_engine_args_are_exact() {
         engine::FASTER_WHISPER_SCRIPT.into(),
         "--model-dir".into(),
         "models/fw".into(),
-        "--wav".into(),
+        "--audio".into(),
         "in.wav".into(),
         "--language".into(),
         "en".into(),
@@ -417,7 +417,7 @@ async fn faster_whisper_engine_end_to_end_argv_and_env() {
         engine::FASTER_WHISPER_SCRIPT.to_string(),
         "--model-dir".to_string(),
         model_dir.display().to_string(),
-        "--wav".to_string(),
+        "--audio".to_string(),
         wav.display().to_string(),
         "--language".to_string(),
         "zh".to_string(),
@@ -436,6 +436,44 @@ async fn faster_whisper_engine_end_to_end_argv_and_env() {
     assert!(
         out.lines().any(|line| line == "ENV_PYTHONUTF8=1"),
         "faster-whisper child must get PYTHONUTF8=1; output: {out:?}"
+    );
+    std::fs::remove_dir_all(&model_dir).ok();
+}
+
+/// `transcribe_local_file(..., None, ...)` must pass `--language auto` so
+/// faster-whisper auto-detects the language (used by mobile voice messages).
+#[tokio::test]
+async fn transcribe_local_file_without_language_passes_auto() {
+    let model_dir = unique_test_dir("auto");
+    let audio = model_dir.join("clip.mp3");
+    let config = LocalVoiceConfig {
+        engine: LocalSttEngine::FasterWhisper,
+        binary_path: current_exe(),
+        model_dir: model_dir.clone(),
+        timeout_secs: 30,
+        max_capture_secs: 60,
+        threads: 6,
+    };
+    let out = crate::stt::local::transcribe_local_file(&config, None, &audio)
+        .await
+        .expect("fake engine end-to-end run should succeed");
+    let argv = decode_argv(&out);
+    let expected = vec![
+        "-c".to_string(),
+        engine::FASTER_WHISPER_SCRIPT.to_string(),
+        "--model-dir".to_string(),
+        model_dir.display().to_string(),
+        "--audio".to_string(),
+        audio.display().to_string(),
+        "--language".to_string(),
+        "auto".to_string(),
+        "--threads".to_string(),
+        "6".to_string(),
+    ];
+    assert_eq!(
+        argv_after_separator(&argv),
+        expected.as_slice(),
+        "auto-language argv mismatch; full argv: {argv:?}"
     );
     std::fs::remove_dir_all(&model_dir).ok();
 }

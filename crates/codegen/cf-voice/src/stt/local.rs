@@ -8,7 +8,7 @@
 //! Everything below the dispatch function is `audio`-feature gated; a build
 //! without audio returns a clear [`VoiceError::Config`] instead.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[cfg(not(feature = "audio"))]
 use tokio::sync::mpsc;
@@ -53,6 +53,128 @@ pub async fn transcribe_local_wav(
     _wav: &Path,
 ) -> Result<String, VoiceError> {
     Err(VoiceError::Config("audio capture disabled".into()))
+}
+
+/// Transcribe an existing audio file (WAV or any container faster-whisper can
+/// decode) with the configured local engine.
+///
+/// `language = None` requests automatic language detection (`auto`); when
+/// `Some`, only `zh`/`en` are accepted, matching the local-engine contract.
+/// Used by cf-shell for mobile voice-message `AudioContent` blocks as well as
+/// by local file probes.
+#[cfg(feature = "audio")]
+pub async fn transcribe_local_file(
+    config: &LocalVoiceConfig,
+    language: Option<&str>,
+    audio: &Path,
+) -> Result<String, VoiceError> {
+    let language = match language {
+        Some(value) => crate::language::canonicalize_local_stt_language(Some(value))?,
+        None => "auto",
+    };
+    audio_impl::transcribe_wav(config, language, audio).await
+}
+
+/// Without the `audio` feature the local engine is not compiled in at all.
+#[cfg(not(feature = "audio"))]
+pub async fn transcribe_local_file(
+    _config: &LocalVoiceConfig,
+    _language: Option<&str>,
+    _audio: &Path,
+) -> Result<String, VoiceError> {
+    Err(VoiceError::Config("audio capture disabled".into()))
+}
+
+/// Locate an already-downloaded faster-whisper model directory.
+///
+/// Checks, in order:
+/// 1. `QIDI_VOICE_LOCAL_MODEL` (explicit model directory containing `model.bin`)
+/// 2. matching snapshots under the Hugging Face cache
+///    (`~/.cache/huggingface/hub/models--*faster-whisper-small*/snapshots/*`)
+///
+/// Callers use this only as a fallback when `[voice.local].model_dir` is empty;
+/// when nothing is found the embedded script falls back to the model name
+/// `"small"` (which may download from the Hub on first use).
+pub fn find_faster_whisper_model_dir() -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("QIDI_VOICE_LOCAL_MODEL").filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(explicit);
+        if path.join("model.bin").is_file() {
+            return Some(path);
+        }
+    }
+    let hub = std::env::var_os("HF_HUB_CACHE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HF_HOME")
+                .filter(|v| !v.is_empty())
+                .map(|home| PathBuf::from(home).join("hub"))
+        })
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .filter(|v| !v.is_empty())
+                .map(|home| {
+                    PathBuf::from(home)
+                        .join(".cache")
+                        .join("huggingface")
+                        .join("hub")
+                })
+        })?;
+    let entries = std::fs::read_dir(&hub).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("models--") || !name.contains("faster-whisper-small") {
+            continue;
+        }
+        let snapshots = entry.path().join("snapshots");
+        let Ok(snapshots) = std::fs::read_dir(snapshots) else {
+            continue;
+        };
+        for snapshot in snapshots.flatten() {
+            let path = snapshot.path();
+            if path.join("model.bin").is_file() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+/// Standard Python executable locations for the faster-whisper engine.
+///
+/// Returns the first existing interpreter from:
+/// 1. `QIDI_VOICE_LOCAL_PYTHON` (explicit override)
+/// 2. `QIDI_WHISPER_VENV` (`<venv>/bin/python` or `Scripts/python.exe`)
+/// 3. `~/.venvs/qidi-whisper` (the path created by `deploy/whisper/install.sh`)
+///
+/// Callers use this only as a fallback when `[voice.local].binary_path` is
+/// empty; explicit config always wins.
+pub fn find_faster_whisper_python() -> Option<PathBuf> {
+    fn venv_python(venv: &Path) -> PathBuf {
+        if cfg!(windows) {
+            venv.join("Scripts").join("python.exe")
+        } else {
+            venv.join("bin").join("python")
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(explicit) = std::env::var_os("QIDI_VOICE_LOCAL_PYTHON").filter(|v| !v.is_empty()) {
+        candidates.push(PathBuf::from(explicit));
+    }
+    if let Some(venv) = std::env::var_os("QIDI_WHISPER_VENV").filter(|v| !v.is_empty()) {
+        candidates.push(venv_python(&PathBuf::from(venv)));
+    }
+    if let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|v| !v.is_empty())
+    {
+        candidates.push(venv_python(
+            &PathBuf::from(home).join(".venvs").join("qidi-whisper"),
+        ));
+    }
+    candidates.into_iter().find(|path| path.is_file())
 }
 
 #[cfg(feature = "audio")]
@@ -451,44 +573,73 @@ mod audio_impl {
         /// nonzero exit. The broad `except` keeps unexpected failures readable.
         pub(super) const FASTER_WHISPER_SCRIPT: &str = r#"import argparse
 import sys
+import wave
 
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
 
 
+def load_wav_16k_mono(path):
+    import numpy as np
+
+    with wave.open(path, "rb") as wf:
+        channels = wf.getnchannels()
+        width = wf.getsampwidth()
+        rate = wf.getframerate()
+        frames = wf.readframes(wf.getnframes())
+    if width == 1:
+        audio = (np.frombuffer(frames, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+    elif width == 2:
+        audio = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
+    elif width == 4:
+        audio = np.frombuffer(frames, dtype="<i4").astype(np.float32) / 2147483648.0
+    else:
+        raise ValueError("unsupported wav sample width: %d" % width)
+    if channels > 1:
+        audio = audio.reshape(-1, channels).mean(axis=1)
+    if rate != 16000 and len(audio) > 1:
+        duration = len(audio) / float(rate)
+        target_len = max(1, int(round(duration * 16000)))
+        src_x = np.linspace(0.0, duration, num=len(audio), endpoint=False)
+        dst_x = np.linspace(0.0, duration, num=target_len, endpoint=False)
+        audio = np.interp(dst_x, src_x, audio).astype(np.float32)
+    return np.ascontiguousarray(audio, dtype=np.float32)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model-dir", required=True)
-    parser.add_argument("--wav", required=True)
-    parser.add_argument("--language", required=True)
+    parser.add_argument("--model-dir", default="")
+    parser.add_argument("--audio", required=True)
+    parser.add_argument("--language", default="auto")
     parser.add_argument("--threads", type=int, default=6)
     args = parser.parse_args()
 
-    import numpy as np
-    import soundfile as sf
-    from scipy.signal import resample_poly
+    model_ref = args.model_dir.strip() or "small"
+    language = args.language.strip()
+    if language.lower() in ("", "auto"):
+        language = None
 
-    audio, sample_rate = sf.read(args.wav, dtype="float32", always_2d=True)
-    if audio.shape[1] > 1:
-        audio = audio.mean(axis=1)
-    else:
-        audio = audio[:, 0]
-    if sample_rate != 16000:
-        audio = resample_poly(audio, 16000, sample_rate).astype(np.float32)
-    audio = np.ascontiguousarray(audio, dtype=np.float32)
+    audio_input = None
+    try:
+        with open(args.audio, "rb") as fh:
+            header = fh.read(4)
+        if header == b"RIFF":
+            audio_input = load_wav_16k_mono(args.audio)
+    except Exception:
+        audio_input = None
 
     from faster_whisper import WhisperModel
 
     model = WhisperModel(
-        args.model_dir,
+        model_ref,
         device="cpu",
         compute_type="int8",
         cpu_threads=args.threads,
         num_workers=1,
     )
     segments, _info = model.transcribe(
-        audio,
-        language=args.language,
+        audio_input if audio_input is not None else args.audio,
+        language=language,
         beam_size=5,
         vad_filter=False,
         condition_on_previous_text=False,
@@ -590,7 +741,7 @@ if __name__ == "__main__":
                     OsString::from(FASTER_WHISPER_SCRIPT),
                     OsString::from("--model-dir"),
                     model_dir.as_os_str().to_owned(),
-                    OsString::from("--wav"),
+                    OsString::from("--audio"),
                     wav.as_os_str().to_owned(),
                     OsString::from("--language"),
                     OsString::from(language),

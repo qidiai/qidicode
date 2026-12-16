@@ -18,6 +18,7 @@ cf-plugin-marketplace = { path = "../cf-plugin-marketplace" }
 cf-subagent-resolution = { path = "../cf-subagent-resolution" }
 cf-system-power = { path = "../cf-system-power" }
 cf-telemetry= { path = "../cf-telemetry" }
+cf-voice = { path = "../cf-voice" }
 cf-auth= { workspace = true }
 zeroize = "1"
 cf-secrets= { path = "../cf-secrets" }

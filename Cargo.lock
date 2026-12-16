@@ -2754,6 +2754,7 @@ dependencies = [
  "cf-tracing-macros",
  "cf-tty-utils",
  "cf-version",
+ "cf-voice",
  "cf-workspace",
  "chrono",
  "clap",

@@ -1,5 +1,10 @@
 # Voice-1 — 微信式语音输入与电脑端转写
 
+> 2026-12-16 统一说明：Core 的手机语音转写不再依赖 `deploy/whisper` HTTP sidecar，
+> 改为直接调用 `cf-voice` 本地 STT 引擎（`[voice.local]`，默认 faster-whisper；
+> 自动发现 `deploy/whisper/install.sh` 创建的 venv / Hugging Face 模型缓存，
+> 自动语言检测）。下文 Workstream A 的 HTTP sidecar 契约仅作为环境安装/遗留参考保留。
+
 - 日期：2026-12-05
 - 状态：Implemented（Whisper sidecar/Core/手机/验收已完成并通过真实音频端到端测试）
 - 目标：

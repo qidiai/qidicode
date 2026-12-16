@@ -1,5 +1,10 @@
 # QIDI Whisper sidecar（本机语音转写）
 
+> 2026-12-16 起 QIDI Core 的手机语音转写已统一到 `cf-voice` 本地 STT 引擎：
+> `transcribe_service.py` HTTP 服务仅作为遗留/手工调试保留，Core 不再请求
+> `127.0.0.1:18423`。本目录的 venv 与模型缓存仍是默认 faster-whisper 引擎的
+> 自动发现来源（`~/.venvs/qidi-whisper`、HF cache）。
+
 手机端「发语音」发来的音频，由 QIDI Core 转给本机的这个 sidecar 做**本地** Whisper 转写，
 转写结果作为 user prompt 继续会话。规格见 `docs/mobile/voice1-wechat-audio.md` §2（Workstream A）。
 

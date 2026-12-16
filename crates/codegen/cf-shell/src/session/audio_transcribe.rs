@@ -3,17 +3,20 @@
 //! The phone's "发语音" mode sends `session/prompt` content of the form
 //! `[{ "type": "audio", "data": "<base64>", "mimeType": "audio/webm" }]`
 //! (`docs/mobile/voice1-wechat-audio.md`, Workstream B). ACP has no notion of
-//! speech, so the agent transcribes the audio **locally** through the Whisper
-//! sidecar in `deploy/whisper/` and injects the transcript into the user
-//! message as a `<voice_transcript>` envelope.
+//! speech, so the agent transcribes the audio **locally** through the unified
+//! `cf-voice` local STT engine (`[voice.local]` in `config.toml`) and injects
+//! the transcript into the user message as a `<voice_transcript>` envelope.
 //!
-//! This module owns the **pure** pieces:
+//! This module owns the pieces shared with the rest of the shell:
 //!
 //! * [`persist_user_audios`] — write the raw bytes under
 //!   `<session_dir>/assets/` with 0600 permissions (`write_secure_file`), the
 //!   same place user images land, so the turn's bytes are recoverable.
-//! * [`transcribe_audio`] — one `POST {url}` round-trip (raw body, audio MIME)
-//!   with [`AUDIO_TRANSCRIPTION_TIMEOUT`], parsing `{text, language, duration}`.
+//! * [`resolve_audio_voice_config`] — resolve the local STT engine settings
+//!   from `[voice]`/`[voice.local]` (defaulting to faster-whisper when no
+//!   `[voice.local]` table is configured).
+//! * [`transcribe_audio`] — one local engine invocation for a persisted audio
+//!   file (WAV or any container faster-whisper can decode).
 //! * [`render_audio_user_message`] — merge transcripts (in order) into the
 //!   user text; the original text is always preserved.
 //!
@@ -23,7 +26,7 @@
 
 use agent_client_protocol::AudioContent;
 use base64::Engine as _;
-use serde::{Deserialize, Serialize};
+use cf_voice::config::{LocalSttEngine, LocalVoiceConfig};
 use std::path::{Path, PathBuf};
 
 /// Envelope opening tag for the injected transcript block. Single source of
@@ -32,37 +35,9 @@ pub const VOICE_TRANSCRIPT_OPEN: &str = "<voice_transcript>";
 /// Envelope closing tag for the injected transcript block.
 pub const VOICE_TRANSCRIPT_CLOSE: &str = "</voice_transcript>";
 
-/// Hard ceiling on one transcription round-trip.
-///
-/// Sized from measurement, not guesswork: the sidecar runs Whisper `small` on
-/// CPU int8 at roughly **1.5x realtime** (a 3.1 s clip transcribes in
-/// ~4.6–4.9 s on the reference machine), so a full-length 60 s voice message —
-/// the phone's recording cap — needs ~90 s of wall time. 120 s covers that with
-/// headroom for a slower host while still bounding the turn when the service is
-/// down or wedged (a refused connection fails immediately; only a hung request
-/// waits out this deadline).
-pub const AUDIO_TRANSCRIPTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
-
-/// Response body of `POST /transcribe` (frozen contract, Workstream A).
-///
-/// `language` and `duration` are informational — parsed (and logged) so a
-/// change in the sidecar's shape is noticed, but only `text` reaches the
-/// prompt. `text` is **required**: a 200 that omits it is a contract
-/// violation, not a silent "nothing was said" (that is `"text": ""`), so it
-/// surfaces as [`AudioTranscribeError::InvalidResponse`] instead of dropping
-/// the user's audio on the floor.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct TranscribeResponse {
-    /// Recognized speech. Empty string means "silence" — the sidecar's
-    /// well-formed answer for an audio file with no speech in it.
-    pub text: String,
-    /// BCP-47-ish language tag the sidecar detected (e.g. `zh`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub language: Option<String>,
-    /// Audio duration in seconds as reported by the sidecar.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub duration: Option<f64>,
-}
+/// Timeout floor for phone voice-message transcription. Recording is capped at
+/// 60 s and Whisper `small`/int8 runs ~1.5x realtime, so give at least 120 s.
+const PHONE_AUDIO_TIMEOUT_SECS: u64 = 120;
 
 /// One user-supplied audio attachment after it has been persisted to the
 /// session's `assets/` directory.
@@ -70,54 +45,29 @@ pub struct TranscribeResponse {
 pub struct PersistedAudio {
     /// Absolute path on disk (`<session_dir>/assets/audio-<uuid>.<ext>`).
     pub path: PathBuf,
-    /// Raw audio bytes (base64-decoded from the `AudioContent` block). Fed
-    /// straight to the sidecar as the request body.
+    /// Raw audio bytes (base64-decoded from the `AudioContent` block).
+    #[allow(dead_code)]
     pub raw_bytes: Vec<u8>,
-    /// MIME type from the original [`AudioContent`], forwarded as
-    /// `Content-Type`.
+    /// MIME type from the original [`AudioContent`].
+    #[allow(dead_code)]
     pub mime_type: String,
 }
 
-/// Errors surfaced by the transcription round-trip.
-///
-/// All variants are hard failures: the caller turns them into an `acp::Error`
-/// so the turn aborts instead of dropping the audio on the floor.
-#[derive(Debug, thiserror::Error)]
-pub enum AudioTranscribeError {
-    /// The request never produced a response (connection refused, DNS,
-    /// malformed URL, body read failure). Typically "the sidecar is not
-    /// running".
-    #[error("audio transcription request failed: {0}")]
-    Transport(String),
-    /// The sidecar answered with a non-2xx status. `body` is truncated so a
-    /// huge HTML error page cannot flood the model-facing error message.
-    #[error("audio transcription sidecar returned HTTP {status}: {body}")]
-    Http {
-        /// HTTP status code as sent on the wire.
-        status: u16,
-        /// Response body, capped at 512 chars.
-        body: String,
-    },
-    /// The response was not the frozen JSON contract.
-    #[error("audio transcription sidecar returned an invalid response: {0}")]
-    InvalidResponse(String),
-    /// No response within the request deadline.
-    #[error("audio transcription timed out after {0:?}")]
-    Timeout(std::time::Duration),
+/// Resolved local-STT configuration for phone voice messages.
+#[derive(Debug, Clone)]
+pub struct AudioVoiceConfig {
+    /// Unified local engine settings shared with TUI push-to-talk.
+    pub local: LocalVoiceConfig,
+    /// Explicit `[voice].language` (`zh`/`en`), or `None` for auto-detect.
+    pub language: Option<String>,
 }
 
-impl AudioTranscribeError {
-    /// Whether this failure is worth retrying as-is. A timeout or a 5xx may
-    /// succeed later (sidecar warming up / model loading); a 4xx, an invalid
-    /// body, or a transport failure will not.
-    #[cfg(test)]
-    pub fn is_retryable(&self) -> bool {
-        match self {
-            Self::Timeout(_) => true,
-            Self::Http { status, .. } => *status >= 500,
-            Self::Transport(_) | Self::InvalidResponse(_) => false,
-        }
-    }
+/// Errors surfaced by the transcription call.
+#[derive(Debug, thiserror::Error)]
+pub enum AudioTranscribeError {
+    /// The unified local engine failed (config, spawn, timeout, or decode).
+    #[error("audio transcription failed: {0}")]
+    Engine(#[from] cf_voice::VoiceError),
 }
 
 /// Persist a batch of user audio blocks to `<session_dir>/assets/`.
@@ -156,7 +106,7 @@ pub fn persist_user_audios(
 
 /// Map an audio MIME type to a file extension. Codec parameters
 /// (`audio/webm;codecs=opus`) are ignored; unknown types fall back to `bin`
-/// rather than guessing (the sidecar sniffs the container itself).
+/// rather than guessing (the engine sniffs the container itself).
 fn audio_extension(mime: &str) -> &'static str {
     let base = mime
         .split(';')
@@ -177,98 +127,79 @@ fn audio_extension(mime: &str) -> &'static str {
     }
 }
 
-/// Shared HTTP client for the sidecar. Built once: `reqwest::Client` setup is
-/// expensive (TLS stack init) and this endpoint is called at most once per
-/// voice message.
-fn http_client() -> &'static reqwest::Client {
-    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    CLIENT.get_or_init(reqwest::Client::new)
-}
-
-/// Transcribe one audio payload through the local Whisper sidecar.
+/// Resolve `[voice]` / `[voice.local]` for phone voice messages.
 ///
-/// `bytes` is the raw audio (not base64) and `mime_type` becomes the request
-/// `Content-Type`, matching the frozen sidecar contract:
-/// `POST <url>` with a raw body, answering `{"text","language","duration"}`.
-///
-/// Uses [`AUDIO_TRANSCRIPTION_TIMEOUT`] (120 s — ~1.5x realtime Whisper `small`
-/// on CPU, so a 60 s recording fits); the deadline covers the whole round-trip
-/// (connect + upload + model + body read).
-pub async fn transcribe_audio(
-    url: &str,
-    bytes: &[u8],
-    mime_type: &str,
-) -> Result<String, AudioTranscribeError> {
-    let response =
-        transcribe_audio_with_timeout(url, bytes, mime_type, AUDIO_TRANSCRIPTION_TIMEOUT).await?;
-    Ok(response.text.trim().to_owned())
-}
-
-/// [`transcribe_audio`] with an explicit deadline and the raw parsed response.
-///
-/// Split out so tests can exercise the timeout path with a millisecond deadline
-/// instead of waiting out the 120 s production value, and so `language` /
-/// `duration` stay assertable.
-pub async fn transcribe_audio_with_timeout(
-    url: &str,
-    bytes: &[u8],
-    mime_type: &str,
-    timeout: std::time::Duration,
-) -> Result<TranscribeResponse, AudioTranscribeError> {
-    let request = async {
-        let response = http_client()
-            .post(url)
-            .header(reqwest::header::CONTENT_TYPE, mime_type)
-            .body(bytes.to_vec())
-            .send()
-            .await
-            .map_err(|e| AudioTranscribeError::Transport(format!("{e}")))?;
-        let status = response.status().as_u16();
-        let body = response
-            .text()
-            .await
-            .map_err(|e| AudioTranscribeError::Transport(format!("reading response body: {e}")))?;
-        Ok::<(u16, String), AudioTranscribeError>((status, body))
+/// * Present-but-invalid `[voice]` fails closed (returns `Err`), matching the
+///   pager voice gate so we never silently switch to a different engine.
+/// * When `[voice.local]` is absent, phone messages default to the
+///   `faster-whisper` local engine (auto-detecting the `deploy/whisper`
+///   venv Python when `binary_path` is unset; an empty `model_dir` lets the
+///   embedded script use the cached `small` model).
+/// * An explicit `[voice.local]` table is respected as-is; its timeout is
+///   raised to at least 120 s so a full-length recording fits.
+/// * `[voice].language` is honored when explicitly set; absent/`auto` means
+///   automatic language detection.
+pub fn resolve_audio_voice_config(root: Option<&toml::Table>) -> Result<AudioVoiceConfig, String> {
+    let parsed = match root {
+        Some(table) => cf_voice::VoiceConfig::try_from_config_table(table)
+            .map_err(|error| error.to_string())?,
+        None => cf_voice::VoiceConfig::default(),
     };
-    let (status, body) = tokio::time::timeout(timeout, request)
-        .await
-        .map_err(|_| AudioTranscribeError::Timeout(timeout))??;
-    if !(200..300).contains(&status) {
-        return Err(AudioTranscribeError::Http {
-            status,
-            body: truncate_for_message(&body),
-        });
+    let voice_table = root.and_then(|table| table.get("voice"));
+    let local_present = voice_table.and_then(|value| value.get("local")).is_some();
+    let mut local = if local_present {
+        parsed.local
+    } else {
+        LocalVoiceConfig {
+            engine: LocalSttEngine::FasterWhisper,
+            timeout_secs: PHONE_AUDIO_TIMEOUT_SECS,
+            threads: 4,
+            ..LocalVoiceConfig::default()
+        }
+    };
+    if local.engine == LocalSttEngine::FasterWhisper {
+        if local.binary_path.as_os_str().is_empty() {
+            if let Some(python) = cf_voice::stt::local::find_faster_whisper_python() {
+                local.binary_path = python;
+            }
+        }
+        if local.model_dir.as_os_str().is_empty() {
+            if let Some(model_dir) = cf_voice::stt::local::find_faster_whisper_model_dir() {
+                local.model_dir = model_dir;
+            }
+        }
     }
-    let parsed: TranscribeResponse = serde_json::from_str(&body).map_err(|e| {
-        AudioTranscribeError::InvalidResponse(format!("{e}; body={}", truncate_for_message(&body)))
-    })?;
-    tracing::debug!(
-        ?status,
-        language = parsed.language.as_deref().unwrap_or(""),
-        duration = parsed.duration.unwrap_or(0.0),
-        chars = parsed.text.chars().count(),
-        "audio transcription succeeded"
-    );
-    Ok(parsed)
+    if local.timeout_secs < PHONE_AUDIO_TIMEOUT_SECS {
+        local.timeout_secs = PHONE_AUDIO_TIMEOUT_SECS;
+    }
+    let language = voice_table
+        .and_then(|value| value.get("language"))
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"))
+        .map(str::to_owned);
+    Ok(AudioVoiceConfig { local, language })
 }
 
-/// Cap an error payload at 512 chars so a huge upstream body cannot flood the
-/// model-facing error message (and the user's scrollback).
-fn truncate_for_message(body: &str) -> String {
-    const CAP: usize = 512;
-    if body.chars().count() <= CAP {
-        return body.to_owned();
-    }
-    let mut out: String = body.chars().take(CAP).collect();
-    out.push('…');
-    out
+/// Transcribe one persisted audio file through the unified local STT engine.
+pub async fn transcribe_audio(
+    config: &AudioVoiceConfig,
+    path: &Path,
+) -> Result<String, AudioTranscribeError> {
+    let text = cf_voice::stt::local::transcribe_local_file(
+        &config.local,
+        config.language.as_deref(),
+        path,
+    )
+    .await?;
+    Ok(text.trim().to_owned())
 }
 
 /// Strip any literal envelope tags out of a transcript.
 ///
-/// The transcript is model output from the sidecar, i.e. untrusted text: a
-/// hallucinated `</voice_transcript>` would otherwise close the envelope early
-/// and let the rest of the "transcript" pose as prompt scaffolding.
+/// The transcript is model output, i.e. untrusted text: a hallucinated
+/// `</voice_transcript>` would otherwise close the envelope early and let the
+/// rest of the "transcript" pose as prompt scaffolding.
 fn scrub_for_envelope(text: &str) -> String {
     text.replace(VOICE_TRANSCRIPT_OPEN, "")
         .replace(VOICE_TRANSCRIPT_CLOSE, "")
@@ -316,55 +247,7 @@ pub fn render_audio_user_message(transcripts: &[String], original_text: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::Router;
-    use axum::extract::State;
-    use axum::http::{HeaderMap, StatusCode, header};
-    use axum::routing::post;
-    use serde_json::json;
-    use std::sync::{Arc, Mutex};
-    use tokio::sync::oneshot;
-
-    /// One request as the mock sidecar observed it.
-    #[derive(Debug, Clone)]
-    struct Seen {
-        content_type: Option<String>,
-        body: Vec<u8>,
-    }
-
-    /// Bind an axum app on an ephemeral port and return `(url, shutdown_tx)`.
-    async fn serve(app: Router) -> (String, oneshot::Sender<()>) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let (tx, rx) = oneshot::channel::<()>();
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, app)
-                .with_graceful_shutdown(async {
-                    let _ = rx.await;
-                })
-                .await;
-        });
-        (format!("http://{addr}/transcribe"), tx)
-    }
-
-    /// Record the request and answer with a fixed `(status, json body)`.
-    async fn record(
-        State(seen): State<Arc<Mutex<Vec<Seen>>>>,
-        headers: HeaderMap,
-        body: axum::body::Bytes,
-    ) -> (StatusCode, [(header::HeaderName, &'static str); 1], String) {
-        seen.lock().unwrap().push(Seen {
-            content_type: headers
-                .get(header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned),
-            body: body.to_vec(),
-        });
-        (
-            StatusCode::OK,
-            [(header::CONTENT_TYPE, "application/json")],
-            json!({ "text": "语音输入测试", "language": "zh", "duration": 1.23 }).to_string(),
-        )
-    }
+    use std::path::PathBuf;
 
     fn b64(bytes: &[u8]) -> String {
         base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -374,176 +257,121 @@ mod tests {
         AudioContent::new(data, mime)
     }
 
-    /// Success path: raw bytes + audio MIME go out, `text` (and the
-    /// informational `language`/`duration`) come back.
-    #[tokio::test]
-    async fn transcribe_audio_posts_raw_bytes_and_parses_text() {
-        let seen: Arc<Mutex<Vec<Seen>>> = Arc::new(Mutex::new(Vec::new()));
-        let app = Router::new()
-            .route("/transcribe", post(record))
-            .with_state(seen.clone());
-        let (url, shutdown) = serve(app).await;
-        let audio_bytes: Vec<u8> = vec![0x1a, 0x45, 0xdf, 0xa3, 0x00, 0xff];
-        let out = transcribe_audio(&url, &audio_bytes, "audio/webm;codecs=opus")
-            .await
-            .expect("sidecar mock succeeds");
-        assert_eq!(out, "语音输入测试");
-        let detail = transcribe_audio_with_timeout(
-            &url,
-            &audio_bytes,
-            "audio/webm",
-            std::time::Duration::from_secs(5),
-        )
-        .await
-        .expect("sidecar mock succeeds");
-        assert_eq!(detail.language.as_deref(), Some("zh"));
-        assert_eq!(detail.duration, Some(1.23));
-        let requests = seen.lock().unwrap().clone();
-        assert_eq!(requests.len(), 2);
-        assert_eq!(
-            requests[0].content_type.as_deref(),
-            Some("audio/webm;codecs=opus"),
-            "the audio MIME type is forwarded verbatim as Content-Type"
-        );
-        assert_eq!(
-            requests[0].body, audio_bytes,
-            "the request body is the raw audio, not base64"
-        );
-        let _ = shutdown.send(());
-    }
-
-    /// Several voice messages are transcribed in order and merged into one
-    /// numbered envelope.
-    #[tokio::test]
-    async fn multiple_audios_are_transcribed_in_order_and_merged() {
-        async fn echo_body(body: axum::body::Bytes) -> String {
-            // The mock speaks back whatever marker the body carried.
-            let marker = String::from_utf8_lossy(&body).to_string();
-            json!({ "text": format!("heard {marker}"), "language": "zh", "duration": 2.0 })
-                .to_string()
-        }
-        let app = Router::new().route("/transcribe", post(echo_body));
-        let (url, shutdown) = serve(app).await;
-        let mut transcripts = Vec::new();
-        for marker in ["first-clip", "second-clip"] {
-            transcripts.push(
-                transcribe_audio(&url, marker.as_bytes(), "audio/webm")
-                    .await
-                    .expect("mock succeeds"),
-            );
-        }
-        assert_eq!(transcripts, vec!["heard first-clip", "heard second-clip"]);
-        let rendered = render_audio_user_message(&transcripts, "顺便看下 PR");
-        assert_eq!(
-            rendered,
-            format!(
-                "{VOICE_TRANSCRIPT_OPEN}\nVoice message 1: heard first-clip\nVoice message 2: heard second-clip\n{VOICE_TRANSCRIPT_CLOSE}\n\n顺便看下 PR"
-            ),
-            "multiple clips keep recording order and stay distinguishable"
-        );
-        let _ = shutdown.send(());
-    }
-
-    /// The production deadline is a measured value, not a guess: Whisper
-    /// `small`/int8 runs ~1.5x realtime, so transcribing the phone's 60 s
-    /// recording cap needs ~90 s of wall time. Pinned here so a future
-    /// "that looks too long" edit has to confront the measurement.
     #[test]
-    fn production_timeout_covers_a_full_length_recording() {
+    fn resolve_defaults_to_faster_whisper_with_auto_language_and_120s_timeout() {
+        let resolved = resolve_audio_voice_config(None).expect("defaults resolve");
+        assert_eq!(resolved.local.engine, LocalSttEngine::FasterWhisper);
+        assert_eq!(resolved.language, None);
+        assert!(
+            resolved.local.timeout_secs >= PHONE_AUDIO_TIMEOUT_SECS,
+            "phone recording cap needs >= 120s timeout"
+        );
+    }
+
+    #[test]
+    fn resolve_honors_explicit_voice_local_and_language() {
+        let table: toml::Table = toml::from_str(
+            r#"
+            [voice]
+            backend = "local"
+            language = "zh"
+
+            [voice.local]
+            engine = "whisper-cpp"
+            binary_path = "/tmp/whisper-cli"
+            model_dir = "/tmp/whisper-models"
+            threads = 2
+            timeout_secs = 45
+            "#,
+        )
+        .unwrap();
+        let resolved = resolve_audio_voice_config(Some(&table)).expect("explicit config resolves");
+        assert_eq!(resolved.local.engine, LocalSttEngine::WhisperCpp);
         assert_eq!(
-            AUDIO_TRANSCRIPTION_TIMEOUT,
-            std::time::Duration::from_secs(120)
+            resolved.local.binary_path,
+            PathBuf::from("/tmp/whisper-cli")
+        );
+        assert_eq!(resolved.local.threads, 2);
+        assert_eq!(
+            resolved.local.timeout_secs, PHONE_AUDIO_TIMEOUT_SECS,
+            "phone timeout is raised to the 120s floor"
+        );
+        assert_eq!(resolved.language.as_deref(), Some("zh"));
+    }
+
+    #[test]
+    fn resolve_treats_auto_language_as_auto_detect() {
+        let table: toml::Table = toml::from_str(
+            r#"
+            [voice]
+            backend = "local"
+            language = "auto"
+            "#,
+        )
+        .unwrap();
+        let resolved = resolve_audio_voice_config(Some(&table)).expect("auto resolves");
+        assert_eq!(resolved.language, None);
+        assert_eq!(resolved.local.engine, LocalSttEngine::FasterWhisper);
+    }
+
+    #[test]
+    fn resolve_rejects_malformed_voice_table() {
+        let table: toml::Table = toml::from_str(
+            r#"
+            [voice]
+            backend = "local-offline"
+            "#,
+        )
+        .unwrap();
+        let err = resolve_audio_voice_config(Some(&table)).expect_err("invalid voice fails closed");
+        assert!(err.contains("invalid [voice] config"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn transcribe_audio_missing_engine_binary_is_engine_error() {
+        let config = AudioVoiceConfig {
+            local: LocalVoiceConfig {
+                engine: LocalSttEngine::FasterWhisper,
+                binary_path: PathBuf::from("/definitely/missing/python-bin"),
+                timeout_secs: 120,
+                ..LocalVoiceConfig::default()
+            },
+            language: None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("clip.wav");
+        std::fs::write(&wav, b"RIFF0000WAVE").unwrap();
+        let err = transcribe_audio(&config, &wav)
+            .await
+            .expect_err("missing engine binary must fail");
+        assert!(
+            matches!(err, AudioTranscribeError::Engine(_)),
+            "got {err:?}"
         );
         assert!(
-            AUDIO_TRANSCRIPTION_TIMEOUT >= std::time::Duration::from_secs(90),
-            "a 60s recording at 1.5x realtime needs at least 90s"
+            err.to_string().contains("not accessible"),
+            "error must name the bad binary: {err}"
         );
     }
 
-    /// A hung sidecar must fail with `Timeout`, not wedge the turn.
     #[tokio::test]
-    async fn transcribe_audio_times_out() {
-        async fn slow() -> String {
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            json!({ "text": "too late" }).to_string()
-        }
-        let app = Router::new().route("/transcribe", post(slow));
-        let (url, shutdown) = serve(app).await;
-        let err = transcribe_audio_with_timeout(
-            &url,
-            b"audio",
-            "audio/webm",
-            std::time::Duration::from_millis(120),
-        )
-        .await
-        .expect_err("a 5s sidecar must not outlive a 120ms deadline");
-        match err {
-            AudioTranscribeError::Timeout(d) => {
-                assert_eq!(d, std::time::Duration::from_millis(120))
-            }
-            other => panic!("expected Timeout, got {other:?}"),
-        }
-        assert!(err.is_retryable(), "a timeout is worth retrying");
-        let _ = shutdown.send(());
-    }
-
-    /// HTTP 500 from the sidecar is a hard error carrying the status, never an
-    /// empty transcript.
-    #[tokio::test]
-    async fn transcribe_audio_http_500_is_an_error() {
-        async fn boom() -> (StatusCode, String) {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({ "error": "whisper model not loaded" }).to_string(),
-            )
-        }
-        let app = Router::new().route("/transcribe", post(boom));
-        let (url, shutdown) = serve(app).await;
-        let err = transcribe_audio(&url, b"audio", "audio/webm")
+    async fn transcribe_audio_rejects_unsupported_language() {
+        let config = AudioVoiceConfig {
+            local: LocalVoiceConfig::default(),
+            language: Some("ja".to_string()),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("clip.wav");
+        std::fs::write(&wav, b"RIFF0000WAVE").unwrap();
+        let err = transcribe_audio(&config, &wav)
             .await
-            .expect_err("HTTP 500 must not degrade into an empty transcript");
-        match &err {
-            AudioTranscribeError::Http { status, body } => {
-                assert_eq!(*status, 500);
-                assert!(
-                    body.contains("whisper model not loaded"),
-                    "the sidecar's message must survive for the operator: {body}"
-                );
-            }
-            other => panic!("expected Http, got {other:?}"),
-        }
-        assert!(err.is_retryable(), "5xx is worth retrying");
-        let _ = shutdown.send(());
+            .expect_err("unsupported local language must fail");
+        assert!(
+            err.to_string().contains("local voice STT supports only"),
+            "got: {err}"
+        );
     }
 
-    /// Silence: the sidecar answers `text: ""`; rendering keeps the typed text
-    /// and emits no empty envelope.
-    #[tokio::test]
-    async fn empty_transcript_keeps_original_text_without_envelope() {
-        async fn silent() -> String {
-            json!({ "text": "   ", "language": "zh", "duration": 0.4 }).to_string()
-        }
-        let app = Router::new().route("/transcribe", post(silent));
-        let (url, shutdown) = serve(app).await;
-        let text = transcribe_audio(&url, b"audio", "audio/webm")
-            .await
-            .expect("an empty transcript is a well-formed answer");
-        assert_eq!(text, "");
-        assert_eq!(
-            render_audio_user_message(&[text.clone()], "帮我跑下测试"),
-            "帮我跑下测试",
-            "no envelope when nothing was recognized"
-        );
-        assert_eq!(
-            render_audio_user_message(&[text], ""),
-            "",
-            "empty transcript + empty text stays empty (caller decides it is an error)"
-        );
-        let _ = shutdown.send(());
-    }
-
-    /// The original text is preserved after the envelope, and a transcript that
-    /// tries to close the envelope early is neutralized.
     #[test]
     fn render_keeps_original_text_and_scrubs_envelope_tags() {
         let rendered = render_audio_user_message(&["打开 README".to_string()], "然后总结一下");
@@ -563,7 +391,29 @@ mod tests {
         );
     }
 
-    /// Voice bytes land in `<session_dir>/assets/`, mode 0600, undamaged.
+    #[test]
+    fn multiple_transcripts_keep_order_and_are_numbered() {
+        let rendered = render_audio_user_message(
+            &["first-clip".to_string(), "second-clip".to_string()],
+            "顺便看下 PR",
+        );
+        assert_eq!(
+            rendered,
+            format!(
+                "{VOICE_TRANSCRIPT_OPEN}\nVoice message 1: first-clip\nVoice message 2: second-clip\n{VOICE_TRANSCRIPT_CLOSE}\n\n顺便看下 PR"
+            )
+        );
+    }
+
+    #[test]
+    fn empty_transcript_keeps_original_text_without_envelope() {
+        assert_eq!(
+            render_audio_user_message(&["   ".to_string()], "帮我跑下测试"),
+            "帮我跑下测试"
+        );
+        assert_eq!(render_audio_user_message(&["".to_string()], ""), "");
+    }
+
     #[test]
     fn persist_user_audios_writes_0600_assets() {
         let dir = tempfile::tempdir().unwrap();
@@ -595,7 +445,6 @@ mod tests {
         );
     }
 
-    /// A base64 payload that does not decode is an error, not a silent skip.
     #[test]
     fn persist_user_audios_rejects_invalid_base64() {
         let dir = tempfile::tempdir().unwrap();
@@ -603,51 +452,5 @@ mod tests {
             .expect_err("invalid base64 must fail");
         assert_eq!(err.kind(), std::io::ErrorKind::Other);
         assert!(err.to_string().contains("base64 decode"));
-    }
-
-    /// A 200 that is not the frozen JSON contract (missing `text`) must be an
-    /// error: reading it as "the user said nothing" would drop their audio.
-    #[tokio::test]
-    async fn transcribe_audio_missing_text_is_invalid_response() {
-        async fn no_text() -> String {
-            json!({ "detail": "model not ready" }).to_string()
-        }
-        let app = Router::new().route("/transcribe", post(no_text));
-        let (url, shutdown) = serve(app).await;
-        let err = transcribe_audio(&url, b"audio", "audio/webm")
-            .await
-            .expect_err("a body without `text` is not a transcript");
-        assert!(
-            matches!(err, AudioTranscribeError::InvalidResponse(_)),
-            "expected InvalidResponse, got {err:?}"
-        );
-        assert!(!err.is_retryable(), "same bytes would fail the same way");
-        let _ = shutdown.send(());
-    }
-
-    /// An unreachable sidecar (port closed) is a `Transport` error, i.e. the
-    /// "sidecar is not installed" case the acceptance criteria call for.
-    #[tokio::test]
-    async fn transcribe_audio_unreachable_sidecar_is_transport_error() {
-        // Bind then drop: the port is free again, so connect is refused.
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        drop(listener);
-        let err = transcribe_audio_with_timeout(
-            &format!("http://{addr}/transcribe"),
-            b"audio",
-            "audio/webm",
-            std::time::Duration::from_secs(2),
-        )
-        .await
-        .expect_err("no listener = no transcript");
-        assert!(
-            matches!(err, AudioTranscribeError::Transport(_)),
-            "expected Transport, got {err:?}"
-        );
-        assert!(
-            !err.is_retryable(),
-            "a refused connection means the sidecar is not installed — retrying is futile"
-        );
     }
 }

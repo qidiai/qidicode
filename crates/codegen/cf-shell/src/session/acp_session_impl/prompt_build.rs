@@ -751,9 +751,9 @@ impl SessionActor {
     /// (same product rule as images -- we never silently drop user content).
     ///
     /// The audio bytes are persisted to `<session_dir>/assets/` first (0600),
-    /// then POSTed one at a time, in recording order, to the local Whisper
-    /// sidecar at `endpoints.audio_transcription_url`
-    /// (`QIDI_AUDIO_TRANSCRIPTION_URL`, default `http://127.0.0.1:18423/transcribe`).
+    /// then transcribed one at a time, in recording order, through the unified
+    /// `cf-voice` local STT engine (`[voice]` / `[voice.local]` in config.toml;
+    /// defaults to faster-whisper when no local table is configured).
     pub(super) async fn transcribe_user_audio(
         &self,
         original_user_message: String,
@@ -768,19 +768,29 @@ impl SessionActor {
             acp::Error::internal_error()
                 .data(format!("failed to save user audio to assets dir: {e}"))
         })?;
-        let url = self.models_manager.endpoints().audio_transcription_url;
+        let raw_config = crate::config::load_effective_config().ok();
+        let voice_config =
+            at::resolve_audio_voice_config(raw_config.as_ref().and_then(|v| v.as_table()))
+                .map_err(|e| {
+                    acp::Error::internal_error().data(format!(
+                        "invalid [voice] config for audio transcription: {e}"
+                    ))
+                })?;
         tracing::info!(
-            session_id = % self.session_info.id, count = persisted.len(), %url,
-            "transcribing user audio via local whisper sidecar",
+            session_id = % self.session_info.id,
+            count = persisted.len(),
+            engine = ?voice_config.local.engine,
+            language = voice_config.language.as_deref().unwrap_or("auto"),
+            "transcribing user audio via unified local STT engine",
         );
         let mut transcripts: Vec<String> = Vec::with_capacity(persisted.len());
         for (i, p) in persisted.iter().enumerate() {
-            let text = at::transcribe_audio(&url, &p.raw_bytes, &p.mime_type)
+            let text = at::transcribe_audio(&voice_config, &p.path)
                 .await
                 .map_err(|e| {
                     acp::Error::internal_error().data(format!(
                         "audio transcription failed for voice message {} ({}): {e}. \
-Is the local whisper sidecar running at {url}? See deploy/whisper/README.md.",
+Configure [voice.local] in config.toml (or run `bash deploy/whisper/install.sh` for the faster-whisper environment).",
                         i + 1,
                         p.path.display(),
                     ))
