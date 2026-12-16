@@ -19,7 +19,9 @@
 | T-04 用户文档 | `fac58097` | 9 个 onboarding 文档，注册 docs.rs |
 | T-05 Issue 表单 | `0116adb6` | 三个 Issue Forms + SECURITY 链接修复 |
 | T-06 6.2 遥测 | `ad18799d` | `qidi telemetry status|on|off` + 09-privacy |
-| T-06 6.5 红测试登记 | `c2582c93` | 13 项带原因 ignore（terminal 10 + bash 3） |
+| T-06 6.5 红测试登记 | `c2582c93` + `19179e90` | 14 项带原因 ignore（terminal 10 + bash 3 + cf-shell `test_kill_reaps_process_tree` 1；新增 `CI-TEST-DEBT-03`） |
+| T-06 6.4 macOS 定向测试 | `67bef5b8` + `c84950d7` + `69aeeebe` | `macos-build` 增 `cf-tools symbols` 25 项×3、`cf-shell doctor` 8 项×3；修 macOS 测试编译的 Windows shell 调用；job 超时 90 分钟 |
+| T-06 6.3 CI 棘轮 | `cfc77f0d` + `605f8595` + `2743bc26` | `tools/ci-ratchet/{check.sh,collect.sh,normalize.py,README.md}` + 首版基线（fmt 1706 / clippy 1049 / deny 155）；`ci-ratchet` job 固定工具链且不挂 cargo cache |
 
 v0.2.0 tag：`148cfe6d`；GitHub Release 已发布（Windows/macOS/Linux + `.sig` + `SHA256SUMS`）。
 
@@ -30,6 +32,8 @@ v0.2.0 tag：`148cfe6d`；GitHub Release 已发布（Windows/macOS/Linux + `.sig
 - `cf-shell doctor` 8/0；`cf-pager telemetry_cmd` 7/0；`cf-pager docs` 19/0
 - T-06 6.5：terminal 37/0/17 ignored；bash 2/0/3 ignored
 - AGENTS §12 已回写 14 项预期 skip 基线（新增 `CI-TEST-DEBT-03`: cf-shell `test_kill_reaps_process_tree`，GitHub Windows WMI/CIM 变慢/挂起）
+- T-06 6.4：GitHub CI run `49712633548`（commit `69aeeebe`）全绿；`macos-build` 成功跑完 symbols 25 项×3 与 doctor 8 项×3（此前 run `49702463330` 60 分钟超时卡在 doctor 编译，由 `69aeeebe` 放宽到 90 分钟）
+- T-06 6.3：基线由 `ci-ratchet` job run `49714547877`（fmt/clippy/deny 采集）与 run `49716231733`（全量 clippy 1049 项）的 artifact 生成；`check.sh` 对当前清单 exit 0、注入一条新 clippy warning 后 exit 1（打印 `+ clippy|...`），单次比对约 0.8 秒
 - release YAML 解析通过；`cargo metadata` 0.2.0；OpenSSL 签名 64 字节
 - GitHub secret `QIDI_UPDATE_SIGNING_KEY` 已设置（2026-12-15T11:20:23Z）
 - C 盘曾清理至约 60.79GB 可用；无关脏文件未提交
@@ -38,7 +42,7 @@ v0.2.0 tag：`148cfe6d`；GitHub Release 已发布（Windows/macOS/Linux + `.sig
 
 1. 真实客户端安装 `v0.2.0`、SHA256/`.sig` 本地校验和 `qidi update` 升级/回滚未跑（本机 GitHub 下载带宽过低；Gitee/CNB/GitCode 发布资产镜像未做）。
 2. Unix-only 安装 blitz 与真实企业 `/deployment/config` 端到端未跑。
-3. T-06 剩余：6.1 onboarding、6.3 CI 棘轮（fmt/clippy/deny）、6.4 macOS 定向测试（本地过滤确认，待 CI）、6.6 仅需复核安装脚本迁移。
+3. T-06 剩余：6.1 onboarding、6.6 仅需复核安装脚本迁移；6.3 CI 棘轮首版基线随本次提交待 CI 复验全绿。
 4. GitCode `master` 是独立历史（`89c8ec27`），未同步；Gitee/CNB/GitHub main 已同步到最新提交。
 5. 当前本机 `target/release/qidi.exe` 仍是旧构建 `0.1.220-alpha.4`；GitHub 上是 0.2.0。
 
@@ -53,5 +57,5 @@ v0.2.0 tag：`148cfe6d`；GitHub Release 已发布（Windows/macOS/Linux + `.sig
 
 1. 用浏览器/镜像下载 v0.2.0 Windows 资产，做安装、SHA256、Ed25519、升级/回滚 E2E。
 2. 跑 Ubuntu CI/WSL 的 install blitz 与真实企业配置。
-3. 完成 T-06 6.4（macOS CI 实跑）、6.1（onboarding）、6.3（CI 棘轮）。
+3. 完成 T-06 6.1（onboarding）与 6.6 安装脚本迁移复核；确认 6.3 `ci-ratchet` job 全绿。
 4. 同步 GitCode（先决定合并/覆盖其独立历史）。
