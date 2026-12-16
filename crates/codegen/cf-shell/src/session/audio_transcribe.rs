@@ -332,7 +332,11 @@ mod tests {
         let config = AudioVoiceConfig {
             local: LocalVoiceConfig {
                 engine: LocalSttEngine::FasterWhisper,
-                binary_path: PathBuf::from("/definitely/missing/python-bin"),
+                binary_path: if cfg!(windows) {
+                    PathBuf::from(r"C:\qidi-missing-python-does-not-exist.exe")
+                } else {
+                    PathBuf::from("/definitely/missing/python-bin")
+                },
                 timeout_secs: 120,
                 ..LocalVoiceConfig::default()
             },
