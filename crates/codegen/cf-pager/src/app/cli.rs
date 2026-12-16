@@ -1651,6 +1651,7 @@ mod tests {
             .expect("missing --cwd must still yield Some");
         assert!(resolved.is_absolute(), "got non-absolute {resolved:?}");
         assert!(resolved.ends_with(&missing), "got {resolved:?}");
+    }
 
     #[test]
     fn serve_attach_flag_parses_and_defaults_off() {
