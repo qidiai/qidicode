@@ -282,7 +282,11 @@ jobs:
     # integration tests are the known macOS flake risk (same class as the
     # Windows CI triage), and are out of scope for a build gate.
     runs-on: macos-15
-    timeout-minutes: 60
+    # The release build alone takes ~28 min on the free macOS runner; the
+    # focused cf-tools/cf-shell test targets add another ~20 min of cold
+    # compilation. 60 min timed out mid-compile (run 49702463330), so leave
+    # headroom for the test builds plus cache save.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
