@@ -67,10 +67,12 @@ fi
 "$PYTHON" "$SCRIPT_DIR/normalize.py" fmt "$RAW_DIR/fmt.raw" "$REPO_ROOT" "$ROOT_M" \
   > "$OUT_DIR/fmt.txt" || exit 2
 
-# 2) clippy — 与 advisory 步骤同参数，额外输出 JSON 供结构化解析。
+# 2) clippy — 故意不带 `-D warnings`：否则第一个 crate 的 warning 变 error 后
+#    cargo 会停止编译依赖它的 crate（实测 cf-tool-types 的两个 warn 掩盖了
+#    整个 workspace 其余 clippy 债务），棘轮基线必须拿到全量清单。
 (
   cd "$REPO_ROOT" || exit 2
-  cargo clippy --workspace --locked --message-format=json -- -D warnings
+  cargo clippy --workspace --locked --message-format=json
 ) > "$RAW_DIR/clippy.raw" 2> "$RAW_DIR/clippy.err"
 CLIPPY_RC=$?
 if [ "$CLIPPY_RC" -ne 0 ] && [ "$CLIPPY_RC" -ne 101 ]; then

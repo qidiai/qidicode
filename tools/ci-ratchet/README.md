@@ -18,6 +18,10 @@
 
 基线指纹刻意不含行号与工作区绝对路径，避免无关改动导致基线漂移。
 
+`collect.sh` 采集 clippy 时故意**不带** `-D warnings`：否则首个 crate 的 warning
+变成 error 后 cargo 会停止编译依赖它的 crate，实测会被前两个 warning 掩盖掉整个
+workspace 其余债务。原 advisory 步骤仍保持 `cargo clippy --workspace -- -D warnings`。
+
 ## 本地自检
 
 ```bash
