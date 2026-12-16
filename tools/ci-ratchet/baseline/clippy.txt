@@ -1,0 +1,1049 @@
+clippy|clippy::chunks_exact_to_as_chunks|crates/codegen/cf-pager-render/src/gboom/engine.rs|using `chunks_exact_mut` with a constant chunk size
+clippy|clippy::chunks_exact_to_as_chunks|crates/codegen/cf-pager-render/src/gboom/engine.rs|using `chunks_exact_mut` with a constant chunk size
+clippy|clippy::chunks_exact_to_as_chunks|crates/codegen/cf-pager-render/src/gboom/engine.rs|using `chunks_exact_mut` with a constant chunk size
+clippy|clippy::chunks_exact_to_as_chunks|crates/codegen/cf-pager-render/src/gboom/engine.rs|using `chunks_exact_mut` with a constant chunk size
+clippy|clippy::collapsible_if|crates/codegen/cf-memory/src/storage.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-pager-bin/src/main.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-pager/src/app/acp_handler/session_notification.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-pager/src/app/agent_view/panes.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-pager/src/app/agent_view/session.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-pager/src/app/mouse.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-pager/src/slash/commands/evolution.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-shell/src/agent/config.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-shell/src/agent/subagent/handle_request.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-shell/src/doctor.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-shell/src/doctor.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-shell/src/doctor.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-shell/src/doctor.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-shell/src/doctor.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-shell/src/doctor.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-shell/src/leader/lock.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-shell/src/session/acp_session_impl/spawn.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-tools/src/implementations/search_tool/mod.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-tools/src/implementations/symbols/infer.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/codegen/cf-workspace/src/handle.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/common/cf-computer-hub-mcp-adapter/src/bridge.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/common/cf-computer-hub-mcp-adapter/src/bridge.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_if|crates/common/cf-computer-hub-mcp-adapter/src/bridge.rs|this `if` statement can be collapsed
+clippy|clippy::collapsible_match|crates/codegen/cf-chat-state/src/compaction_utils.rs|this `if` can be collapsed into the outer `match`
+clippy|clippy::collapsible_match|crates/codegen/cf-pager/src/app/agent_view/mod.rs|this `if` can be collapsed into the outer `match`
+clippy|clippy::collapsible_match|crates/codegen/cf-pager/src/app/dispatch/notes.rs|this `if` can be collapsed into the outer `match`
+clippy|clippy::collapsible_match|crates/codegen/cf-pager/src/bin/scrollback_search_playground.rs|this `if` can be collapsed into the outer `match`
+clippy|clippy::collapsible_match|crates/codegen/cf-sampling-types/src/conversation.rs|this `if` can be collapsed into the outer `match`
+clippy|clippy::collapsible_match|crates/codegen/cf-shell/src/session/acp_session_impl/tool_calls.rs|this `if` can be collapsed into the outer `match`
+clippy|clippy::collapsible_match|crates/codegen/cf-shell/src/trace_classifier/mod.rs|this `if` can be collapsed into the outer `match`
+clippy|clippy::collapsible_match|crates/codegen/cf-workspace/src/permission/resolution.rs|this `if` can be collapsed into the outer `match`
+clippy|clippy::disallowed_methods|crates/codegen/cf-voice/src/stt/local.rs|use of a disallowed method `std::fs::canonicalize`
+clippy|clippy::doc_lazy_continuation|crates/codegen/cf-pager/src/app/mod.rs|doc quote line without `>` marker
+clippy|clippy::doc_lazy_continuation|crates/codegen/cf-pager/src/app/mod.rs|doc quote line without `>` marker
+clippy|clippy::double_ended_iterator_last|crates/codegen/cf-shell/src/session/acp_session_impl/cost_events_progress.rs|called `Iterator::last` on a `DoubleEndedIterator`; this will needlessly iterate the entire iterator
+clippy|clippy::duplicated_attributes|crates/codegen/cf-pager/src/app/agent_view/render.rs|duplicated attribute
+clippy|clippy::duplicated_attributes|crates/codegen/cf-tools/src/types/tool.rs|duplicated attribute
+clippy|clippy::duplicated_attributes|crates/codegen/cf-tools/src/types/tool.rs|duplicated attribute
+clippy|clippy::duplicated_attributes|crates/codegen/cf-tools/src/types/tool.rs|duplicated attribute
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-config/src/lib.rs|empty line after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty line after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty line after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty line after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty line after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty line after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty line after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty line after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty line after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty line after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty line after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty lines after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty lines after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty lines after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty lines after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty lines after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty lines after doc comment
+clippy|clippy::empty_line_after_doc_comments|crates/codegen/cf-shell/src/agent/auth_method.rs|empty lines after doc comment
+clippy|clippy::empty_line_after_outer_attr|crates/codegen/cf-pager-render/src/terminal/probe.rs|empty line after outer attribute
+clippy|clippy::expect_used|crates/codegen/cf-acp-lib/src/stdin_reader.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-agent/src/config.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-agent/src/config.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-agent/src/config.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-agent/src/config.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-agent/src/config.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-agent/src/config.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-agent/src/config.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-agent/src/prompt/template.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-agent/src/prompt/user_message.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-chat-state/src/actor/reasoning_summary.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-chat-state/src/actor/reasoning_summary.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-chat-state/src/actor/reasoning_summary.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-chat-state/src/actor/reasoning_summary.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-chat-state/src/compaction_utils.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/bin/bench_index.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/index_manager.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/index_manager.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/index_manager.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/index_manager.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/index_manager.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/index_manager.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/index_manager.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/index_manager.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/index_manager.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/index_manager.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/index_manager.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/index_manager.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/index_manager.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-codebase-graph/src/manager/builder.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-fast-worktree/src/db/mod.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-file-utils/src/queue.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-file-utils/src/queue.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-http/src/lib.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-http/src/lib.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-http/src/lib.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-http/src/lib.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-http/src/lib.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-http/src/lib.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-mcp/src/servers.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-models/src/lib.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-sampler/src/rate_limiter.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-sampler/src/rate_limiter.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-secrets/src/sanitizer.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shared/src/clipboard.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shared/src/clipboard.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shared/src/clipboard.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shared/src/clipboard.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shared/src/placeholder_images.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shared/src/placeholder_images.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shared/src/placeholder_images.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/auth_method.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/config.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/config.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/config.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/config.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/config.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/handlers/session.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/handlers/session.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/handlers/session.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/handlers/session.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/handlers/session.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/handlers/session.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/mvp_agent/acp_agent.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/mvp_agent/acp_agent.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/mvp_agent/agent_ops.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/mvp_agent/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/mvp_agent/subagent_coordinator.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/server.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/subagent/coordinator_lifecycle.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/subagent/handle_request.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/agent/subagent/mod.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/auth/flow.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/auth/manager.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/claude_import.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/claude_import.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/claude_import.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/doctor.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/doctor.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/extensions/feedback.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/extensions/feedback.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/extensions/feedback.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/extensions/feedback.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/extensions/feedback.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/extensions/feedback.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/extensions/feedback.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/extensions/feedback.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/leader/server.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/remote/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/remote/pull.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/remote/pull.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/goal.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/goal.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/goal_support.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/goal_support.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/goal_support.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/goal_support.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/memory_dream.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/model_switch.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/notification_drain.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/prompt_queue.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/prompt_queue.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/sampler_turn.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/spawn.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/spawn.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/spawn.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/spawn.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/spawn.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/spawn.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/tasks_cancel.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/tasks_cancel.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/tasks_cancel.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/tasks_cancel.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/tool_args_repair.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/tool_calls.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/tool_calls.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/tool_calls.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/tool_calls.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/tool_calls.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/turn.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/turn_end.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/updates.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/acp_session_impl/updates.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/compaction.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/goal_stop_detector.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/goal_stop_detector.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/goal_stop_detector.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/goal_stop_detector.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/goal_stop_detector.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/goal_stop_detector.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/goal_stop_detector.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/goal_stop_detector.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/goal_stop_detector.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/storage/search.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/storage/search_fts.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/session/wire_tags.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/terminal/streaming_local_terminal.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-shell/src/util/config/persist.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-telemetry/src/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-telemetry/src/debug_log.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-telemetry/src/external/providers.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-telemetry/src/external/providers.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-telemetry/src/external/providers.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-telemetry/src/external/providers.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-telemetry/src/external/providers.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-telemetry/src/otel_layer/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-telemetry/src/otel_layer/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-telemetry/src/unified_log.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/acp_client.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/env.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/env.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/env.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/headless.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/headless.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/headless.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/leader.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/leader.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/leader.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/leader.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/mock_server.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/process.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/scripted.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/scripted.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/scripted.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/scripted.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/scripted.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-test-support/src/scripted.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/browser/click.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/browser/navigate.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/browser/read.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/browser/snapshot.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/browser/type_.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/codex/apply_patch/tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/codex/apply_patch/tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/codex/apply_patch/tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/codex/apply_patch/tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/codex/apply_patch/tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/codex/apply_patch/tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/codex/apply_patch/tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/codex/grep_files/tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/codex/list_dir/tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/codex/read_file/tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/memory/get_tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/memory/get_tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/memory/search_tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/memory/search_tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/bash/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/bash/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/edit/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/edit/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/edit/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/edit/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/edit/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/edit/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/glob/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/glob/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/grep/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/grep/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/read/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/read/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/skill/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/skill/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/todowrite/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/todowrite/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/write/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/write/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/opencode/write/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/ask_user_question/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/ask_user_question/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/ask_user_question/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/ask_user_question/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/ask_user_question/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/bash/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/bash/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/bash/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/bash/mod.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/enter_plan_mode/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/exit_plan_mode/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/grep/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/image_edit/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/image_gen/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/kill_task/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/kill_task/terminal_command.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/list_dir/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/list_dir/mod.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/lsp/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/monitor/tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/read_file/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/scheduler/create.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/scheduler/delete.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/scheduler/list.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/scheduler/list.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/scheduler/list.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/search_replace/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/search_replace/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/symbols/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/symbols/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/symbols/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/symbols/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/task/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/task_output/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/task_output/terminal_command.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/task_output/wait_tasks.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/todo/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/update_goal/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/video_gen/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/video_gen/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/web_fetch/client.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/web_fetch/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/web_search/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build/web_search/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build_concise/bash.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build_concise/read_file.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build_concise/search_replace.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build_hashline/edit/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build_hashline/grep.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build_hashline/grep.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/qidi_build_hashline/read_file.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/search_tool/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/skills/deploy.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/think/tool.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/use_tool/mod.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/use_tool/mod.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/implementations/web_search/client.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/registry/types.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/registry/types.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/registry/types.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/registry/types.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/tool_taxonomy.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/types/description.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/types/description.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/types/resources.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-tools/src/util/base64_images.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-voice/src/audio/capture_linux.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-voice/src/audio/capture_linux.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-workspace/src/bin/workspace_server.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-workspace/src/file_system/index.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-workspace/src/file_system/walk.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-workspace/src/handle.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-workspace/src/handle.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-workspace/src/hub_server.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-workspace/src/hub_server.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-workspace/src/permission/hub_permission.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-workspace/src/permission/hub_permission.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/codegen/cf-workspace/src/symbol_backend.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/codegen/cf-workspace/src/types.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/harness.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/metrics.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-computer-hub-sdk/src/server.rs|used `expect()` on an `Option` value
+clippy|clippy::expect_used|crates/common/cf-test-utils/src/git.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-test-utils/src/git.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-test-utils/src/git.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-test-utils/src/git.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-test-utils/src/tracing_capture.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-tool-runtime/src/streaming.rs|used `expect()` on a `Result` value
+clippy|clippy::expect_used|crates/common/cf-tool-types/src/ext.rs|used `expect()` on an `Option` value
+clippy|clippy::explicit_counter_loop|crates/codegen/cf-pager/src/scrollback/render.rs|the variable `screen_y` is used as a loop counter
+clippy|clippy::explicit_counter_loop|crates/codegen/cf-pager/src/views/welcome/menu.rs|the variable `y` is used as a loop counter
+clippy|clippy::for_kv_map|crates/codegen/cf-tools/src/computer/local/terminal.rs|you seem to want to iterate on a map's values
+clippy|clippy::if_same_then_else|crates/codegen/cf-tools/src/implementations/search_tool/mod.rs|this `if` has identical blocks
+clippy|clippy::let_and_return|crates/codegen/cf-shell/src/agent/mvp_agent/mod.rs|returning the result of a `let` binding from a block
+clippy|clippy::let_and_return|crates/codegen/cf-workspace/src/session/checkpoint.rs|returning the result of a `let` binding from a block
+clippy|clippy::manual_checked_ops|crates/codegen/cf-token-estimation/src/lib.rs|manual checked division
+clippy|clippy::manual_contains|crates/codegen/cf-shell/src/session/acp_session_impl/cost_events_progress.rs|using `contains()` instead of `iter().any()` is more efficient
+clippy|clippy::manual_div_ceil|crates/codegen/cf-shell/src/session/acp_session_impl/cost_events_summary.rs|manually reimplementing `div_ceil`
+clippy|clippy::manual_filter|crates/codegen/cf-pager/src/views/file_search/state.rs|manual implementation of `Option::filter`
+clippy|clippy::manual_filter|crates/codegen/cf-pager/src/views/history_search.rs|manual implementation of `Option::filter`
+clippy|clippy::manual_filter|crates/codegen/cf-pager/src/views/prompt_widget/mod.rs|manual implementation of `Option::filter`
+clippy|clippy::manual_filter|crates/codegen/cf-pager/src/views/prompt_widget/mod.rs|manual implementation of `Option::filter`
+clippy|clippy::manual_is_multiple_of|crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs|manual implementation of `.is_multiple_of()`
+clippy|clippy::match_single_binding|crates/codegen/cf-shell/src/session/acp_session_impl/tool_calls.rs|this match could be replaced by its body itself
+clippy|clippy::needless_bool|crates/codegen/cf-pager/src/views/prompt_widget/mod.rs|this `if` guard returns a bool literal and is followed by another
+clippy|clippy::needless_bool|crates/codegen/cf-shell-base/src/util/mod.rs|this `if` guard returns a bool literal and is followed by another
+clippy|clippy::needless_bool|crates/codegen/cf-workspace/src/foreign_sessions/claude.rs|this `if` guard returns a bool literal and is followed by another
+clippy|clippy::needless_borrow|crates/codegen/cf-hooks/src/matcher.rs|this expression creates a reference which is immediately dereferenced by the compiler
+clippy|clippy::needless_borrow|crates/codegen/cf-shell/src/agent/mvp_agent/mod.rs|this expression creates a reference which is immediately dereferenced by the compiler
+clippy|clippy::needless_borrow|crates/codegen/cf-workspace/src/session/file_state.rs|this expression creates a reference which is immediately dereferenced by the compiler
+clippy|clippy::needless_else|crates/codegen/cf-pager/src/app/agent_view/interactions.rs|this `else` branch is empty
+clippy|clippy::needless_late_init|crates/codegen/cf-pager/src/app/agent_view/session.rs|unneeded late initialization
+clippy|clippy::needless_lifetimes|crates/codegen/cf-pager/src/scrollback/state/verb_group.rs|the following explicit lifetimes could be elided: 'e
+clippy|clippy::needless_lifetimes|crates/codegen/cf-pager/src/scrollback/state/verb_group.rs|the following explicit lifetimes could be elided: 'e
+clippy|clippy::needless_nonzero_get|crates/codegen/cf-chat-state/src/actor/request_builder.rs|unnecessary `get` before `/`
+clippy|clippy::panic|crates/codegen/cf-codebase-graph/src/manager/lock.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-ratatui-textarea/src/wrapping.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-ratatui-textarea/src/wrapping.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-secrets/src/sanitizer.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/acp_client.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/acp_client.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/acp_client.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/acp_client.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/acp_client.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/acp_client.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/acp_client.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/acp_client.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/acp_client.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/acp_client.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/env.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/env.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/headless.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/headless.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/headless.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/headless.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/headless.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/headless.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/headless.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/leader.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/leader.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/leader.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-test-support/src/process.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-tools/src/registry/types.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/codegen/cf-tools/src/registry/types.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/common/cf-test-utils/src/git.rs|`panic` should not be present in production code
+clippy|clippy::panic|crates/common/cf-test-utils/src/tracing_capture.rs|`panic` should not be present in production code
+clippy|clippy::possible_missing_else|crates/codegen/cf-pager-bin/src/main.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/agent/relay.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/leader/server.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/session/acp_session_impl/run_loop.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/session/acp_session_impl/run_loop.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/session/acp_session_impl/run_loop.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/session/acp_session_impl/run_loop.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/session/acp_session_impl/run_loop.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/session/acp_session_impl/run_loop.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/session/acp_session_impl/run_loop.rs|this looks like an `else if` but the `else` is missing
+clippy|clippy::possible_missing_else|crates/codegen/cf-shell/src/session/acp_session_impl/run_loop.rs|this looks like an `else {..}` but the `else` is missing
+clippy|clippy::print_stderr|crates/codegen/cf-codebase-graph/src/bin/bench_file_listing.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-codebase-graph/src/bin/bench_file_listing.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-codebase-graph/src/bin/bench_index.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-codebase-graph/src/bin/bench_index.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/agent/app.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/agent/app.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/agent/app.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/agent/init.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/agent/mvp_agent/agent_ops.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/device_code.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/flow.rs|use of `eprint!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/flow.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/flow.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/flow.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/flow.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/flow.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/flow.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/flow.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/flow.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/flow.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/flow.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/flow.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/flow.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/oidc/login.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/oidc/login.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/oidc/login.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/oidc/login.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/oidc/login.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/oidc/login.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/oidc/login.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/auth/oidc/login.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/bin/chat-history-downgrade.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/bin/trace_classify.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/config/mod.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/config/mod.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/config/mod.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/config/mod.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/config/mod.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-shell/src/session/acp_session_impl/spawn.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-telemetry/src/external/providers.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-telemetry/src/external/providers.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-telemetry/src/instrumentation.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-telemetry/src/instrumentation.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-telemetry/src/instrumentation.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-telemetry/src/instrumentation.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-telemetry/src/otel_layer/mod.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-tools/src/implementations/qidi_build/grep/ripgrep.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-workspace/src/bin/workspace_server.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-workspace/src/bin/workspace_server_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-workspace/src/bin/workspace_server_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-workspace/src/bin/workspace_server_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-workspace/src/bin/workspace_server_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-workspace/src/bin/workspace_server_probe.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-workspace/src/daemonize.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-workspace/src/daemonize.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-workspace/src/daemonize.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-workspace/src/daemonize.rs|use of `eprintln!`
+clippy|clippy::print_stderr|crates/codegen/cf-workspace/src/daemonize.rs|use of `eprintln!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_file_listing.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_file_listing.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_file_listing.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_file_listing.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_file_listing.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_file_listing.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_file_listing.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_file_listing.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_file_listing.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_file_listing.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_file_listing.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_file_listing.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_index.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_index.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_index.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_index.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_index.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_index.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_index.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_index.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_index.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/bench_index.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-fast-worktree/src/bin/cli.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-fast-worktree/src/bin/cli.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-fast-worktree/src/bin/cli.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-fast-worktree/src/bin/cli.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-fast-worktree/src/bin/cli.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-fast-worktree/src/bin/cli.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-fast-worktree/src/bin/cli.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-fast-worktree/src/bin/cli.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-fast-worktree/src/bin/cli.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-fast-worktree/src/bin/cli.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-fast-worktree/src/bin/cli.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-fast-worktree/src/bin/cli.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-fast-worktree/src/bin/cli.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `print!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `print!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/inspect/mod.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-shell/src/mcp_doctor.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `print!`
+clippy|clippy::print_stdout|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-voice/src/bin/voice_probe.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-workspace/src/bin/workspace_server.rs|use of `println!`
+clippy|clippy::print_stdout|crates/codegen/cf-workspace/src/bin/workspace_server_probe.rs|use of `println!`
+clippy|clippy::question_mark|crates/codegen/cf-markdown/src/mermaid.rs|this block may be rewritten with the `?` operator
+clippy|clippy::question_mark|crates/codegen/cf-memory/src/storage.rs|this block may be rewritten with the `?` operator
+clippy|clippy::question_mark|crates/codegen/cf-pager-render/src/prompt_images.rs|this block may be rewritten with the `?` operator
+clippy|clippy::question_mark|crates/codegen/cf-shell/src/agent/update_chunk_merge.rs|this block may be rewritten with the `?` operator
+clippy|clippy::question_mark|crates/codegen/cf-tools/src/implementations/web_search/engine.rs|this block may be rewritten with the `?` operator
+clippy|clippy::question_mark|crates/codegen/cf-tools/src/util/command_display.rs|this block may be rewritten with the `?` operator
+clippy|clippy::question_mark|crates/codegen/cf-workspace/src/permission/bash_command_splitting.rs|this block may be rewritten with the `?` operator
+clippy|clippy::question_mark|crates/codegen/cf-workspace/src/permission/bash_command_splitting.rs|this block may be rewritten with the `?` operator
+clippy|clippy::question_mark|crates/codegen/cf-workspace/src/permission/claude_settings.rs|this `match` expression can be replaced with `?`
+clippy|clippy::question_mark|crates/codegen/cf-workspace/src/session/jj.rs|this block may be rewritten with the `?` operator
+clippy|clippy::redundant_closure|crates/codegen/cf-shell/src/agent/config.rs|redundant closure
+clippy|clippy::redundant_closure|crates/codegen/cf-shell/src/doctor.rs|redundant closure
+clippy|clippy::redundant_closure|crates/codegen/cf-shell/src/session/acp_session_impl/cost_events_tool.rs|redundant closure
+clippy|clippy::redundant_closure|crates/codegen/cf-telemetry/src/config.rs|redundant closure
+clippy|clippy::redundant_guards|crates/codegen/cf-shell/src/session/persistence.rs|redundant guard
+clippy|clippy::result_unit_err|crates/codegen/cf-chat-state/src/handle.rs|this returns a `Result<_, ()>`
+clippy|clippy::result_unit_err|crates/codegen/cf-chat-state/src/handle.rs|this returns a `Result<_, ()>`
+clippy|clippy::single_range_in_vec_init|crates/codegen/cf-pager/src/scrollback/blocks/user.rs|a `Vec` of `Range` that is only one element
+clippy|clippy::suspicious_open_options|crates/codegen/cf-telemetry/src/unified_log.rs|file opened with `create`, but `truncate` behavior not defined
+clippy|clippy::tabs_in_doc_comments|crates/codegen/cf-pager/src/slash/commands/evolution.rs|using tabs in doc comments is not recommended
+clippy|clippy::too_many_arguments|crates/codegen/cf-pager-minimal/src/live.rs|this function has too many arguments (8/7)
+clippy|clippy::too_many_arguments|crates/codegen/cf-pager/src/app/dispatch/session/lifecycle.rs|this function has too many arguments (8/7)
+clippy|clippy::too_many_arguments|crates/codegen/cf-pager/src/scrollback/blocks/tool/edit.rs|this function has too many arguments (8/7)
+clippy|clippy::too_many_arguments|crates/codegen/cf-pager/src/views/dashboard/peek.rs|this function has too many arguments (9/7)
+clippy|clippy::unnecessary_lazy_evaluations|crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs|unnecessary closure used with `bool::then`
+clippy|clippy::unnecessary_map_or|crates/codegen/cf-update/src/version.rs|this `map_or` can be simplified
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-codebase-graph/src/scope_graph/graph.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-pager/src/app/dispatch/rewind.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-pager/src/project_picker/sources.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-pager/src/slash/mru.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-pager/src/tool_usage.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-pager/src/views/dashboard/state.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-pager/src/views/history_search.rs|consider using `sort_unstable_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-shell/src/agent/roster.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-shell/src/doctor.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-shell/src/doctor.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-shell/src/extensions/prompt_history.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-shell/src/extensions/suggest/history_provider.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-shell/src/extensions/suggest/mod.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-shell/src/session/storage/jsonl/mod.rs|consider using `sort_unstable_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-tools/src/implementations/codex/apply_patch/apply.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-tools/src/implementations/opencode/glob/mod.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-tools/src/implementations/opencode/grep/mod.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-tools/src/implementations/search_tool/mod.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|crates/codegen/cf-tools/src/implementations/skills/skill.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_sort_by|tools/media-gen-agent/token_stats_service/src/main.rs|consider using `sort_by_key`
+clippy|clippy::unnecessary_unwrap|crates/codegen/ptyctl/src/styled.rs|called `unwrap` on `opts.cursor_char` after checking its variant with `is_some`
+clippy|clippy::unnecessary_unwrap|crates/codegen/ptyctl/src/term.rs|called `unwrap` on `opts.cursor_char` after checking its variant with `is_some`
+clippy|clippy::unwrap_used|crates/codegen/cf-agent/src/config.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-agent/src/plugins/discovery.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-agent/src/plugins/registry.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-agent/src/plugins/registry.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-chat-state/src/compaction_transcript.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-chat-state/src/compaction_transcript.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-chat-state/src/compaction_transcript.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-codebase-graph/src/bin/code_graph.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-codebase-graph/src/manager/builder.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-codebase-graph/src/manager/builder.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-codebase-graph/src/manager/lock.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-fast-worktree/src/copy/engine.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-fast-worktree/src/copy/worker.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-fast-worktree/src/copy/worker.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-fast-worktree/src/copy/worker.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-fast-worktree/src/copy/worker.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-fast-worktree/src/copy/worker.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-fast-worktree/src/overlay/snapshot.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-fast-worktree/src/overlay/snapshot.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-mcp/src/servers.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-mcp/src/servers.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-memory/src/backend.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-ratatui-textarea/src/textarea.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-ratatui-textarea/src/textarea.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-ratatui-textarea/src/textarea.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/agent/config.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/agent/config.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/agent/config.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/auth/flow.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/builtin.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/claude_import.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/claude_import.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/extensions/session_updates.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/extensions/session_updates.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/acp_session_impl/goal.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/acp_session_impl/laziness_classifier.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/acp_session_impl/mcp.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/acp_session_impl/mcp.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/acp_session_impl/mcp.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/acp_session_impl/mcp_snapshot.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/acp_session_impl/sampler_turn.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/acp_session_impl/spawn.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/acp_session_impl/spawn.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/acp_session_impl/spawn.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/acp_session_impl/spawn.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/acp_session_impl/spawn.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/helpers/full_replace_compaction.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/helpers/full_replace_compaction.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/helpers/full_replace_compaction.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/helpers/full_replace_compaction.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/helpers/full_replace_compaction.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/helpers/full_replace_compaction.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/helpers/full_replace_compaction.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/signals.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/tool_index.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/session/tool_index.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/terminal/adapter.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/terminal/adapter.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/terminal/adapter.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/terminal/adapter.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/terminal/adapter.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/terminal/adapter.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/terminal/adapter.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/terminal/adapter.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-shell/src/terminal/adapter.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/acp_client.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/acp_client.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/acp_client.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/acp_client.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/acp_client.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/acp_client.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/counting_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/counting_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/counting_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/leader.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/leader.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/leader.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/leader.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/leader.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/mock_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/process.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/uds_proxy.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-test-support/src/uds_proxy.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/computer/local/cgroup.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/computer/local/terminal.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/implementations/qidi_build/image_edit/mod.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/implementations/qidi_build/list_dir/mod.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/implementations/qidi_build/list_dir/repo.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/implementations/qidi_build/todo/mod.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/implementations/qidi_build/todo/mod.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/implementations/qidi_build_hashline/edit/apply.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/implementations/qidi_build_hashline/edit/apply.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/implementations/search_tool/mod.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/implementations/search_tool/mod.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/implementations/search_tool/mod.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/implementations/search_tool/mod.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/implementations/web_search/engine.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/implementations/web_search/engine.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/implementations/web_search/engine.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/retry.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/util/base64_images.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/util/base64_images.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-tools/src/util/unicode_confusables.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/file_system/file_tree.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/file_system/fuzzy.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/file_system/fuzzy.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/file_system/fuzzy.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/file_system/fuzzy.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/file_system/fuzzy.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/file_system/fuzzy.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/file_system/fuzzy.rs|used `unwrap()` on an `Option` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/handle.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/hub_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/hub_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/hub_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/hub_server.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/preview_supervisor.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/recovery.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/recovery.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/recovery.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/session/swap_policy.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/session/swap_policy.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/session/swap_policy.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/upload/mod.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/upload/mod.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/upload/mod.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/upload/mod.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/codegen/cf-workspace/src/upload/mod.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-computer-hub-sdk/src/oidc_provider.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-test-utils/src/git.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-test-utils/src/git.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-test-utils/src/git.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-test-utils/src/git.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-test-utils/src/git.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-test-utils/src/git.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-test-utils/src/git.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-tool-runtime/src/error.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-tool-runtime/src/error.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-tool-runtime/src/error.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-tool-runtime/src/error.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-tool-runtime/src/error.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-tool-runtime/src/error.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-tool-runtime/src/error.rs|used `unwrap()` on a `Result` value
+clippy|clippy::unwrap_used|crates/common/cf-tool-types/src/types.rs|used `unwrap()` on an `Option` value
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-pager/src/app/dispatch/session/load.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-pager/src/app/dispatch/session/load.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-pager/src/views/tasks_pane.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-pager/src/views/tasks_pane.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-shell/src/extensions/billing.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-shell/src/extensions/billing.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-shell/src/remote/agent.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-shell/src/remote/client.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-shell/src/remote/client.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-tools/src/implementations/opencode/edit/mod.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-tools/src/implementations/opencode/edit/mod.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-tools/src/implementations/opencode/edit/mod.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-tools/src/implementations/opencode/edit/mod.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-tools/src/implementations/opencode/edit/mod.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-tools/src/implementations/opencode/edit/mod.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-tools/src/implementations/qidi_build/search_replace/mod.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-tools/src/implementations/qidi_build/search_replace/mod.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-tools/src/implementations/qidi_build/search_replace/mod.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-tools/src/implementations/qidi_build/search_replace/mod.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-tools/src/implementations/qidi_build/search_replace/mod.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-tools/src/implementations/qidi_build/search_replace/mod.rs|redundant reference in `format!` argument
+clippy|clippy::useless_borrows_in_formatting|crates/codegen/cf-tools/src/types/output.rs|redundant reference in `format!` argument
+clippy|clippy::useless_conversion|crates/codegen/cf-file-utils/src/s3.rs|explicit call to `.into_iter()` in function argument accepting `IntoIterator`
+clippy|clippy::useless_conversion|crates/codegen/cf-shell/src/session/acp_session_impl/payload_accounting.rs|useless conversion to the same type: `i64`
+clippy|clippy::useless_conversion|crates/codegen/cf-tools/src/implementations/qidi_build/symbols/mod.rs|explicit call to `.into_iter()` in function argument accepting `IntoIterator`
+clippy|dead_code|crates/codegen/cf-update/src/auto_update.rs|function `create_temp_npmrc` is never used
+clippy|deprecated|crates/codegen/cf-shell/src/tools/tool_context.rs|use of deprecated method `std::sync::atomic::Atomic::<usize>::fetch_update`: renamed to `try_update` for consistency
+clippy|unused_imports|crates/codegen/cf-shell/src/session/acp_session.rs|unused import: `reasoning_pregenerate::*`
+clippy|unused_imports|crates/codegen/cf-shell/src/session/storage/jsonl/mod.rs|unused import: `std::os::unix::fs::OpenOptionsExt`
