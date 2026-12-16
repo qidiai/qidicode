@@ -256,10 +256,10 @@ jobs:
         run: python3 -m unittest discover -s tools/test -p 'test_*.py' -v
 
       - name: Run isolated Rust smoke suite
-        run: ./tools/test/run-rust-suite.sh --smoke
+        run: bash ./tools/test/run-rust-suite.sh --smoke
 
       - name: Run isolated Rust suite
-        run: ./tools/test/run-rust-suite.sh --test-threads 2
+        run: bash ./tools/test/run-rust-suite.sh --test-threads 2
 
       - name: Upload isolated Linux test results
         if: always()
