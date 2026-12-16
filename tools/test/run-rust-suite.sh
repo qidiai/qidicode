@@ -650,9 +650,18 @@ if [[ $SMOKE == true ]]; then
             *) smoke_roots+=("$ORIGINAL_QIDI_HOME") ;;
         esac
     fi
+    smoke_snapshot_excludes=("$OUTPUT_DIR" "$TEMP_ROOT")
+    # Hosted runners continuously touch agent/toolchain state under $HOME
+    # (`actions-runner/_diag`, cargo/rustup caches). Those are runner-owned
+    # mutable paths, not test output; exclude them so the isolation check only
+    # reports real test side effects.
+    for relative in actions-runner .cargo .rustup .cache; do
+        candidate="$ORIGINAL_HOME/$relative"
+        [[ -e $candidate ]] && smoke_snapshot_excludes+=("$candidate")
+    done
     for root in "${smoke_roots[@]}"; do
         before="$OUTPUT_DIR/smoke-home-before-${#SMOKE_BEFORE[@]}.json"
-        if ! helper snapshot "$root" "$before" "$OUTPUT_DIR" "$TEMP_ROOT"; then
+        if ! helper snapshot "$root" "$before" "${smoke_snapshot_excludes[@]}"; then
             helper result "$INFRA_RESULT" "status=failed" "error=real-home snapshot failed for $root"
             finalize_summary infra_failed 2
             exit 2
@@ -768,7 +777,7 @@ if [[ $SMOKE == true ]]; then
         root=${smoke_roots[$index]}
         after=${SMOKE_AFTER[$index]}
         compare=${SMOKE_COMPARE[$index]}
-        if ! helper snapshot "$root" "$after" "$OUTPUT_DIR" "$TEMP_ROOT"; then
+        if ! helper snapshot "$root" "$after" "${smoke_snapshot_excludes[@]}"; then
             smoke_failed=true
             SMOKE_REPORTS+=("$after")
             continue
