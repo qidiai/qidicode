@@ -5321,7 +5321,10 @@ mod tests {
     /// Relay-originated session notifications must be dropped, not forwarded
     /// to the last active IPC client.
     #[tokio::test]
-    #[cfg_attr(windows, ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering")]
+    #[cfg_attr(
+        windows,
+        ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering"
+    )]
     async fn relay_session_notification_not_forwarded_to_ipc_client() {
         let temp = TempDir::new().unwrap();
         let (sock_path, cancel, response_tx) = setup_persistent_server(&temp).await;
@@ -5366,7 +5369,10 @@ mod tests {
     /// When a client disconnects while its session streams, notifications for
     /// that session must NOT leak to another client via `last_active_client`.
     #[tokio::test]
-    #[cfg_attr(windows, ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering")]
+    #[cfg_attr(
+        windows,
+        ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering"
+    )]
     async fn dead_client_session_notification_not_leaked_to_other_client() {
         let temp = TempDir::new().unwrap();
         let (sock_path, cancel, response_tx) = setup_persistent_server(&temp).await;
@@ -5424,7 +5430,10 @@ mod tests {
     /// `ext/notification` with nested sessionId (params.params.sessionId) must
     /// route to the session owner, not fall through to `last_active_client`.
     #[tokio::test]
-    #[cfg_attr(windows, ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering")]
+    #[cfg_attr(
+        windows,
+        ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering"
+    )]
     async fn ext_notification_with_nested_session_id_routes_correctly() {
         let temp = TempDir::new().unwrap();
         let (sock_path, cancel, response_tx) = setup_persistent_server(&temp).await;
@@ -6330,7 +6339,10 @@ mod tests {
     /// another client's live child route must survive one client's history
     /// replay (full teardown is reserved for the LIVE finish).
     #[tokio::test]
-    #[cfg_attr(windows, ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering")]
+    #[cfg_attr(
+        windows,
+        ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering"
+    )]
     async fn replayed_finished_does_not_tear_down_live_child_route() {
         let temp = TempDir::new().unwrap();
         let (sock_path, cancel, response_tx, mut acp_rx) =
@@ -6663,7 +6675,10 @@ mod tests {
     /// driver, and index edge — a later attacher must not be backfilled into
     /// a child whose finish was only ever observed via replay.
     #[tokio::test]
-    #[cfg_attr(windows, ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering")]
+    #[cfg_attr(
+        windows,
+        ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering"
+    )]
     async fn replayed_finished_last_subscriber_prunes_dead_child() {
         let temp = TempDir::new().unwrap();
         let (sock_path, cancel, response_tx, mut acp_rx) =
@@ -6787,7 +6802,10 @@ mod tests {
     /// Regression for the "entered the session, modal never appears, turn stuck
     /// Waiting" bug — the cache insert used to be gated on an existing subscriber.
     #[tokio::test]
-    #[cfg_attr(windows, ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering")]
+    #[cfg_attr(
+        windows,
+        ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering"
+    )]
     async fn interaction_raised_with_no_subscriber_is_cached_and_replayed_on_first_attach() {
         let temp = TempDir::new().unwrap();
         let (sock_path, cancel, response_tx, mut acp_rx) =
@@ -7168,7 +7186,10 @@ mod tests {
         );
     }
     #[tokio::test]
-    #[cfg_attr(windows, ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering")]
+    #[cfg_attr(
+        windows,
+        ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering"
+    )]
     async fn subagent_child_session_routed_after_spawned() {
         let temp = TempDir::new().unwrap();
         let (sock_path, cancel, response_tx) = setup_persistent_server(&temp).await;
@@ -7215,7 +7236,10 @@ mod tests {
         cancel.cancel();
     }
     #[tokio::test]
-    #[cfg_attr(windows, ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering")]
+    #[cfg_attr(
+        windows,
+        ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering"
+    )]
     async fn subagent_child_session_cleaned_up_on_finished() {
         let temp = TempDir::new().unwrap();
         let (sock_path, cancel, response_tx) = setup_persistent_server(&temp).await;
@@ -7267,7 +7291,10 @@ mod tests {
         cancel.cancel();
     }
     #[tokio::test]
-    #[cfg_attr(windows, ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering")]
+    #[cfg_attr(
+        windows,
+        ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering"
+    )]
     async fn subagent_child_session_not_leaked_to_other_client() {
         let temp = TempDir::new().unwrap();
         let (sock_path, cancel, response_tx) = setup_persistent_server(&temp).await;
@@ -7378,7 +7405,10 @@ mod tests {
         cancel.cancel();
     }
     #[tokio::test]
-    #[cfg_attr(windows, ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering")]
+    #[cfg_attr(
+        windows,
+        ignore = "CI-TEST-DEBT-05: Windows named-pipe replay ordering"
+    )]
     async fn leader_client_id_dropped_when_target_disconnected() {
         let temp = TempDir::new().unwrap();
         let (sock_path, cancel, response_tx) = setup_persistent_server(&temp).await;
