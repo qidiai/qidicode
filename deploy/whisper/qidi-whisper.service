@@ -1,0 +1,55 @@
+# QIDI Whisper sidecar — systemd **user** unit 模板
+#
+# 这是模板，不要直接 cp 到 systemd 目录：install.sh 会把两个占位符
+# （形如 @XXX@，分别代表 venv 里的 python 与本目录的绝对路径）
+# 替换成真实路径，渲染结果写到 ~/.config/systemd/user/qidi-whisper.service
+#
+# 手工安装：
+#   cd deploy/whisper
+#   sed -e "s|@VENV_PY@|$HOME/.venvs/qidi-whisper/bin/python|g" \
+#       -e "s|@SERVICE_DIR@|$PWD|g" \
+#       qidi-whisper.service > ~/.config/systemd/user/qidi-whisper.service
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now qidi-whisper.service
+
+[Unit]
+Description=QIDI Whisper sidecar (faster-whisper small, CPU int8, 127.0.0.1:18423)
+Documentation=file://@SERVICE_DIR@/README.md
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=@SERVICE_DIR@
+ExecStart=@VENV_PY@ @SERVICE_DIR@/transcribe_service.py --host 127.0.0.1 --port 18423
+
+# 模型下载镜像：huggingface.co 在部分网络下不可直连
+Environment=HF_ENDPOINT=https://hf-mirror.com
+Environment=HF_HUB_DISABLE_TELEMETRY=1
+Environment=PYTHONUNBUFFERED=1
+# 4 线程推理；机器核数不同可在此调整（1 核机器设为 1）
+Environment=OMP_NUM_THREADS=4
+Environment=QIDI_WHISPER_CPU_THREADS=4
+Environment=QIDI_WHISPER_MODEL=small
+# 语音临时文件落在本用户私有 tmpfs（0700，随服务停止清空），不进公共 /tmp
+Environment=QIDI_WHISPER_TMPDIR=%t/qidi-whisper
+RuntimeDirectory=qidi-whisper
+RuntimeDirectoryMode=0700
+
+Restart=always
+RestartSec=3
+# 首次启动可能要下载 small 模型（~240MB），给足启动窗口
+TimeoutStartSec=300
+# 正在推理时收到 stop：等当前请求收尾
+TimeoutStopSec=30
+KillMode=mixed
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=qidi-whisper
+
+# 服务自身绑定 127.0.0.1，不对外暴露
+# （不要在此加 PrivateTmp=yes：unit 从 /tmp 下的工作副本安装时会找不到脚本）
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

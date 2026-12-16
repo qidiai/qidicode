@@ -2,64 +2,133 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<!-- interactive-widget=resizes-content：软键盘弹出时收缩布局视口（配合 style.css 的 100dvh），
+     保证浮动 composer 与消息区始终可见，键盘不遮挡输入框 -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#1e1f24">
-<title>qidicode 手机遥控</title>
-<link rel="stylesheet" href="style.css">
+<meta name="theme-color" content="#0b0d13">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>QIDI iPhone</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css?v=20261205a">
 </head>
 <body>
 
-<!-- 顶部 toast（错误/提示，3s 自动消失） -->
+<!-- 顶部 toast -->
 <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
 <!-- ===================== 视图 1：连接页 ===================== -->
 <section id="view-connect" class="view">
-  <header class="connect-head">
-    <h1>qidicode 手机遥控</h1>
-    <p class="sub">通过 WebSocket 连接电脑上正在运行的 qidicode 会话（ACP v1）</p>
+  <header class="connect-hero">
+    <img class="connect-mascot" src="mascot.png" alt="QIDI 魔宠">
+    <h1>QIDI iPhone</h1>
+    <p class="sub">和电脑上的 QIDI Code 聊天 · 扫码即连</p>
   </header>
-
   <div class="form">
     <label for="in-url">服务器地址</label>
     <input id="in-url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="ws://192.168.1.10:2419/ws">
 
     <label for="in-secret">访问密钥（Secret）</label>
-    <input id="in-secret" type="password" autocomplete="off" placeholder="服务端 --secret 设置的值">
+    <input id="in-secret" type="password" autocomplete="off" placeholder="设备令牌（扫码配对自动填入）或服务端 --secret">
 
     <label for="in-cwd">项目路径（cwd）</label>
-    <input id="in-cwd" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="G:\work\proj 或 /home/u/proj">
+    <input id="in-cwd" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="/home/u/proj">
 
     <div id="connect-error" class="connect-error hidden" role="alert"></div>
-
     <button id="btn-connect" class="btn primary" type="button">连接</button>
+    <p class="deeplink-hint">在电脑上跑 <code>start-server</code>，用手机相机扫终端里的二维码，三项自动填好、自动连接。</p>
   </div>
 </section>
 
-<!-- ===================== 视图 2：会话页 ===================== -->
-<section id="view-session" class="view hidden">
+<!-- ===================== 视图 2：会话列表 ===================== -->
+<section id="view-list" class="view hidden">
+  <header class="topbar">
+    <div class="topbar-title">会话</div>
+    <div class="topbar-actions">
+      <button id="btn-new" class="icon-btn" type="button" aria-label="新会话">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button id="btn-menu" class="icon-btn" type="button" aria-label="菜单">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>
+      </button>
+    </div>
+  </header>
   <div id="banner" class="banner hidden">
     <span id="banner-text" class="banner-text"></span>
     <button id="btn-retry" class="btn tiny hidden" type="button">重试</button>
   </div>
+  <div class="session-search">
+    <input id="session-search" type="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="搜索会话" aria-label="搜索会话">
+  </div>
+  <div id="session-list-notice" class="list-notice hidden" role="status"></div>
+  <main id="session-list" class="session-list" aria-live="polite"></main>
+  <footer class="list-footer">
+    <span id="foot-server">—</span>
+    <button id="btn-disconnect" class="btn tiny ghost" type="button">断开</button>
+  </footer>
+  <div id="menu" class="menu hidden">
+    <button id="menu-new" class="menu-item" type="button">新会话</button>
+    <button id="menu-info" class="menu-item" type="button">连接信息</button>
+    <button id="menu-disconnect" class="menu-item" type="button">断开连接</button>
+  </div>
+  <!-- 会话行「⋯」动作菜单（I3-B2：整会话 Fork） -->
+  <div id="session-action-backdrop" class="row-menu-backdrop hidden"></div>
+  <div id="session-action-menu" class="row-menu hidden" role="menu" aria-label="会话操作">
+    <div id="session-action-title" class="row-menu-title"></div>
+    <button id="session-action-fork" class="menu-item" type="button" role="menuitem" aria-disabled="false">Fork 此会话</button>
+  </div>
+</section>
 
-  <header class="session-head">
-    <div class="head-info">
+<!-- ===================== 视图 3：聊天 ===================== -->
+<section id="view-chat" class="view hidden">
+  <header class="topbar chat-topbar">
+    <button id="btn-back" class="icon-btn" type="button" aria-label="返回会话">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="chat-avatar-wrap">
+      <img id="chat-avatar" class="chat-avatar" src="mascot.png" alt="">
+      <span id="chat-dot" class="chat-dot" aria-hidden="true"></span>
+    </div>
+    <div class="chat-title">
       <div id="head-cwd" class="head-cwd">会话</div>
-      <div id="head-sid" class="head-sid">—</div>
-      <div id="head-title" class="head-title hidden"></div>
+      <div id="head-status" class="head-status">—</div>
+      <div id="head-usage" class="head-usage hidden"></div>
     </div>
-    <button id="btn-menu" class="icon-btn" type="button" aria-label="菜单">⋮</button>
-    <div id="menu" class="menu hidden">
-      <button id="menu-new" class="menu-item" type="button">新会话</button>
-      <button id="menu-disconnect" class="menu-item" type="button">断开连接</button>
-    </div>
+    <button id="model-chip" class="model-chip hidden" type="button" aria-haspopup="dialog" aria-expanded="false" aria-busy="false">选择模型</button>
+    <button id="mode-chip" class="mode-chip" type="button" aria-pressed="false">Agent</button>
   </header>
-
+  <div id="plan-mode-banner" class="plan-mode-banner hidden">Plan 模式：编辑受限，Shell 按权限策略执行</div>
+  <div id="banner-chat" class="banner hidden">
+    <span id="banner-text-chat" class="banner-text"></span>
+    <button id="btn-retry-chat" class="btn tiny hidden" type="button">重试</button>
+  </div>
   <main id="messages" class="messages" aria-live="polite"></main>
-
+  <div id="subagent-list" class="subagent-list hidden" aria-label="子代理"></div>
+  <div id="attachment-strip" class="attachment-strip hidden" aria-label="图片附件"></div>
+  <!-- Voice-1：录音状态条（按住麦克风期间显示时长；松开发送 / 取消后隐藏） -->
+  <div id="recording-bar" class="recording-bar hidden" aria-live="polite">
+    <span class="recording-dot" aria-hidden="true"></span>
+    <span id="recording-time" class="recording-time">0:00</span>
+    <span class="recording-hint">松开发送 · 最长 60 秒</span>
+  </div>
   <footer class="composer">
-    <textarea id="input" rows="1" placeholder="输入消息…（Ctrl/⌘+Enter 发送）"></textarea>
+    <button id="btn-attach" class="icon-btn attach" type="button" aria-label="添加图片">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 17l4.5-4.5 3.5 3.5 3-3L20 17"/></svg>
+    </button>
+    <input id="in-files" type="file" accept="image/*" multiple hidden aria-hidden="true" tabindex="-1">
+    <!-- Voice-1：麦克风模式切换（转文字 / 发语音，默认发语音） -->
+    <div id="voice-mode" class="voice-mode" role="group" aria-label="语音模式">
+      <button id="btn-voice-audio" class="voice-mode-btn selected" type="button" aria-pressed="true">发语音</button>
+      <button id="btn-voice-text" class="voice-mode-btn" type="button" aria-pressed="false">转文字</button>
+    </div>
+    <button id="btn-mic" class="icon-btn mic" type="button" aria-label="按住录音，松开发送语音">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+    </button>
+    <textarea id="input" rows="1" placeholder="说点什么…"></textarea>
+    <button id="btn-cancel" class="btn stop hidden" type="button">停止</button>
     <button id="btn-send" class="btn send" type="button">发送</button>
   </footer>
 </section>
@@ -83,6 +152,85 @@
   </div>
 </div>
 
-<script src="app.js"></script>
+<!-- ===================== 计划审批 bottom sheet ===================== -->
+<div id="plan-sheet" class="sheet hidden">
+  <div id="plan-backdrop" class="sheet-backdrop"></div>
+  <div class="sheet-panel plan-panel" role="dialog" aria-modal="true" aria-labelledby="plan-sheet-title">
+    <div class="sheet-head">
+      <span id="plan-sheet-title" class="sheet-title">实施计划</span>
+    </div>
+    <div id="plan-content" class="plan-content"></div>
+    <textarea id="plan-feedback" class="plan-feedback" rows="3" placeholder="要求修改时必填"></textarea>
+    <div class="plan-actions">
+      <button id="plan-approve" class="btn primary" type="button">批准执行</button>
+      <button id="plan-revise" class="btn ghost" type="button">要求修改</button>
+      <button id="plan-abandon" class="btn ghost" type="button">放弃</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== AskUserQuestion bottom sheet ===================== -->
+<div id="ask-sheet" class="sheet hidden">
+  <div id="ask-backdrop" class="sheet-backdrop"></div>
+  <div class="sheet-panel ask-panel" role="dialog" aria-modal="true" aria-labelledby="ask-sheet-title">
+    <div class="sheet-head">
+      <span id="ask-sheet-title" class="sheet-title">需要你的选择</span>
+    </div>
+    <div id="ask-questions" class="ask-questions"></div>
+    <div class="ask-actions">
+      <button id="ask-submit" class="btn primary" type="button">提交答案</button>
+      <button id="ask-chat" class="btn ghost ask-plan-action hidden" type="button">继续讨论</button>
+      <button id="ask-skip" class="btn ghost ask-plan-action hidden" type="button">跳过提问</button>
+      <button id="ask-cancel" class="btn ghost" type="button">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 模型选择 bottom sheet ===================== -->
+<div id="model-sheet" class="sheet hidden">
+  <div id="model-backdrop" class="sheet-backdrop"></div>
+  <div class="sheet-panel model-panel" role="dialog" aria-modal="true" aria-labelledby="model-sheet-title">
+    <div class="sheet-head">
+      <span id="model-sheet-title" class="sheet-title">选择模型</span>
+      <button id="model-close" class="icon-btn" type="button" aria-label="关闭">✕</button>
+    </div>
+    <div id="model-options" class="model-options"></div>
+    <div id="reasoning-section" class="reasoning-section hidden">
+      <div class="reasoning-title">推理强度</div>
+      <div id="reasoning-options" class="reasoning-options"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== Voice-1 语音引擎引导 bottom sheet =====================
+     只在「转文字」模式首次使用时出现；点任一按钮即写 engine_ready=true，不再反复弹。
+     「发语音」模式不依赖系统语音引擎，不会看到这个面板。 -->
+<div id="voice-guide" class="sheet hidden">
+  <div id="voice-guide-backdrop" class="sheet-backdrop"></div>
+  <div class="sheet-panel voice-guide-panel" role="dialog" aria-modal="true" aria-labelledby="voice-guide-title">
+    <div class="sheet-head">
+      <span id="voice-guide-title" class="sheet-title">语音转文字需要系统语音引擎</span>
+    </div>
+    <div class="voice-guide-body">
+      第一次用「转文字」时，需要先在系统设置里启用语音输入/语音识别。
+      如果你更想直接发语音，切到「发语音」即可按住说话，不依赖语音引擎。
+    </div>
+    <div class="voice-guide-actions">
+      <button id="voice-guide-continue" class="btn primary" type="button">继续语音输入</button>
+      <button id="voice-guide-settings" class="btn ghost" type="button">语音引擎设置</button>
+    </div>
+  </div>
+</div>
+
+<script src="lib/qidi-protocol.js?v=20261129d"></script>
+<script src="lib/qidi-interactions.js?v=20261129d"></script>
+<script src="lib/qidi-plan.js?v=20261129d"></script>
+<script src="lib/qidi-questions.js?v=20261129d"></script>
+<script src="lib/qidi-steer.js?v=20261129d"></script>
+<script src="lib/qidi-diff.js?v=20261130d"></script>
+<script src="lib/qidi-subagent.js?v=20261130d"></script>
+<script src="lib/qidi-pairing.js?v=20261130e"></script>
+<script src="lib/qidi-attachments.js?v=20261205a"></script>
+<script src="app.js?v=20261205c"></script>
 </body>
 </html>

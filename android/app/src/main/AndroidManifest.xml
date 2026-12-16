@@ -4,22 +4,80 @@
     <!-- 手机端通过 WebSocket 连接电脑会话，需要网络权限 -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!--
+      UX-3 后台连接保活（docs/mobile/ux3-background-service.md §1.4）：
+      ConnectionService 是 dataSync 类型的前台服务，需要这三条权限。
+      - FOREGROUND_SERVICE：Android 9+ 起前台服务的通用权限
+      - FOREGROUND_SERVICE_DATA_SYNC：Android 14（API 34）起 dataSync 类型的前台服务还需类型专属权限
+      - WAKE_LOCK：PARTIAL_WAKE_LOCK 阻止 CPU 深度休眠，让页面心跳/重连计时器能跑
+      **不申请 POST_NOTIFICATIONS**：前台服务通知不需要运行时授权，
+      用户即便隐藏通知栏，服务与被保活的进程照常运行。
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!--
+      UX-2.1 语音麦克风权限（docs/mobile/ux2-1-voice-permission.md）：
+      RECORD_AUDIO 是运行时权限，由 MainActivity.startVoiceRecognition() 在点击麦克风时
+      按"App 内说明弹窗 → 系统授权 → 拒绝后引导去设置"的顺序申请，
+      不在启动/安装时弹窗。语音识别仍走系统识别界面，壳工程不自己录音。
+    -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!--
+      UX-2 语音输入：识别由持有识别器的系统组件负责，RecognizerIntent 走系统识别界面，
+      壳工程只做"发起 + 收结果"。
+      但 Android 11（API 30）起的包可见性过滤会让本应用看不到识别器服务，
+      导致 SpeechRecognizer.isRecognitionAvailable() 恒为 false / resolveActivity 返回 null。
+      故声明这两条 visibility 查询（不是权限，不弹授权对话框）。
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.QidiRemote"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="false">
 
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!-- I4-A4：二维码 qidi://pair#... 直接唤起本 App（深链接交给 onNewIntent 复用实例） -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="qidi" android:host="pair" />
+            </intent-filter>
         </activity>
+
+        <!--
+          UX-3 后台连接保活：前台服务 dataSync + PARTIAL_WAKE_LOCK。
+          exported="false"：只由本应用的 MainActivity（经 window.QidiBackground 桥）启动，
+          外部应用不得拉起；foregroundServiceType 必须与代码里
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC 一致（Android 14+ 强校验）。
+        -->
+        <service
+            android:name=".ConnectionService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
 </manifest>

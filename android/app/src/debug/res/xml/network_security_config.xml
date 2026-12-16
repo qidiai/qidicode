@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  debug 版网络安全配置（覆盖 main 同名资源）：
+  - 允许明文流量，便于在可信局域网内用 ws:// 调试
+  - 信任锚仍为系统 CA
+  release 包使用 main/res/xml/network_security_config.xml（禁止明文）。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

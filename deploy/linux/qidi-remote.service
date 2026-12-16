@@ -1,0 +1,57 @@
+# QIDI Code 手机遥控 —— ACP over WebSocket 服务端（系统级 unit，Linux）
+# 安装：sudo -E bash deploy/linux/install.sh
+# 说明：User=qidiai 走系统级 unit，避免 systemctl --user 的 linger 问题。
+#       QIDI_HOME 必须显式指向便携目录内的 .qidi，否则会落到 ~/.qidi（缺 [permission] 与会话）。
+[Unit]
+Description=QIDI Code remote agent (ACP over WebSocket)
+After=network-online.target
+Wants=network-online.target
+# 重启风暴上限放在 [Unit]（systemd 只认这里；写在 [Service] 会被忽略并告警）。
+# 60 秒内重启超过 5 次 → unit 进 failed，须人工 systemctl reset-failed qidi-remote。
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=qidiai
+Group=qidiai
+WorkingDirectory=/media/qidiai/1C8834DF8834B8DA/程序开发/qidicode/qidicode-portable-windows-x64/qidicode-portable
+Environment=QIDI_HOME=/media/qidiai/1C8834DF8834B8DA/程序开发/qidicode/qidicode-portable-windows-x64/qidicode-portable/.qidi
+# QIDI_AGENT_SECRET 等经此文件注入（root:root 0600，install.sh 创建）；密钥严禁上命令行（会进 ps）
+EnvironmentFile=/etc/qidi-remote.env
+# yolo 只放行读/搜/改文件；run_terminal_command 不在白名单 → 走 .qidi/config.toml 的 [permission] 规则
+ExecStart=/home/qidiai/.local/bin/qidi agent --yolo-tools read_file,grep,search_replace serve --bind 0.0.0.0:2419
+# 血泪根因：脱离终端的 serve 会阻塞在 stdin，必须显式给 null
+StandardInput=null
+StandardOutput=append:/var/log/qidi-remote.log
+StandardError=append:/var/log/qidi-remote.err
+Restart=always
+RestartSec=3
+KillMode=mixed
+TimeoutStopSec=20
+# 启动成功 = /ready 返回 200（T2b2a 的真实就绪探针：agent 未起来时是 503）。
+# ExecStartPost 失败 → systemd 判整个 unit 启动失败 → 按 Restart=always 重试，
+# 不会出现"unit active 但 agent 未就绪"的假绿。
+# TimeoutStartSec=240：探针最坏耗时 = 60 次 × (curl 2 秒 + sleep 1 秒) ≈ 180 秒，
+# 再留启动余量；systemd 默认 90 秒会先于探针超时把 unit 判失败（假失败）。
+TimeoutStartSec=240
+ExecStartPost=/usr/bin/bash /media/qidiai/1C8834DF8834B8DA/程序开发/qidicode/qidicode-portable-windows-x64/qidicode-portable/deploy/linux/wait-ready.sh http://127.0.0.1:2419/ready 60
+
+# ── T2b2b systemd 加固（最小必要集；不启用 SystemCallFilter / MemoryDenyWriteExecute）──
+# ProtectSystem=full：/usr /boot /etc 只读；本服务要写的 QIDI_HOME(/media/...)、/var/log 不受影响。
+# （/var/log/qidi-remote.* 由 systemd 在启动前打开，服务进程自身并不写它们。）
+# ProtectHome=read-only：/home 只读可读 —— ExecStart 的 wrapper 在 /home/qidiai/.local/bin 只需可读。
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+PrivateDevices=true
+RemoveIPC=true
+
+[Install]
+WantedBy=multi-user.target

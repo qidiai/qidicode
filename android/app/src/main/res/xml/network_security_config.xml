@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  release 网络安全基线：
+  - 全面禁止明文流量（cleartextTrafficPermitted=false）
+  - 仅信任系统 CA（不接受用户安装的证书）
+  release 包必须通过 wss:// / https:// 访问服务端。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
