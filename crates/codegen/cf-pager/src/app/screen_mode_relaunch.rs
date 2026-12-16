@@ -208,7 +208,7 @@ pub(crate) fn screen_mode_env_value(want_minimal: bool) -> &'static str {
 /// Shell command a user can paste when auto re-exec fails.
 ///
 /// Includes [`QIDI_SCREEN_MODE_ENV`] so the resume hits the same override path
-/// as a successful `exec` — plain `grok --resume <id>` (or even
+/// as a successful `exec` — plain `qidi --resume <id>` (or even
 /// `grok --minimal --resume <id>`) is not enough after `/fullscreen` when
 /// config/CLI would pick minimal or inline alt-screen policy. The explicit
 /// `--minimal`/`--fullscreen` flag is included too so following the hint also

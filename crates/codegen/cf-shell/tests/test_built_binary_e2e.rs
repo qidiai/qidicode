@@ -1,6 +1,6 @@
 //! Built-binary end-to-end tests for the grok (qidi-code) binary.
 //!
-//! These tests verify that the built grok binary works end-to-end against a mock
+//! These tests verify that the built qidi binary works end-to-end against a mock
 //! inference server. They catch dynamic linking failures (libgit2/OpenSSL),
 //! session initialization crashes, and protocol regressions.
 //!

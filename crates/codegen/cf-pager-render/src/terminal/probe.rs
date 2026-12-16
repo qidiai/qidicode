@@ -14,8 +14,6 @@ use std::io::Write;
 // import gated so the Windows build never sees it unused.
 #[cfg(unix)]
 use std::time::Duration;
-#[cfg(unix)]
-use std::time::Duration;
 
 /// Bounds the reply buffer against terminals that stream without a terminator.
 #[cfg(unix)]

@@ -95,7 +95,7 @@ fn ensure_local_grok_binary(binary: &Path) {
     );
 }
 
-/// Resolve grok binary: `QIDI_BINARY` env (CI) or a locally built `qidi` binary.
+/// Resolve qidi binary: `QIDI_BINARY` env (CI) or a locally built `qidi` binary.
 pub fn grok_binary() -> PathBuf {
     if let Ok(path) = std::env::var("QIDI_BINARY") {
         let p = PathBuf::from(path);

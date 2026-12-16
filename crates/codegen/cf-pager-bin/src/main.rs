@@ -2017,7 +2017,7 @@ async fn async_main() -> Result<()> {
                     println!("{}", serde_json::to_string(&payload)?);
                 } else {
                     println!(
-                        "grok {}",
+                        "qidi {}",
                         cf_version::display_version_with_commit(
                             env!("VERSION_WITH_COMMIT"),
                             cf_update::channel_label(),
@@ -2047,7 +2047,7 @@ async fn async_main() -> Result<()> {
                     };
                     anyhow::bail!(
                         "top-level {flag} applies to the pager TUI, not the agent subcommand. \
-                         Use `grok-pager agent {flag}` instead."
+                         Use `qidi agent {flag}` instead."
                     );
                 }
                 enforce_minimum_version_or_exit(&update_config).await;

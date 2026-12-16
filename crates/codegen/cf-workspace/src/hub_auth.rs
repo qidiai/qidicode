@@ -2,7 +2,7 @@
 //! `workspace_server` binary: loopback `ws://` uses a plain bearer, otherwise
 //! an auto-refreshing OIDC provider that persists rotated tokens to disk.
 //!
-//! The in-leader `grok workspace` exposure does NOT use this path — it sources
+//! The in-leader `qidi workspace` exposure does NOT use this path — it sources
 //! an in-memory provider from the leader's `AuthManager` (see
 //! `LeaderAuthProvider`) to avoid racing the leader's own auth.json writer.
 
@@ -74,7 +74,7 @@ struct AuthEntry {
 
 fn default_auth_path() -> anyhow::Result<PathBuf> {
     let grok = cf_config::user_grok_home()
-        .ok_or_else(|| anyhow::anyhow!("no user grok home (set $QIDI_HOME or $HOME)"))?;
+        .ok_or_else(|| anyhow::anyhow!("no user QIDI home (set $QIDI_HOME or $HOME)"))?;
     Ok(grok.join("auth.json"))
 }
 

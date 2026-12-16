@@ -112,7 +112,7 @@ impl SlashCommand for ModelCommand {
         // the picker's group expansion instead of a confusing Unknown error.
         if is_group_phase(ctx.models, trimmed) {
             return CommandResult::Error(format!(
-                "'{trimmed}' is a model source group - expand it in the picker and pick a model"
+                "'{trimmed}' is a folded group - expand it in the picker and pick a model"
             ));
         }
 
@@ -211,56 +211,132 @@ fn model_row(
     }
 }
 
-/// One row per logical model, with source-grouped models folded into
-/// collapsed group rows. Ungrouped models keep catalog order first; group
-/// rows follow in first-appearance order, so a source contributing many
-/// models (e.g. a 30-channel relay) tucks away behind one row. A group
-/// row's `insert_text` ends with a space so every picker surface (prompt
-/// dropdown, ArgPicker modal, dashboard dispatch) chains into the group's
-/// expanded model list.
+/// Read the routing slug from a model's ACP metadata. Set from the model's
+/// `model` field (relayed through the `model` key in ACP meta). Models that
+/// share a routing slug across different providers (渠道商) fold together in
+/// the "by model" view.
+fn model_slug_of(info: &acp::ModelInfo) -> String {
+    info.meta
+        .as_ref()
+        .and_then(|m| m.get("model"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| info.name.clone())
+}
+
+/// Strip the trailing " (provider)" suffix from a display name to recover the
+/// bare model label (e.g. "GLM 5.3 (CodeLy Pool)" -> "GLM 5.3").
+fn strip_provider_suffix(name: &str) -> String {
+    match name.rsplit_once(" (") {
+        Some((prefix, _)) if !prefix.is_empty() => prefix.to_string(),
+        _ => name.to_string(),
+    }
+}
+
+/// A collapsed fold row shared by the provider view ("<label> ▸ N models") and
+/// the model view ("<label> ▸ N providers"). `trigger` is the text the picker
+/// matches to expand the group; `insert_text` ends with a space so every
+/// picker surface (prompt dropdown, ArgPicker modal, dashboard dispatch)
+/// chains into the expanded member list.
+#[allow(clippy::too_many_arguments)]
+fn fold_row(
+    display_label: &str,
+    trigger: &str,
+    count: usize,
+    unit: &str,
+    has_current: bool,
+    member_names: &[String],
+    expand_hint: &str,
+) -> ArgItem {
+    // match_text carries the trigger plus every member name so the fold row
+    // still surfaces when the user types any member fragment while collapsed.
+    let mut match_text = trigger.to_string();
+    for name in member_names {
+        match_text.push(' ');
+        match_text.push_str(name);
+    }
+    let count_str = if count == 1 {
+        format!("1 {unit}")
+    } else {
+        format!("{count} {unit}s")
+    };
+    ArgItem {
+        display: format!(
+            "{display_label} \u{25B8} {count_str}{}",
+            if has_current { " (current)" } else { "" },
+        ),
+        match_text,
+        insert_text: format!("{trigger} "),
+        description: expand_hint.to_string(),
+    }
+}
+
+/// The `/model` picker shows BOTH groupings at once:
+///   1. 按渠道商 (by provider) — one collapsed row per source group
+///      (`<provider> ▸ N models`); expanding lists that provider's models.
+///   2. 按模型 (by model) — one row per routing slug. A slug served by a
+///      single provider is a plain selectable row; a slug served by several
+///      providers folds into `<model> ▸ N providers`, expanding to pick the
+///      provider.
 fn build_model_items(models: &ModelState) -> Vec<ArgItem> {
     let current_id = models.current.as_ref();
-    let mut items: Vec<ArgItem> = Vec::with_capacity(models.available.len());
-    // Label -> (member display names, any-member-is-current), first-appearance order.
-    let mut groups: IndexMap<String, (Vec<String>, bool)> = IndexMap::new();
+    let mut items: Vec<ArgItem> = Vec::with_capacity(models.available.len() + 8);
+
+    // ── 按渠道商 (by provider): one fold row per source group ──
+    // provider -> (member display names, any-member-is-current), first-appearance order.
+    let mut providers: IndexMap<String, (Vec<String>, bool)> = IndexMap::new();
     for (id, info) in &models.available {
-        if let Some(label) = group_of(info) {
-            let entry = groups.entry(label).or_insert_with(|| (Vec::new(), false));
-            entry.0.push(info.name.clone());
-            entry.1 |= current_id == Some(id);
-            continue;
+        if let Some(provider) = group_of(info) {
+            let e = providers
+                .entry(provider)
+                .or_insert_with(|| (Vec::new(), false));
+            e.0.push(info.name.clone());
+            e.1 |= current_id == Some(id);
         }
-        items.push(model_row(id, info, current_id));
     }
-    for (label, (names, has_current)) in groups {
-        // match_text carries the label plus every member name so the group
-        // row still surfaces when the user types any member fragment while
-        // the group is collapsed.
-        let mut match_text = format!("{label} group");
-        for name in &names {
-            match_text.push(' ');
-            match_text.push_str(name);
-        }
-        let count = if names.len() == 1 {
-            "1 model".to_string()
+    for (provider, (names, has_current)) in &providers {
+        items.push(fold_row(
+            provider,
+            provider,
+            names.len(),
+            "model",
+            *has_current,
+            names,
+            "渠道商 / provider — Enter to expand its models",
+        ));
+    }
+
+    // ── 按模型 (by model): one row per routing slug ──
+    // slug (lowercased) -> [(id, info)], first-appearance order.
+    let mut slugs: IndexMap<String, Vec<(&acp::ModelId, &acp::ModelInfo)>> = IndexMap::new();
+    for (id, info) in &models.available {
+        let key = model_slug_of(info).to_ascii_lowercase();
+        slugs.entry(key).or_default().push((id, info));
+    }
+    for (key, members) in &slugs {
+        if members.len() == 1 {
+            let (id, info) = members[0];
+            items.push(model_row(id, info, current_id));
         } else {
-            format!("{} models", names.len())
-        };
-        items.push(ArgItem {
-            display: format!(
-                "{label} \u{25B8} {count}{}",
-                if has_current { " (current)" } else { "" },
-            ),
-            match_text,
-            // Trailing space chains the picker into the group's model list.
-            insert_text: format!("{label} "),
-            description: "Source group - Enter to expand".to_string(),
-        });
+            let has_current = members.iter().any(|(id, _)| current_id == Some(*id));
+            let label = strip_provider_suffix(&members[0].1.name);
+            let names: Vec<String> = members.iter().map(|(_, i)| i.name.clone()).collect();
+            items.push(fold_row(
+                &label,
+                key,
+                members.len(),
+                "provider",
+                has_current,
+                &names,
+                "模型 / model — Enter to pick a provider",
+            ));
+        }
     }
     items
 }
 
-/// Expanded group rows: one plain row per member of `label`. Member
+/// Expanded provider rows: one plain row per member of `label`. Member
 /// `match_text` gets a `<sort-key> <label> ` prefix so the controller's
 /// fuzzy rank matches the full `<label> <fragment>` query and the
 /// alphabetical tiebreak preserves catalog order.
@@ -283,8 +359,25 @@ fn group_member_items(models: &ModelState, label: &str) -> Vec<ArgItem> {
     items
 }
 
-/// Distinct group labels in first-appearance order, longest first (so a
-/// label that prefixes another wins prefix disambiguation).
+/// Expanded model rows: one plain row per provider serving `slug_key`.
+fn model_member_items(models: &ModelState, slug_key: &str) -> Vec<ArgItem> {
+    let current_id = models.current.as_ref();
+    let lower = slug_key.to_ascii_lowercase();
+    let mut items: Vec<ArgItem> = Vec::new();
+    for (id, info) in models.available.iter() {
+        if !model_slug_of(info).eq_ignore_ascii_case(&lower) {
+            continue;
+        }
+        let mut item = model_row(id, info, current_id);
+        let sort_prefix = char::from(b'a' + items.len().min(25) as u8);
+        item.match_text = format!("{sort_prefix} {slug_key} {}", item.match_text);
+        items.push(item);
+    }
+    items
+}
+
+/// Distinct provider (source-group) labels in first-appearance order,
+/// longest first (so a label that prefixes another wins disambiguation).
 fn group_labels(models: &ModelState) -> Vec<String> {
     let mut labels: Vec<String> = Vec::new();
     for info in models.available.values() {
@@ -298,43 +391,87 @@ fn group_labels(models: &ModelState) -> Vec<String> {
     labels
 }
 
-/// The group label an args query targets: the query equals the label or
-/// starts with `<label> ` (case-insensitive). `None` = not in a group phase.
-fn group_phase_label(models: &ModelState, args_query: &str) -> Option<String> {
+/// Distinct foldable model slugs (routing slug, lowercased, served by more
+/// than one provider), longest first.
+fn model_slug_labels(models: &ModelState) -> Vec<String> {
+    let mut counts: IndexMap<String, usize> = IndexMap::new();
+    for info in models.available.values() {
+        *counts
+            .entry(model_slug_of(info).to_ascii_lowercase())
+            .or_insert(0) += 1;
+    }
+    let mut labels: Vec<String> = counts
+        .into_iter()
+        .filter(|(_, c)| *c > 1)
+        .map(|(k, _)| k)
+        .collect();
+    labels.sort_by_key(|l| std::cmp::Reverse(l.len()));
+    labels
+}
+
+/// Which fold phase an args query targets: a provider group or a model
+/// (routing-slug) group.
+enum GroupPhase {
+    Provider(String),
+    Model(String),
+}
+
+/// The fold phase an args query targets: the query equals the trigger or
+/// starts with `<trigger> ` (case-insensitive). Provider labels are checked
+/// before model slugs so an owner label never masquerades as a model slug.
+/// `None` = not in a fold phase.
+fn group_phase(models: &ModelState, args_query: &str) -> Option<GroupPhase> {
     let trimmed = args_query.trim();
     if trimmed.is_empty() {
         return None;
     }
     let lower = trimmed.to_ascii_lowercase();
-    group_labels(models).into_iter().find(|label| {
+    for label in group_labels(models) {
         let ll = label.to_ascii_lowercase();
-        lower == ll || lower.starts_with(&format!("{ll} "))
-    })
+        if lower == ll || lower.starts_with(&format!("{ll} ")) {
+            return Some(GroupPhase::Provider(label));
+        }
+    }
+    for key in model_slug_labels(models) {
+        if lower == key || lower.starts_with(&format!("{key} ")) {
+            return Some(GroupPhase::Model(key));
+        }
+    }
+    None
 }
 
-/// Whether the args query targets a folded source group. Exported for the
-/// ArgPicker chain guard (a group phase always keeps the picker open) and
-/// `/model` run (a bare label isn't a model).
+/// Whether the args query targets a folded group (provider or model).
+/// Exported for the ArgPicker chain guard (a fold phase always keeps the
+/// picker open) and `/model` run (a bare trigger isn't a model).
 pub(crate) fn is_group_phase(models: &ModelState, args_query: &str) -> bool {
-    group_phase_label(models, args_query).is_some()
+    group_phase(models, args_query).is_some()
 }
 
-/// Expanded member rows for the current group phase, or `None` when the
-/// query doesn't target a group (or the group has no members).
+/// Expanded member rows for the current fold phase, or `None` when the query
+/// doesn't target a fold (or the fold has no members).
 fn detect_group_phase_items(models: &ModelState, args_query: &str) -> Option<Vec<ArgItem>> {
-    let label = group_phase_label(models, args_query)?;
-    let items = group_member_items(models, &label);
-    if items.is_empty() { None } else { Some(items) }
+    match group_phase(models, args_query)? {
+        GroupPhase::Provider(label) => {
+            let items = group_member_items(models, &label);
+            if items.is_empty() { None } else { Some(items) }
+        }
+        GroupPhase::Model(key) => {
+            let items = model_member_items(models, &key);
+            if items.is_empty() { None } else { Some(items) }
+        }
+    }
 }
 
 /// Title for the ArgPicker modal at the current `/model` phase.
 pub(crate) fn picker_phase_title(models: &ModelState, args_query: &str) -> String {
     if detect_effort_phase(models, args_query).is_some() {
         "Pick reasoning effort".to_string()
-    } else if let Some(label) = group_phase_label(models, args_query) {
-        format!("Pick {label} model")
     } else {
-        "Pick model".to_string()
+        match group_phase(models, args_query) {
+            Some(GroupPhase::Provider(label)) => format!("Pick {label} model"),
+            Some(GroupPhase::Model(key)) => format!("Pick provider for {key}"),
+            None => "Pick model".to_string(),
+        }
     }
 }
 
@@ -660,6 +797,30 @@ mod tests {
         )
     }
 
+    /// A model carrying both a routing slug (`model` meta) and a provider
+    /// group (`group` meta) — the shape produced for relay/catalog entries.
+    fn relay_model(
+        id: &str,
+        name: &str,
+        slug: &str,
+        group: &str,
+    ) -> (acp::ModelId, acp::ModelInfo) {
+        let id = acp::ModelId::new(Arc::from(id));
+        let mut meta = serde_json::Map::new();
+        meta.insert(
+            "model".to_string(),
+            serde_json::Value::String(slug.to_string()),
+        );
+        meta.insert(
+            "group".to_string(),
+            serde_json::Value::String(group.to_string()),
+        );
+        (
+            id.clone(),
+            acp::ModelInfo::new(id, name.to_string()).meta(Some(meta)),
+        )
+    }
+
     #[test]
     fn grouped_models_fold_into_one_row() {
         let mut state = ModelState::default();
@@ -672,19 +833,26 @@ mod tests {
 
         let cmd = ModelCommand;
         let items = cmd.suggest_args(&model_ctx(&state), "").unwrap();
-        // Ungrouped models keep catalog order first; group rows follow.
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].display, "Grok 4.5");
-        let group = &items[1];
+        // 按渠道商 first: one fold row per provider.
+        let provider_row = &items[0];
         assert!(
-            group.display.contains("workbuddy"),
+            provider_row.display.contains("workbuddy"),
             "got: {}",
-            group.display
+            provider_row.display
         );
-        assert!(group.display.contains("2 models"), "got: {}", group.display);
-        assert_eq!(group.insert_text, "workbuddy ");
-        assert!(group.match_text.contains("wb-hy3"));
-        assert!(group.match_text.contains("wb-glm-5.3"));
+        assert!(
+            provider_row.display.contains("2 models"),
+            "got: {}",
+            provider_row.display
+        );
+        assert_eq!(provider_row.insert_text, "workbuddy ");
+        assert!(provider_row.match_text.contains("wb-hy3"));
+        assert!(provider_row.match_text.contains("wb-glm-5.3"));
+        // 按模型: each single-provider slug renders as a plain selectable row.
+        let displays: Vec<&str> = items.iter().map(|i| i.display.as_str()).collect();
+        assert!(displays.contains(&"Grok 4.5"), "got: {displays:?}");
+        assert!(displays.contains(&"wb-hy3"), "got: {displays:?}");
+        assert!(displays.contains(&"wb-glm-5.3"), "got: {displays:?}");
     }
 
     #[test]
@@ -718,14 +886,94 @@ mod tests {
         state.available.insert(pid, pinfo);
         state.available.insert(wid, winfo);
 
-        // "kimi" is not a group label: still the collapsed top list (the
-        // caller's matcher surfaces the group row via its match_text).
+        // "kimi" is neither a provider label nor a multi-provider slug: still
+        // the full collapsed list (caller's matcher surfaces rows via match_text).
         let cmd = ModelCommand;
         let items = cmd.suggest_args(&model_ctx(&state), "kimi").unwrap();
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].display, "Grok 4.5");
-        assert!(items[1].display.contains("workbuddy"));
-        assert!(items[1].match_text.contains("wb-kimi-k2.7"));
+        assert!(
+            items[0].display.contains("workbuddy"),
+            "got: {}",
+            items[0].display
+        );
+        assert!(
+            items[0].display.contains("1 model"),
+            "got: {}",
+            items[0].display
+        );
+        assert!(items[0].match_text.contains("wb-kimi-k2.7"));
+        let displays: Vec<&str> = items.iter().map(|i| i.display.as_str()).collect();
+        assert!(displays.contains(&"Grok 4.5"), "got: {displays:?}");
+    }
+
+    #[test]
+    fn model_first_folds_multi_provider_slug() {
+        // Same routing slug "glm-5.3" served by 3 providers -> one model fold row.
+        let mut state = ModelState::default();
+        let (a, ai) = relay_model(
+            "relay-a-glm",
+            "GLM 5.3 (CodeLy Pool)",
+            "glm-5.3",
+            "CodeLy Pool",
+        );
+        let (b, bi) = relay_model("relay-b-glm", "GLM 5.3 (ApiGoto)", "glm-5.3", "ApiGoto");
+        let (c, ci) = relay_model(
+            "lan-glm",
+            "CodeLy Glm 5.3 (LAN 222)",
+            "glm-5.3",
+            "CodeLy LAN 222",
+        );
+        state.available.insert(a, ai);
+        state.available.insert(b, bi);
+        state.available.insert(c, ci);
+
+        let cmd = ModelCommand;
+        let items = cmd.suggest_args(&model_ctx(&state), "").unwrap();
+        let model_row = items
+            .iter()
+            .find(|i| i.insert_text == "glm-5.3 ")
+            .unwrap_or_else(|| panic!("no model fold row in {items:?}"));
+        assert!(
+            model_row.display.contains("3 providers"),
+            "got: {}",
+            model_row.display
+        );
+        assert!(model_row.match_text.contains("GLM 5.3 (CodeLy Pool)"));
+        assert!(model_row.match_text.contains("GLM 5.3 (ApiGoto)"));
+
+        // Expanding the slug lists each provider as a selectable row.
+        let expanded = cmd
+            .suggest_args(&model_ctx(&state), "glm-5.3 ")
+            .unwrap_or_else(|| panic!("slug should expand"));
+        assert_eq!(expanded.len(), 3, "got: {expanded:?}");
+        assert!(
+            expanded
+                .iter()
+                .all(|i| i.display.to_lowercase().contains("glm 5.3")),
+            "got: {expanded:?}"
+        );
+
+        // run() rejects the bare slug as a folded trigger.
+        let mut ctx = dummy_exec_ctx(&state);
+        match ModelCommand.run(&mut ctx, "glm-5.3") {
+            CommandResult::Error(msg) => assert!(msg.contains("folded group"), "got: {msg}"),
+            other => panic!("expected Error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn provider_label_expands_before_model_slug() {
+        // A provider label is matched before any model slug, even when a slug
+        // shares the label as a prefix ("amd" provider vs "amd/d3" slug).
+        let mut state = ModelState::default();
+        let (a, ai) = relay_model("r-a", "D3 (AMD)", "d3", "AMD");
+        let (b, bi) = relay_model("r-b", "D3 Prefixed (AMD)", "amd/d3", "AMD");
+        state.available.insert(a, ai);
+        state.available.insert(b, bi);
+
+        let cmd = ModelCommand;
+        let items = cmd.suggest_args(&model_ctx(&state), "AMD").unwrap();
+        assert_eq!(items.len(), 2, "got: {items:?}");
+        assert!(items.iter().all(|i| i.display.contains("D3")));
     }
 
     #[test]
@@ -739,19 +987,19 @@ mod tests {
 
         let cmd = ModelCommand;
         let items = cmd.suggest_args(&model_ctx(&state), "").unwrap();
-        let group = items.last().unwrap();
+        let provider_row = items
+            .iter()
+            .find(|i| i.display.contains("workbuddy"))
+            .expect("provider fold row");
         assert!(
-            group.display.contains("(current)"),
+            provider_row.display.contains("(current)"),
             "got: {}",
-            group.display
+            provider_row.display
         );
 
         let mut ctx = dummy_exec_ctx(&state);
-        let result = ModelCommand.run(&mut ctx, "workbuddy");
-        match result {
-            CommandResult::Error(msg) => {
-                assert!(msg.contains("source group"), "got: {msg}");
-            }
+        match ModelCommand.run(&mut ctx, "workbuddy") {
+            CommandResult::Error(msg) => assert!(msg.contains("folded group"), "got: {msg}"),
             other => panic!("expected Error, got {other:?}"),
         }
     }

@@ -324,7 +324,7 @@ pub async fn is_version_cache_fresh() -> bool {
 
 pub use cf_version::installed as get_installed_qidi_version;
 
-/// Version of the managed grok binary currently on disk, read from the
+/// Version of the managed qidi binary currently on disk, read from the
 /// `~/.qidi/bin/grok` symlink target (`../downloads/grok-<version>-<platform>`)
 /// without exec'ing anything.
 ///

@@ -3,7 +3,7 @@
 //!
 //! Wires together wiremock GitHub API/download routes + an isolated `QIDI_HOME`
 //! tempdir so we can verify the full install pipeline:
-//!   fetch version → download grok binary → chmod → atomic symlink →
+//!   fetch version → download qidi binary → chmod → atomic symlink →
 //!   cleanup_old_downloads → persist installer config.
 //!
 //! The function reads `grok_home()` (a process-wide `OnceLock`), so all

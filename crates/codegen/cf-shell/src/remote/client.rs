@@ -924,6 +924,9 @@ pub fn parse_remote_model_value(
             .get("streamToolCalls")
             .or_else(|| obj.get("stream_tool_calls"))
             .and_then(|v| v.as_bool()),
+        group: get_string(obj, "group")
+            .or_else(|| meta.and_then(|m| get_string(m, "group")))
+            .filter(|s| !s.trim().is_empty()),
         laziness_detector: get_object(obj, "lazinessDetector")
             .or_else(|| get_object(obj, "laziness_detector"))
             .or_else(|| meta.and_then(|m| get_object(m, "lazinessDetector")))

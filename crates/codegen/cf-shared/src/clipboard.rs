@@ -1175,14 +1175,12 @@ mod platform {
 // ---------------------------------------------------------------------------
 #[cfg(all(not(target_os = "macos"), not(target_os = "android")))]
 mod platform {
-    #[cfg(target_os = "linux")]
-    use std::process::{Command, Stdio};
-    use super::ImageData;
     // The Linux Wayland/X11 CLI fallbacks (wl-copy/xclip/xsel probes and
     // payload pipes below) spawn subprocesses; import here, gated to linux,
     // so the Windows build never sees an unused import.
     #[cfg(target_os = "linux")]
     use std::process::{Command, Stdio};
+    use super::ImageData;
     
 
     /// No subprocess-free pasteboard probe exists off-macOS.

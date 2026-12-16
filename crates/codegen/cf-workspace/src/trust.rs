@@ -252,7 +252,7 @@ impl TrustStore {
             tracing::warn!(
                 path = %canonical.display(),
                 trusted,
-                "folder trust: no user grok home resolved; trust decision not recorded"
+                "folder trust: no user QIDI home resolved; trust decision not recorded"
             );
             return Ok(());
         };
@@ -490,7 +490,7 @@ impl Drop for ExclusiveLock {
 /// path per line; each becomes a folder-trust grant so the unified gate honors
 /// prior decisions. The legacy file is then renamed to `*.migrated` so it is
 /// read only once. A no-op when the legacy file is absent/already migrated or no
-/// user grok home resolves.
+/// user QIDI home resolves.
 pub fn migrate_legacy_hook_trust() {
     // Local/dev builds do NO trust-store I/O: skip the load + legacy-file rename.
     if crate::folder_trust::folder_trust_inert() {

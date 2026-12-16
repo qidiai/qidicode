@@ -1,6 +1,6 @@
-//! Headless mode (`grok -p`) test runner.
+//! Headless mode (`qidi -p`) test runner.
 //!
-//! Runs the grok binary as a subprocess with the mock server, captures output.
+//! Runs the qidi binary as a subprocess with the mock server, captures output.
 
 use std::path::Path;
 use std::process::ExitStatus;
@@ -44,7 +44,7 @@ pub async fn run_headless_with_cmd(mut cmd: tokio::process::Command) -> Headless
     let binary = grok_binary();
     let mut child = cmd
         .spawn()
-        .unwrap_or_else(|e| panic!("failed to spawn grok binary at {}: {e}", binary.display()));
+        .unwrap_or_else(|e| panic!("failed to spawn qidi binary at {}: {e}", binary.display()));
 
     let stdout = child.stdout.take().expect("child stdout missing");
     let stderr = child.stderr.take().expect("child stderr missing");
@@ -70,7 +70,7 @@ pub async fn run_headless_with_cmd(mut cmd: tokio::process::Command) -> Headless
     {
         Ok(result) => (
             result.unwrap_or_else(|e| {
-                panic!("failed to wait for grok binary {}: {e}", binary.display())
+                panic!("failed to wait for qidi binary {}: {e}", binary.display())
             }),
             false,
         ),
@@ -78,7 +78,7 @@ pub async fn run_headless_with_cmd(mut cmd: tokio::process::Command) -> Headless
             let _ = child.kill().await;
             let status = child.wait().await.unwrap_or_else(|e| {
                 panic!(
-                    "failed to kill timed out grok binary {}: {e}",
+                    "failed to kill timed out qidi binary {}: {e}",
                     binary.display()
                 )
             });

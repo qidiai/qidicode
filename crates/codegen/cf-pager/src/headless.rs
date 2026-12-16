@@ -1084,7 +1084,7 @@ pub async fn run_single_turn(
     );
 
     // No agent-level hub client URL (gateway-only cloud; workspace provider
-    // hub_url lives on `grok workspace` / WorkspaceStartArgs only).
+    // hub_url lives on `qidi workspace` / WorkspaceStartArgs only).
 
     apply_agent_flag(&options.agent, &mut agent_config);
 

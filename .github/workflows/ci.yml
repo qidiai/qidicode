@@ -231,6 +231,43 @@ jobs:
         env:
           CARGO_PROFILE_TEST_DEBUG: "0"
 
+  test-isolated-linux:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_TEST_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler ripgrep
+
+      - name: Locate protobuf compiler
+        run: echo "PROTOC=$(command -v protoc)" >> "$GITHUB_ENV"
+
+      - name: Run isolated harness unit tests
+        run: python3 -m unittest discover -s tools/test -p 'test_*.py' -v
+
+      - name: Run isolated Rust smoke suite
+        run: ./tools/test/run-rust-suite.sh --smoke
+
+      - name: Run isolated Rust suite
+        run: ./tools/test/run-rust-suite.sh --test-threads 2
+
+      - name: Upload isolated Linux test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qidi-test-results-test-isolated-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/tmp/qidi-test-results/
+          if-no-files-found: warn
+
   test-install-sh:
     # The bash-installer blitz (cf-update/tests/test_install_sh.rs)
     # shells out to /bin/bash, so on the windows-latest test job

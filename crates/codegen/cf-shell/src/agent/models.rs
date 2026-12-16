@@ -3402,6 +3402,7 @@ mod tests {
             compaction_at_tokens: None,
             show_model_fingerprint: false,
             stream_tool_calls: None,
+            group: None,
             laziness_detector: config::LazinessDetectorPerModelConfig::default(),
         }
     }

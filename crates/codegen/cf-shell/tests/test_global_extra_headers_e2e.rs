@@ -1,6 +1,6 @@
 //! End-to-end test for the global `[models]` defaults.
 //!
-//! Runs the built grok binary against the mock inference server with a
+//! Runs the built qidi binary against the mock inference server with a
 //! caller-owned `$QIDI_HOME` whose `config.toml` sets every global `[models]`
 //! default. Asserts the turn succeeds with all of them set and that the
 //! wire-observable one — `extra_headers` — reaches the `/v1/chat/completions`

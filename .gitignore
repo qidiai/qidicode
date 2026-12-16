@@ -72,3 +72,21 @@ _trash/
 # ---- 2026-10-14 Android WebView 壳工程 + CI（T2 乐团交付）----
 !android/
 !android/**
+
+
+# 2026-11-09: 仓库根历史散落条目分类暂存区
+_archive/
+
+# Android 构建产物（本地/CI）
+android/.gradle/
+android/app/build/
+android/build/
+# 构建入口 deploy/android/build-apk-linux.sh 的产物归集目录（APK/SHA256SUMS/BUILDINFO 等）
+android/dist/
+
+# Android 发布工程：本地路径与签名材料一律不入库（T1）
+android/local.properties
+android/**/*.jks
+android/**/*.keystore
+android/app/src/**/keystore*
+android/.qidi-signing/

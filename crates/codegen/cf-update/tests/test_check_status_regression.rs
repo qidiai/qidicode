@@ -1,4 +1,6 @@
-//! End-to-end regression tests for `check_update_status` JSON contract.
+//! End-to-end regression tests for `check_update_status` that lock in the
+//! exact JSON shape produced by `qidi update --check --json` for the failure
+//! modes that real users have hit in the wild.
 //!
 //! Covers the retired npm installer (clear GitHub migration error) and the
 //! GitHub Releases HTTP path (newer/older/same/HTTP failure). No fake `gh`

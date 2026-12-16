@@ -37,7 +37,7 @@ fn is_valid_name(name: &str) -> bool {
 /// `<grok_home>` or an explanatory error (never a cwd-relative fallback).
 fn grok_home_root() -> Result<std::path::PathBuf, String> {
     cf_config::user_grok_home()
-        .ok_or_else(|| "`grok home` not resolvable (no QIDI_HOME, no home dir)".to_string())
+        .ok_or_else(|| "`qidi home` not resolvable (no QIDI_HOME, no home dir)".to_string())
 }
 
 fn skills_dir(root: &std::path::Path) -> std::path::PathBuf {

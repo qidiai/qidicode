@@ -1349,7 +1349,7 @@ pub struct Config {
     /// `[model.*]` overrides from config.toml. Resolve via `resolve_model_list()`.
     #[serde(skip)]
     pub config_models: IndexMap<String, ConfigModelOverride>,
-    /// Warnings from `[model.*]` parsing; surfaced by `grok inspect`.
+    /// Warnings from `[model.*]` parsing; surfaced by `qidi inspect`.
     #[serde(skip)]
     pub model_override_warnings: Vec<super::config_model_override_parse::ModelOverrideWarning>,
     pub grok_com_config: GrokComConfig,
@@ -3489,6 +3489,9 @@ struct DefaultModelJson {
     /// Optional per-model extra headers (e.g. anthropic-version).
     #[serde(default)]
     extra_headers: IndexMap<String, String>,
+    /// Optional source-group tag (渠道商/provider) for the `/model` picker.
+    #[serde(default)]
+    group: Option<String>,
 }
 fn default_models(endpoints: &EndpointsConfig) -> IndexMap<String, ModelEntryConfig> {
     let root: serde_json::Value = serde_json::from_str(crate::models::DEFAULT_MODELS_JSON)
@@ -3558,6 +3561,7 @@ fn default_models(endpoints: &EndpointsConfig) -> IndexMap<String, ModelEntryCon
                 show_model_fingerprint: m.show_model_fingerprint,
                 stream_tool_calls: None,
                 laziness_detector: LazinessDetectorPerModelConfig::default(),
+                group: m.group,
             };
             (key, config)
         })
@@ -3681,6 +3685,11 @@ pub struct ModelEntryConfig {
     /// the all-disabled state via `#[serde(default)]`.
     #[serde(default, skip_serializing_if = "is_default_laziness_detector")]
     pub laziness_detector: LazinessDetectorPerModelConfig,
+    /// Optional source-group tag (渠道商/provider). Models sharing a group
+    /// fold into one `/model` picker row. Set from `group` in
+    /// default_models.json or a `[model.<id>]` override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 /// True when `cfg` equals the all-disabled default. Derives `PartialEq`
 /// on `f32`, which is fine for the current shape because both `f32`
@@ -4096,7 +4105,7 @@ impl ModelInfo {
     /// Extract shared model metadata from a flat config entry.
     pub fn from_config(entry: &ModelEntryConfig) -> Self {
         ModelInfo {
-            group: None,
+            group: entry.group.clone(),
             user_selectable: true,
             id: entry.id.clone(),
             model: entry.model.clone(),
@@ -5281,6 +5290,10 @@ pub fn to_acp_model_info(
                         serde_json::Value::String(group.to_string()),
                     );
                 }
+                map.insert(
+                    "model".to_string(),
+                    serde_json::Value::String(info.model.clone()),
+                );
                 if map.is_empty() { None } else { Some(map) }
             };
             (
@@ -6926,6 +6939,7 @@ reasoning_effort = "low"
             show_model_fingerprint: false,
             stream_tool_calls: None,
             laziness_detector: LazinessDetectorPerModelConfig::default(),
+            group: None,
         };
         let info = ModelInfo::from_config(&entry);
         assert!(info.use_concise);
@@ -7085,6 +7099,7 @@ reasoning_effort = "low"
             show_model_fingerprint: false,
             stream_tool_calls: None,
             laziness_detector: LazinessDetectorPerModelConfig::default(),
+            group: None,
         };
         let info = ModelInfo::from_config(&entry);
         assert_eq!(info.agent_type, "codex");
@@ -7536,6 +7551,7 @@ reasoning_effort = "low"
             show_model_fingerprint: false,
             stream_tool_calls: None,
             laziness_detector: LazinessDetectorPerModelConfig::default(),
+            group: None,
         };
         let info = ModelInfo::from_config(&entry);
         assert_eq!(info.inference_idle_timeout_secs, Some(120));

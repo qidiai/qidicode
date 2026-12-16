@@ -137,6 +137,18 @@
 16. 长编译起手在 Git Bash 设 `RUSTC_WRAPPER=''`（PowerShell 用 `$env:RUSTC_WRAPPER=''`），防 sccache 污染 target 缓存。
 17. `run_terminal_command` 会回收常驻/GUI 子进程；`nohup`/`&`/`Start-Process` 无效，用 `[WMIClass]'root\cimv2:Win32_Process'` 在 Job 外创建并跨调用探活；WMI 继承不到当前 shell 环境变量，路径写绝对路径。
 
+
+### 11.1 Linux 本机硬约束（2026-12-16 合并线）
+
+1. **仓库路径**：`/media/qidiai/1C8834DF8834B8DA/程序开发/qidicode/qidicode-portable-windows-x64/qidicode-portable`（外置盘挂载、路径含中文，shell 命令一律加引号）；集成工作树 `/home/qidiai/qidicode-laptop`。
+2. **全局命令**：`~/.local/bin/qidi`（wrapper：`export QIDI_HOME="$HOME/.qidi"` 后 exec）；配置/会话根 `~/.qidi/`，缺失会导致启动不正常。
+3. **云端路由/模型目录**：`luyou.qidiai.ltd:8443`；内置 catalog `crates/codegen/cf-models/default_models.json`（合并后 323 条 / 22 渠道）+ `config.toml` 的 `[model.*]` 覆盖；`allowed_models`/`hidden_models` 用 glob；API key 在 `~/.bashrc` 的 `CODELY_PROXY_API_KEY`；**勿在 `[endpoints]` 加 `models_base_url`**（会绕过内置目录）。详见 `docs/ops/cloud-model-catalog-sync.md`。
+4. **构建**：`cargo build --release -p cf-pager-bin --bin qidi -j 4`；`cargo check --workspace`；无 OS 沙箱时 headless 自测需 `--ack-no-sandbox`。
+5. **`rg`**：不在 PATH；用 `git grep`/`find` 或 vendored `~/vendor/rg-15.0.0/rg`。
+6. **内存 32GB**：跑 cf-shell/cf-tools 测试前先 `free -g`；吃紧时 `CARGO_PROFILE_DEV_DEBUG=0` 并把 `CARGO_TARGET_DIR` 指到空余盘。
+7. **sccache 污染 target**：出现 `E0460` 用 `RUSTC_WRAPPER=''` 重编，仍报错再 `cargo clean -p <crate>`；清理遵守「先列内容、只精准清 crate」铁律。
+8. **其他会话常驻进程**：绝不擅杀。
+
 其他环境细节与脚本路径见 `docs/ops/qidicode-迭代文档.md` 与既有 runbook，不在本文件复制。
 
 ## 12. 构建与测试

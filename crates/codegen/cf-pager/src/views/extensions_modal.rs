@@ -2351,7 +2351,7 @@ pub(crate) fn mcp_section_children_hidden(
 pub fn derive_source_label(source_dir: &str) -> (String, bool) {
     let grok = cf_config::grok_home();
     let source_path = std::path::Path::new(source_dir);
-    // Plugin / installed-plugin dirs, under the user grok home (QIDI_HOME-aware)
+    // Plugin / installed-plugin dirs, under the user QIDI home (QIDI_HOME-aware)
     // or a project-scoped `{cwd}/.qidi/<subdir>/`. Returns the first path
     // component after the subdir (the plugin's install directory name).
     let plugin_name = |subdir: &str| -> Option<String> {

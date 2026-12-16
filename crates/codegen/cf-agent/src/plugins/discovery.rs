@@ -338,7 +338,7 @@ pub fn discover_plugins(
     }
 
     // 4-5. User plugins: $QIDI_HOME/plugins, legacy ~/.qidi/plugins, ~/.claude/plugins.
-    // Gate the grok plugins dir on user_grok_home() so a project's .qidi/plugins
+    // Gate the qidi plugins dir on user_grok_home() so a project's .qidi/plugins
     // is never scanned as user-global when no home resolves.
     let grok = cf_config::user_grok_home();
     let plugin_dirs = user_plugin_dirs(dirs::home_dir().as_deref(), grok.as_deref());

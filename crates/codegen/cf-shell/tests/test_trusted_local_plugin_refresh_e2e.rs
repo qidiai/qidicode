@@ -202,7 +202,7 @@ fn trusted_local_refresh_surfaces_new_agent_via_discovery() {
 
 /// Full binary smoke: session start runs refresh then writes session JSON.
 #[tokio::test]
-#[ignore = "requires pre-built grok binary; run with --ignored"]
+#[ignore = "requires pre-built qidi binary; run with --ignored"]
 #[serial]
 async fn headless_session_refreshes_trusted_local_plugin_and_writes_session_json() {
     let server = MockInferenceServer::start()
