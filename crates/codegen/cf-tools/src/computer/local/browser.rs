@@ -200,10 +200,7 @@ impl LocalBrowserBackend {
                          run browser_snapshot first and use a fresh ref"
                     )));
                 }
-                Some(RefLookup {
-                    state,
-                    css: None,
-                }) if state == "no_snapshot" => {
+                Some(RefLookup { state, css: None }) if state == "no_snapshot" => {
                     return Err(ComputerError::io(format!(
                         "ref {selector} cannot be resolved: this page has no snapshot refs \
                          (the page navigated, or browser_snapshot was never run) -- run \
@@ -587,6 +584,18 @@ const BROWSER_ENV: &[(&str, &str)] = &[("__COMPAT_LAYER", "")];
 fn build_browser_config(
     user_data: &std::path::Path,
 ) -> Result<chromiumoxide::BrowserConfig, String> {
+    build_browser_config_with_executable(user_data, None)
+}
+
+/// Build the browser configuration with an optional explicit executable.
+///
+/// Tests use the explicit path to exercise config construction on hosts with
+/// no Chromium-family browser installed; production passes `None` so
+/// chromiumoxide resolves `CHROME` / PATH / registry as before.
+fn build_browser_config_with_executable(
+    user_data: &std::path::Path,
+    executable: Option<&std::path::Path>,
+) -> Result<chromiumoxide::BrowserConfig, String> {
     // Default builder mode is headless; HeadlessMode is not re-exported at the
     // crate root in 0.9, so plain headless it is.
     let mut builder = chromiumoxide::BrowserConfig::builder()
@@ -597,10 +606,23 @@ fn build_browser_config(
         // then describe the same page a headed browser would show.
         .viewport(None)
         .args(BROWSER_SWITCHES.iter().copied());
+    if let Some(executable) = executable {
+        builder = builder.chrome_executable(executable);
+    }
     for (key, value) in BROWSER_ENV {
         builder = builder.env(*key, *value);
     }
-    builder.build()
+    builder.build().map_err(|error| {
+        if error.contains("Could not auto detect a chrome executable") {
+            format!(
+                "{error}; browser tools require a Chromium-family browser \
+                 (Chrome/Chromium/Edge) and do not support Firefox; install one \
+                 or set CHROME=/path/to/chrome"
+            )
+        } else {
+            error
+        }
+    })
 }
 
 /// Enroll an already-spawned browser process into `scope` so its tree is
@@ -862,7 +884,9 @@ mod tests {
     #[test]
     fn browser_config_clears_appcompat_layer() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let config = build_browser_config(dir.path()).expect("browser config");
+        let fake_chrome = dir.path().join("fake-chrome");
+        let config = build_browser_config_with_executable(dir.path(), Some(&fake_chrome))
+            .expect("browser config");
         assert_eq!(
             config.user_data_dir.as_deref(),
             Some(dir.path()),
