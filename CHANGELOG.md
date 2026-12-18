@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `install-enterprise.sh` 的 `/deployment/config` JSON 字段解析改用 awk 并正确还原转义字符，修复 `managed_config.toml` / `requirements.toml` 未写入的问题
+
 ### Added
 - Built-in browser tool family (`browser_navigate` / `browser_snapshot` / `browser_click` / `browser_type` / `browser_read`) over a lazily-launched headless Edge/Chrome/Chromium backend (chromiumoxide, CDP). `browser_snapshot` lists interactive elements as numbered refs; `browser_click`/`browser_type` accept refs or CSS selectors; non-ASCII text is inserted via `insertText` (native key events cannot type CJK)
 

@@ -1,6 +1,6 @@
 # 产品化执行状态
 
-最后更新：2026-12-16
+最后更新：2026-12-18
 
 ## 已完成并提交
 
@@ -23,8 +23,11 @@
 | T-06 6.4 macOS 定向测试 | `67bef5b8` + `c84950d7` + `69aeeebe` | `macos-build` 增 `cf-tools symbols` 25 项×3、`cf-shell doctor` 8 项×3；修 macOS 测试编译的 Windows shell 调用；job 超时 90 分钟 |
 | T-06 6.3 CI 棘轮 | `cfc77f0d` + `605f8595` + `2743bc26` | `tools/ci-ratchet/{check.sh,collect.sh,normalize.py,README.md}` + 首版基线（fmt 1706 / clippy 1049 / deny 155）；`ci-ratchet` job 固定工具链且不挂 cargo cache |
 | T-06 6.1 首启向导 | `48f07ce3` + `6b9ddcf7` | 两步终端向导（权限四档默认 default；上下文压缩/精简技能列表状态与每会话 15-25K token 说明）；`--no-onboarding`；`~/.qidi/state` 记 `onboarding_seen`/`next_steps_seen`；首次会话退出后打印一次下一步建议 |
+| Release v0.2.1 | `8b4b5a1b` + `97b160b6` + `56897fbe` + `6004faee` | 版本 bump 0.2.1；Release 流水线修复：Linux x86_64 固定 ubuntu-22.04（避免 GLIBC_2.43）、linux-aarch64 固定 ubuntu-24.04（qemu-user-static）、aarch64 musl ioctl 常量 u32 字面量；4 平台资产发布 |
+| 企业部署配置解析 | `00f20432` | 修复 `install-enterprise.sh` `json_get` 跨行 sed 崩溃；改 awk 解析并还原 JSON 转义；新增 `test_install_sh` 回归用例 |
 
-v0.2.0 tag：`148cfe6d`；GitHub Release 已发布（Windows/macOS/Linux + `.sig` + `SHA256SUMS`）。
+v0.2.0 tag：`148cfe6d`（旧构建，缺 doctor/rebrand 等 44 个提交；Linux x86_64 依赖 GLIBC_2.43 无法在 Ubuntu 24.04 运行）。
+v0.2.1 tag：`6004faee`；GitHub Release 已发布（linux-x86_64 / linux-aarch64 / windows-x86_64 / macos-aarch64 四资产 + `.sig` + `SHA256SUMS`）。
 
 ## 已验证
 
@@ -43,11 +46,11 @@ v0.2.0 tag：`148cfe6d`；GitHub Release 已发布（Windows/macOS/Linux + `.sig
 
 ## 尚未完成 / 未验证
 
-1. 真实客户端安装 `v0.2.0`、SHA256/`.sig` 本地校验和 `qidi update` 升级/回滚未跑（本机 GitHub 下载带宽过低；Gitee/CNB/GitCode 发布资产镜像未做）。
-2. Unix-only 安装 blitz 与真实企业 `/deployment/config` 端到端未跑。
-3. T-06 6.1–6.6 子项已全部完成；GitHub CI run `49732472812`（commit `6b9ddcf7`）全绿。
-4. GitCode `master` 是独立历史（`89c8ec27`），未同步；Gitee/CNB/GitHub main 已同步到最新提交。
-5. 当前本机 `target/release/qidi.exe` 仍是旧构建 `0.1.220-alpha.4`；GitHub 上是 0.2.0。
+1. **Windows v0.2.1 升级/回滚 E2E 未完成**：本机访问 GitHub 大文件带宽极低（单连接约 7–100 KB/s，parallel 下载卡住），`qidi update` 从 v0.2.0 到 v0.2.1 的下载未跑完；Windows v0.2.1 资产哈希已核对、`.sig` 已用受信公钥验证成功，v0.2.0 Windows 安装脚本 E2E 已通过（SHA256SUMS、安装、config.toml、PATH；测试后已恢复 PATH）。
+2. **v0.2.1 Linux 端到端已完成**：`qidi-0.2.1-linux-x86_64` 在 hwcloud Ubuntu 24.04 上 `--version` 输出 `qidi 0.2.1 (6004fae)`；SHA256 与 Ed25519 `.sig` 校验通过；`install-enterprise.sh`（含部署 key）写入 `managed_config.toml`/`requirements.toml` 且输出 `Managed config applied` / `Requirements applied`；`qidi update --version 0.2.1 --force-reinstall` 成功下载、验签、替换 symlink。
+3. **v0.2.0→升级/回滚不能在同一 Ubuntu 24.04 上做**：v0.2.0 Linux 资产即因 GLIBC_2.43 无法启动（已由 v0.2.1 修复构建基线）；需在 Windows 或可运行 v0.2.0 的环境补跑升级/回滚。
+4. Gitee/CNB/GitCode 发布资产镜像未做；GitCode `master` 是独立历史（`89c8ec27`）未同步；Gitee/CNB/GitHub main 已同步。
+5. 当前本机 `target/release/qidi.exe` 仍是旧构建 `0.1.220-alpha.4`。
 
 ## 任务书纠偏
 
@@ -59,6 +62,6 @@ v0.2.0 tag：`148cfe6d`；GitHub Release 已发布（Windows/macOS/Linux + `.sig
 
 ## 下一步顺序
 
-1. 用浏览器/镜像下载 v0.2.0 Windows 资产，做安装、SHA256、Ed25519、升级/回滚 E2E。
-2. 跑 Ubuntu CI/WSL 的 install blitz 与真实企业配置。
-3. 同步 GitCode（先决定合并/覆盖其独立历史）。
+1. 网络恢复后补跑 Windows `v0.2.0 → qidi update → v0.2.1 → 回滚 v0.2.0` 真机 E2E（或先用本地镜像/代理绕过 GitHub 慢链路）。
+2. Gitee/CNB 发布资产镜像 + 更新发布说明/下载文档；决定 GitCode 独立历史处理。
+3. 首尔服务器不续费：确认到期时间与是否需要在到期前切换旧站点/DNS（资料已迁 hwcloud，临时 SSH 公钥已清理）。
