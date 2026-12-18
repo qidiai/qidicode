@@ -87,6 +87,9 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "$url" in
+  *deployment/config*)
+    printf '%s' '{{"managed_config":"[managed]\nmarker = \"e2e\"\n","requirements":"[requirements]\nmin_version = \"0.2.0\"\n"}}'
+    exit 0 ;;
   *api.github.com/repos/qidiai/qidicode/releases\?*)
     printf '%s' '[{{"tag_name":"v0.1.182-alpha.1"}},{{"tag_name":"v0.1.181"}}]'
     exit 0 ;;
@@ -619,4 +622,75 @@ fn install_enterprise_sh_blitz_body() {
             leftovers
         );
     }
+}
+
+/// Enterprise deployment config: a successful install with a deployment key
+/// must fetch `/deployment/config`, unescape the JSON string fields and
+/// write both `managed_config.toml` and `requirements.toml`.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "no bash on windows: run the enterprise deployment-config test on ubuntu or WSL (CI: test-install-sh job)"
+)]
+fn install_enterprise_sh_applies_deployment_config() {
+    #[cfg(unix)]
+    install_enterprise_sh_deployment_config_body();
+}
+
+#[cfg(unix)]
+fn install_enterprise_sh_deployment_config_body() {
+    let script = script_path("install-enterprise.sh").unwrap_or_else(|| {
+        panic!(
+            "install-enterprise.sh not found relative to crate; the sibling-crate layout changed -- update script_path()"
+        )
+    });
+    let platform = host_platform();
+    let asset = format!("qidi-0.1.181-{platform}");
+    let fakedir = tempfile::tempdir().unwrap();
+    write_fake_curl(fakedir.path(), &asset);
+    let home = tempfile::tempdir().unwrap();
+    let path_env = format!("{}:/usr/bin:/bin", fakedir.path().display());
+    let status = Command::new("/bin/bash")
+        .arg(&script)
+        .arg("0.1.181")
+        .env_clear()
+        .env("HOME", home.path())
+        .env("PATH", path_env)
+        .env("SHELL", "/bin/bash")
+        .env("QIDI_BIN_DIR", home.path().join(".qidi").join("bin"))
+        .env("FAKE_MODE", "full")
+        .env("QIDI_DEPLOYMENT_KEY", "e2e-key")
+        .env("QIDI_PROXY_URL", "http://example.invalid/v1")
+        .status()
+        .expect("spawn bash install-enterprise.sh");
+    assert!(
+        status.success(),
+        "enterprise install with deployment config must succeed"
+    );
+    let qidi_dir = home.path().join(".qidi");
+    let managed = std::fs::read_to_string(qidi_dir.join("managed_config.toml"))
+        .expect("managed_config.toml must be written");
+    assert!(
+        managed.contains(
+            "[managed]
+marker = \"e2e\"
+"
+        ),
+        "managed_config.toml must contain unescaped JSON string content, got {managed:?}"
+    );
+    let req = std::fs::read_to_string(qidi_dir.join("requirements.toml"))
+        .expect("requirements.toml must be written");
+    assert!(
+        req.contains(
+            "[requirements]
+min_version = \"0.2.0\"
+"
+        ),
+        "requirements.toml must contain unescaped JSON string content, got {req:?}"
+    );
+    let cfg = std::fs::read_to_string(qidi_dir.join("config.toml")).unwrap_or_default();
+    assert!(
+        cfg.contains("channel = \"enterprise\""),
+        "config.toml must record enterprise channel, got {cfg:?}"
+    );
 }

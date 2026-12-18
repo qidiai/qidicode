@@ -130,12 +130,43 @@ sha256_file() {
     fi
 }
 
-# JSON field extractor — extract a top-level string value using sed.
+# JSON field extractor: extract a top-level string value and unescape JSON sequences.
 json_get() {
     local json="$1" field="$2"
-    # Extract value (handling \" inside strings), then unescape JSON sequences.
-    printf '%s' "$json" | sed -n -E 's/.*"'"$field"'"[[:space:]]*:[[:space:]]*"(([^"\]|\.)*)".*/\1/p' | head -1 \
-        | sed -e 's/\\"/"/g' -e 's/\n/\'$'\n''/g' -e 's/\t/\'$'\t''/g' -e 's/\\/\/g'
+    printf '%s' "$json" | awk -v field="$field" '
+    { buf = buf $0 sprintf("%c", 10) }
+    END {
+        BS = sprintf("%c", 92)
+        Q = sprintf("%c", 34)
+        LF = sprintf("%c", 10)
+        TAB = sprintf("%c", 9)
+        CR = sprintf("%c", 13)
+        key = Q field Q
+        p = index(buf, key)
+        if (p == 0) exit
+        s = substr(buf, p + length(key))
+        sub(/^[[:space:]]*:[[:space:]]*/, "", s)
+        if (substr(s, 1, 1) != Q) exit
+        s = substr(s, 2)
+        out = ""
+        n = length(s)
+        for (i = 1; i <= n; i++) {
+            c = substr(s, i, 1)
+            if (c == BS) {
+                if (i == n) break
+                d = substr(s, ++i, 1)
+                if (d == "n") out = out LF
+                else if (d == "t") out = out TAB
+                else if (d == "r") out = out CR
+                else out = out d
+            } else if (c == Q) {
+                break
+            } else {
+                out = out c
+            }
+        }
+        printf "%s", out
+    }'
 }
 
 # Resolve auth: QIDI_DEPLOYMENT_KEY only (no legacy token files are read).
