@@ -209,6 +209,9 @@ function createHarness(options = {}) {
   }
   const document = {
     readyState: "complete",
+    head: new FakeElement("head"),
+    body: new FakeElement("body"),
+    documentElement: new FakeElement("html"),
     getElementById(id) {
       if (!elements.has(id)) {
         const element = new FakeElement("div");
@@ -4967,4 +4970,146 @@ test("voice-1: a failed audio send keeps the UI idle and shows the audio failure
   assert.match(harness.document.getElementById("toast").textContent, /语音发送失败.*audio sidecar unavailable/);
   assert.equal(harness.document.getElementById("btn-send").textContent, "发送");
   assert.equal(harness.document.getElementById("recording-bar").classList.contains("hidden"), true);
+});
+
+/* ---------------- AI 形象：可选择性加载 ---------------- */
+
+test("mascot: default off injects no script/style; menu toggle lazy-loads and unmounts", async () => {
+  const harness = createHarness();
+  assert.equal(harness.storage.has("qidiPhone.mascot"), false);
+  assert.equal(harness.document.head.children.length, 0, "disabled mascot must not fetch anything");
+  const menuBtn = harness.document.getElementById("menu-mascot");
+  assert.equal(menuBtn.textContent, "AI 形象：关");
+
+  menuBtn.click();
+  assert.equal(harness.storage.get("qidiPhone.mascot"), "1");
+  assert.equal(menuBtn.textContent, "AI 形象：开");
+  const link = harness.document.head.children.find((node) => node.tag === "link");
+  const script = harness.document.head.children.find((node) => node.tag === "script");
+  assert.ok(link && /mascot\.css/.test(link.href || link.getAttribute("href")));
+  assert.ok(script && /lib\/qidi-mascot\.js/.test(script.src || script.getAttribute("src")));
+
+  // 模拟浏览器加载完脚本：注入真实模块并触发 onload
+  const mascotSource = fs.readFileSync(path.join(__dirname, "../lib/qidi-mascot.js"), "utf8");
+  vm.runInContext(mascotSource, harness.sandbox, { filename: "lib/qidi-mascot.js" });
+  script.onload();
+  await flushPromises();
+  await flushPromises();
+
+  const chatView = harness.document.getElementById("view-chat");
+  const widget = findOneByClass(chatView, "mascot-widget");
+  assert.equal(widget.getAttribute("data-state"), "idle");
+  assert.match(harness.document.getElementById("toast").textContent, /AI 形象已开启/);
+
+  // 关闭：移除节点、无需重新加载
+  menuBtn.click();
+  assert.equal(harness.storage.get("qidiPhone.mascot"), "0");
+  assert.equal(menuBtn.textContent, "AI 形象：关");
+  assert.equal(findAllByClass(chatView, "mascot-widget").length, 0);
+  assert.equal(harness.document.head.children.filter((node) => node.tag === "script").length, 1);
+});
+
+test("mascot: previously opted-in users lazy-load on startup without any new static tags", async () => {
+  const harness = createHarness({ storage: { "qidiPhone.mascot": "1" } });
+  const script = harness.document.head.children.find((node) => node.tag === "script");
+  assert.ok(script && /lib\/qidi-mascot\.js/.test(script.src || script.getAttribute("src")));
+  assert.equal(harness.document.getElementById("menu-mascot").textContent, "AI 形象：开");
+});
+
+test("mascot: script load failure rolls the preference back to off", async () => {
+  const harness = createHarness();
+  const menuBtn = harness.document.getElementById("menu-mascot");
+  menuBtn.click();
+  const script = harness.document.head.children.find((node) => node.tag === "script");
+  script.onerror();
+  await flushPromises();
+  assert.equal(harness.storage.get("qidiPhone.mascot"), "0");
+  assert.equal(menuBtn.textContent, "AI 形象：关");
+  assert.match(harness.document.getElementById("toast").textContent, /AI 形象加载失败/);
+});
+
+test("mascot: turn/tool/permission events drive the mounted mascot state", async () => {
+  const harness = createHarness({ storage: { "qidiPhone.mascot": "1" } });
+  const script = harness.document.head.children.find((node) => node.tag === "script");
+  const mascotSource = fs.readFileSync(path.join(__dirname, "../lib/qidi-mascot.js"), "utf8");
+  vm.runInContext(mascotSource, harness.sandbox, { filename: "lib/qidi-mascot.js" });
+  script.onload();
+  await flushPromises();
+  await flushPromises();
+
+  const widget = findOneByClass(harness.document.getElementById("view-chat"), "mascot-widget");
+  assert.equal(widget.getAttribute("data-state"), "idle");
+
+  const { socket } = await startRunningTurn(harness, "do the thing");
+  assert.equal(widget.getAttribute("data-state"), "thinking");
+
+  socket.receive(updateMessage("sess-a", "mascot-1", {
+    sessionUpdate: "tool_call",
+    toolCallId: "tc-m1",
+    title: "读取文件",
+    kind: "read",
+    status: "in_progress"
+  }));
+  assert.equal(widget.getAttribute("data-state"), "working");
+
+  socket.receive(updateMessage("sess-a", "mascot-2", {
+    sessionUpdate: "tool_call_update",
+    toolCallId: "tc-m1",
+    status: "completed"
+  }));
+  assert.equal(widget.getAttribute("data-state"), "thinking");
+
+  socket.receive({
+    id: 701,
+    method: "session/request_permission",
+    params: {
+      toolCall: { toolCallId: "tc-m2", title: "写文件" },
+      options: [{ optionId: "allow-once", name: "Allow once" }]
+    }
+  });
+  assert.equal(widget.getAttribute("data-state"), "waiting");
+
+  socket.receive(updateMessage("sess-a", "mascot-3", {
+    sessionUpdate: "turn_completed",
+    stop_reason: "end_turn"
+  }));
+  assert.equal(widget.getAttribute("data-state"), "done");
+});
+
+test("mascot: toggling off while the script is still loading never mounts the widget", async () => {
+  const harness = createHarness();
+  const menuBtn = harness.document.getElementById("menu-mascot");
+  menuBtn.click();
+  const script = harness.document.head.children.find((node) => node.tag === "script");
+  assert.ok(script, "enabling should inject the lazy script tag");
+  menuBtn.click();
+  assert.equal(harness.storage.get("qidiPhone.mascot"), "0", "second click must persist off");
+
+  const mascotSource = fs.readFileSync(path.join(__dirname, "../lib/qidi-mascot.js"), "utf8");
+  vm.runInContext(mascotSource, harness.sandbox, { filename: "lib/qidi-mascot.js" });
+  script.onload();
+  await flushPromises();
+  await flushPromises();
+  assert.equal(
+    findAllByClass(harness.document.getElementById("view-chat"), "mascot-widget").length,
+    0,
+    "stale load completion must not mount after user opted out"
+  );
+});
+
+test("mascot: prompt RPC error drives the widget into the error state", async () => {
+  const harness = createHarness({ storage: { "qidiPhone.mascot": "1" } });
+  const script = harness.document.head.children.find((node) => node.tag === "script");
+  const mascotSource = fs.readFileSync(path.join(__dirname, "../lib/qidi-mascot.js"), "utf8");
+  vm.runInContext(mascotSource, harness.sandbox, { filename: "lib/qidi-mascot.js" });
+  script.onload();
+  await flushPromises();
+  await flushPromises();
+
+  const widget = findOneByClass(harness.document.getElementById("view-chat"), "mascot-widget");
+  const { socket, prompt } = await startRunningTurn(harness, "fail please");
+  assert.equal(widget.getAttribute("data-state"), "thinking", "sending a prompt starts thinking");
+  socket.receive({ id: prompt.id, error: { message: "boom" } });
+  await flushPromises();
+  assert.equal(widget.getAttribute("data-state"), "error", "prompt RPC failure should show error state");
 });

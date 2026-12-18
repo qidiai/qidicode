@@ -1,0 +1,162 @@
+/* QIDI iPhone —— 可选「AI 形象」样式
+ * 只在用户开启 AI 形象后由 app.js 动态加载（不随 index.html 首屏引入）。
+ * 状态由 .mascot-widget[data-state] 驱动，纯 CSS 动画，无 JS 常驻循环。
+ */
+
+.mascot-widget {
+  position: fixed;
+  right: 14px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 118px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 74px;
+  padding: 6px 4px 4px;
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  border-radius: 22px;
+  background: var(--glass, rgba(13, 15, 24, 0.82));
+  color: var(--text, #edeef4);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.2s var(--ease-out, ease), border-color 0.2s ease;
+}
+
+.mascot-widget:active { transform: scale(0.95); }
+
+.mascot-art {
+  display: block;
+  width: 58px;
+  height: 58px;
+  line-height: 0;
+}
+
+.mascot-svg { width: 100%; height: 100%; display: block; overflow: visible; }
+
+.mascot-label {
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--text-dim, #9aa0b4);
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 角色配色 ---------- */
+.mascot-head { fill: #f6b26b; }
+.mascot-ear { fill: #e8943a; }
+.mascot-muzzle { fill: #fff1df; }
+.mascot-cheek { fill: rgba(251, 113, 133, 0.5); }
+.mascot-eye { fill: #1f2430; transform-origin: center; transform-box: fill-box; }
+.mascot-glint { fill: #ffffff; }
+.mascot-mouth { fill: #4a2f1d; transform-origin: center; transform-box: fill-box; }
+.mascot-shadow { fill: rgba(0, 0, 0, 0.35); }
+.mascot-ring { fill: none; stroke: rgba(109, 125, 255, 0.55); stroke-width: 3; opacity: 0; transform-origin: center; transform-box: fill-box; }
+.mascot-badge { opacity: 0; transform-origin: center; transform-box: fill-box; }
+.mascot-badge circle { fill: var(--warn, #fbbf24); }
+.mascot-badge text { fill: #1f2430; }
+.mascot-zzz { opacity: 0; fill: #9aa0b4; }
+
+/* ---------- 状态动画（纯 CSS） ---------- */
+.mascot-body {
+  transform-origin: 60px 96px;
+  animation: mascot-breathe 3.2s ease-in-out infinite;
+}
+
+@keyframes mascot-breathe {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-2px) scale(1.02); }
+}
+
+/* thinking：眼睛左右看 + zz */
+.mascot-widget[data-state="thinking"] .mascot-eyes { animation: mascot-look 2.4s ease-in-out infinite; }
+.mascot-widget[data-state="thinking"] .mascot-zzz { opacity: 1; animation: mascot-float 1.8s ease-in-out infinite; }
+@keyframes mascot-look {
+  0%, 100% { transform: translateX(0); }
+  30% { transform: translateX(-3px); }
+  65% { transform: translateX(3px); }
+}
+@keyframes mascot-float {
+  0%, 100% { transform: translateY(0); opacity: 0.6; }
+  50% { transform: translateY(-4px); opacity: 1; }
+}
+
+/* working：快速点头 + 涟漪 */
+.mascot-widget[data-state="working"] .mascot-body { animation: mascot-bounce 0.65s ease-in-out infinite; }
+.mascot-widget[data-state="working"] .mascot-ring { opacity: 1; animation: mascot-pulse 1.3s ease-out infinite; }
+@keyframes mascot-bounce {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-4px) rotate(-2deg); }
+}
+@keyframes mascot-pulse {
+  0% { transform: scale(0.85); opacity: 0.7; }
+  100% { transform: scale(1.25); opacity: 0; }
+}
+
+/* waiting：举牌提示 */
+.mascot-widget[data-state="waiting"] .mascot-body { animation: mascot-wiggle 1.6s ease-in-out infinite; }
+.mascot-widget[data-state="waiting"] .mascot-badge { opacity: 1; animation: mascot-badge-pop 1.2s ease-in-out infinite; }
+@keyframes mascot-wiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-4deg); }
+  75% { transform: rotate(4deg); }
+}
+@keyframes mascot-badge-pop {
+  0%, 100% { transform: scale(0.9); }
+  50% { transform: scale(1.15); }
+}
+
+/* listening：耳朵/头部微倾 + 声波环 */
+.mascot-widget[data-state="listening"] .mascot-body { animation: mascot-tilt 2s ease-in-out infinite; }
+.mascot-widget[data-state="listening"] .mascot-ring {
+  opacity: 1;
+  stroke: var(--ok, #34d399);
+  animation: mascot-pulse 1.1s ease-out infinite;
+}
+@keyframes mascot-tilt {
+  0%, 100% { transform: rotate(-3deg); }
+  50% { transform: rotate(3deg); }
+}
+
+/* speaking：嘴型开合 */
+.mascot-widget[data-state="speaking"] .mascot-mouth { animation: mascot-talk 0.32s ease-in-out infinite; }
+.mascot-widget[data-state="speaking"] .mascot-body { animation: mascot-bounce 0.7s ease-in-out infinite; }
+@keyframes mascot-talk {
+  0%, 100% { transform: scaleY(0.7) scaleX(1); }
+  50% { transform: scaleY(1.5) scaleX(0.9); }
+}
+
+/* error：抖动 + 暗淡 */
+.mascot-widget[data-state="error"] .mascot-body { animation: mascot-shake 0.45s ease-in-out 2; }
+.mascot-widget[data-state="error"] { border-color: rgba(251, 113, 133, 0.55); }
+@keyframes mascot-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-3px); }
+  75% { transform: translateX(3px); }
+}
+
+/* done：雀跃两下 */
+.mascot-widget[data-state="done"] .mascot-body { animation: mascot-hop 0.55s var(--ease-spring, ease) 2; }
+@keyframes mascot-hop {
+  0%, 100% { transform: translateY(0) scale(1); }
+  45% { transform: translateY(-8px) scale(1.03); }
+}
+
+/* 无障碍：减少动态效果时保留静态状态表情，不做位移/缩放 */
+@media (prefers-reduced-motion: reduce) {
+  .mascot-body,
+  .mascot-eyes,
+  .mascot-mouth,
+  .mascot-ring,
+  .mascot-badge,
+  .mascot-zzz {
+    animation: none !important;
+  }
+  .mascot-widget[data-state="waiting"] .mascot-badge,
+  .mascot-widget[data-state="thinking"] .mascot-zzz { opacity: 1; }
+}

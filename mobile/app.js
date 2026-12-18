@@ -22,8 +22,12 @@
     sessionList: "qidiPhone.sessionList.v1", // { cwd, at, items: [...] }
     // Voice-1：微信式语音
     voiceMode: "qidiPhone.voiceMode",        // "audio"（默认，发语音）| "text"（转文字）
-    engineReady: "qidiPhone.voiceEngineReady" // "1" 用户已处理过语音引擎引导，不再反复弹
+    engineReady: "qidiPhone.voiceEngineReady", // "1" 用户已处理过语音引擎引导，不再反复弹
+    // AI 形象（可选加载）：默认关闭；"1" 开启后才动态加载 lib/qidi-mascot.js + mascot.css
+    mascot: "qidiPhone.mascot"
   };
+  var MASCOT_SCRIPT_SRC = "lib/qidi-mascot.js?v=20261218a";
+  var MASCOT_STYLE_HREF = "mascot.css?v=20261218a";
   var RECONNECT_DELAYS = [1, 2, 4, 8, 16]; // 秒（P9 退避）
   var MAX_RECONNECT = 5;
   var INIT_TIMEOUT_MS = 15000;             // P11：initialize 15s 无响应即断开走重连
@@ -218,6 +222,10 @@
   var attachReadQueue = Promise.resolve();
   var stopNoticeShown = false;           // UX-2：本回合已提示过停止原因（双信号幂等）
   var permissionFailureInTurn = false;   // UX-2：本回合发生过权限请求失败
+  /* AI 形象（可选择性加载）：默认关闭；只有开启后才动态加载脚本/样式，未开启零请求 */
+  var mascotModule = null;               // 已加载的 window.QidiMascot
+  var mascotLoading = null;              // Promise 守门，防重复注入
+  var mascotCssInjected = false;
   var protocol = window.QidiProtocol;
   var plan = window.QidiPlan;
   var questions = window.QidiQuestions;
@@ -1018,6 +1026,7 @@
 
   function onSocketClose(ev, isReconnect) {
     if (intentionalClose) return; // 主动断开不触发重连
+    notifyMascot({ type: "connection_lost" });
     if (!everConnected) {
       // 首次连接失败：页内红字，保留输入
       showConnectError("连接失败：请检查 —— ① 服务器地址是否正确（含端口与 /ws 路径）；② 访问密钥是否与 --secret 一致；③ 电脑防火墙是否放行该端口。可能原因：地址不对 / 密钥不对 / 防火墙拦截。");
@@ -1119,6 +1128,7 @@
     connected = true;
     everConnected = true;
     reconnectCount = 0;
+    notifyMascot({ type: "connection_ready" });
     // UX-1：连上就算"自动连接可用"，并默认允许自动恢复上次会话
     store(LS.autoConnect, "1");
     store(LS.resume, "1");
@@ -1472,13 +1482,21 @@
     var card = createToolCard(update);
     card.key = key;
     toolCards[key] = card;
+    notifyMascot({ type: "tool_started" });
   }
 
   function onToolCallUpdate(update) {
     var key = update.toolCallId != null ? String(update.toolCallId) : null;
     var card = key ? toolCards[key] : null;
     if (!card) { console.debug("[qidiiphone] tool_call_update 未匹配到卡片，忽略：", update.toolCallId); return; }
-    if (typeof update.status === "string" && update.status) setToolStatus(card, update.status);
+    if (typeof update.status === "string" && update.status) {
+      setToolStatus(card, update.status);
+      if (update.status === "completed" || update.status === "failed") {
+        notifyMascot({ type: "tool_completed", status: update.status });
+      } else {
+        notifyMascot({ type: "tool_started" });
+      }
+    }
     if (update.title != null) card.titleEl.textContent = String(update.title);
     if (update.kind != null) card.kindEl.textContent = kindText(update.kind);
     if (Array.isArray(update.content)) setToolContent(card, update.content); // 全量替换，非追加
@@ -1552,6 +1570,7 @@
     var stop = $("btn-cancel");
     btn.classList.remove("cancel", "steer");
     if (state === "running") {
+      notifyMascot({ type: "turn_started" });
       btn.textContent = "纠偏";
       btn.classList.add("send", "steer");
       ta.disabled = false;
@@ -1602,6 +1621,7 @@
   }
 
   function setVoiceButtonRecording(recording) {
+    notifyMascot({ type: recording ? "voice_listening_start" : "voice_listening_stop" });
     var btn = $("btn-mic");
     if (!btn) return;
     if (recording) btn.classList.add("recording");
@@ -2093,6 +2113,7 @@
 
   function setAudioPlayState(btn, playing) {
     if (!btn) return;
+    notifyMascot({ type: playing ? "audio_play_start" : "audio_play_stop" });
     btn.textContent = playing ? "⏸" : "▶";
     btn.setAttribute("aria-pressed", playing ? "true" : "false");
     btn.setAttribute("aria-label", playing ? "暂停语音" : "播放语音");
@@ -2383,7 +2404,7 @@
         // 语音无法回填（原始音频已随录音会话释放），只给明确失败提示
         if (audioBlock) toast("语音发送失败：" + errorText(msg.error));
         else toast("请求出错：" + errorText(msg.error));
-        endTurn();
+        endTurn(null, true);
         return;
       }
       var reason = null;
@@ -2606,10 +2627,11 @@
     permissionFailureInTurn = false;
   }
 
-  function endTurn(reason) {
+  function endTurn(reason, isError) {
     // 先处理提示（幂等），再走原有 idle 切换——迟到的第二信号仍可能补上提示
     announceStopReason(normalizeStopReason(reason));
     if (turnState !== "running") return; // 幂等
+    notifyMascot({ type: "turn_completed", stopReason: reason, error: isError === true });
     // 兜底：本回合发送过 prompt 但始终未收到服务端 user_message_chunk 回声 → 补渲染本地气泡
     if (sentPromptText !== null && !sawUserMessageChunk) appendUserBubble(sentPromptText);
     sentPromptText = null;
@@ -2621,6 +2643,7 @@
     curAssistantEl = null; curAssistantBuf = "";
     curThoughtBody = null; curThoughtBuf = "";
     sentPromptText = null; sawUserMessageChunk = false;
+    notifyMascot({ type: "turn_idle" });
     resetStopNotice();           // UX-2：重置回合时清停止原因标志
     clearDiffViews();            // I3-C：先清 diff 节点，再丢工具卡表
     resetSubagentCards();        // I3-C：子代理表与卡片 DOM 一并清理
@@ -3308,8 +3331,9 @@
   function showNextInteraction() {
     if (currentInteraction) return;
     currentInteraction = interactionQueue.length ? interactionQueue.shift() : null;
-    if (!currentInteraction) { hideSheets(); return; }
+    if (!currentInteraction) { hideSheets(); notifyMascot({ type: "waiting_end" }); return; }
 
+    notifyMascot({ type: "waiting_start" });
     hideSheets();
     if (currentInteraction.kind === "permission") showPermission(currentInteraction);
     else if (currentInteraction.kind === "plan") showPlanApproval(currentInteraction);
@@ -3338,6 +3362,7 @@
     currentInteraction = null;
     interactionRouter.clear();
     hideSheets();
+    notifyMascot({ type: "waiting_end" });
   }
 
   // 保留旧调用点名，避免无关生命周期与重连逻辑改动。
@@ -4130,6 +4155,7 @@
     clearDiffViews();       // I3-C：diff 节点引用（DOM 随 innerHTML 一起丢）
     resetSubagentCards();   // I3-C：子代理卡在独立容器里，必须显式清
     revokeAudioUrls();      // Voice-1：语音气泡的 Blob URL 随 DOM 一起销毁
+    notifyMascot({ type: "reset" }); // 语音气泡被清掉时不会触发 ended，复位形象避免卡在「说话中」
     $("messages").innerHTML = "";
   }
   function scrollBottom() { var m = $("messages"); m.scrollTop = m.scrollHeight; }
@@ -4387,6 +4413,136 @@
     beginConnection({ url: url, secret: secret, cwd: cwd });
   }
 
+  /* ====================== AI 形象（可选择性加载） ======================
+   * 默认关闭（LS.mascot 未设置或 "0"）：不加载脚本、不加载样式、不注入 DOM。
+   * 开启后动态插入 mascot.css + lib/qidi-mascot.js，再 mount 到聊天视图。
+   * 关闭时只 unmount 并移除节点——脚本/样式留在页面里但不再工作，再次开启不重复下载。 */
+
+  function mascotEnabled() { return load(LS.mascot) === "1"; }
+
+  function updateMascotMenuLabel() {
+    var btn = $("menu-mascot");
+    if (btn) btn.textContent = mascotEnabled() ? "AI 形象：开" : "AI 形象：关";
+  }
+
+  // 状态事件入口：未加载/未挂载时是空操作，动画失败不影响主流程。
+  function notifyMascot(event) {
+    if (!mascotModule || typeof mascotModule.dispatch !== "function") return;
+    if (typeof mascotModule.isMounted === "function" && !mascotModule.isMounted()) return;
+    try { mascotModule.dispatch(event); } catch (e) { /* ignore */ }
+  }
+
+  function ensureMascotStyle() {
+    if (mascotCssInjected) return;
+    mascotCssInjected = true;
+    try {
+      var link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = MASCOT_STYLE_HREF;
+      link.setAttribute("rel", "stylesheet");
+      link.setAttribute("href", MASCOT_STYLE_HREF);
+      var parent = document.head || document.body || document.documentElement;
+      if (parent && typeof parent.appendChild === "function") parent.appendChild(link);
+    } catch (e) { /* 样式失败只影响外观，不阻塞功能 */ }
+  }
+
+  function ensureMascotScript() {
+    if (window.QidiMascot) {
+      mascotModule = window.QidiMascot;
+      return Promise.resolve(mascotModule);
+    }
+    if (mascotModule) return Promise.resolve(mascotModule);
+    if (mascotLoading) return mascotLoading;
+    mascotLoading = new Promise(function (resolve, reject) {
+      var script;
+      try {
+        script = document.createElement("script");
+        script.src = MASCOT_SCRIPT_SRC;
+        script.setAttribute("src", MASCOT_SCRIPT_SRC);
+      } catch (e) { mascotLoading = null; reject(e); return; }
+      script.onload = function () {
+        if (window.QidiMascot) {
+          mascotModule = window.QidiMascot;
+          resolve(mascotModule);
+        } else {
+          mascotLoading = null;
+          reject(new Error("mascot module missing"));
+        }
+      };
+      script.onerror = function () {
+        mascotLoading = null;
+        reject(new Error("mascot load failed"));
+      };
+      var parent = document.head || document.body || document.documentElement;
+      if (!parent || typeof parent.appendChild !== "function") {
+        mascotLoading = null;
+        reject(new Error("no container"));
+        return;
+      }
+      parent.appendChild(script);
+    });
+    return mascotLoading;
+  }
+
+  function syncMascotState() {
+    if (!mascotModule || typeof mascotModule.dispatch !== "function") return;
+    if (typeof mascotModule.isMounted === "function" && !mascotModule.isMounted()) return;
+    try {
+      mascotModule.dispatch({ type: "reset" });
+      if (turnState === "running") mascotModule.dispatch({ type: "turn_started" });
+      if (currentInteraction || interactionQueue.length) mascotModule.dispatch({ type: "waiting_start" });
+      if (voiceRec || micRec || nativeVoicePending) mascotModule.dispatch({ type: "voice_listening_start" });
+    } catch (e) { /* ignore */ }
+  }
+
+  function mountMascot() {
+    if (!mascotModule || typeof mascotModule.mount !== "function") return;
+    if (typeof mascotModule.isMounted === "function" && mascotModule.isMounted()) return;
+    try {
+      mascotModule.mount({
+        onTap: function (state, label) { toast("AI 形象：" + label); }
+      });
+      syncMascotState();
+    } catch (e) { /* ignore */ }
+  }
+
+  function applyMascotEnabled(enabled) {
+    updateMascotMenuLabel();
+    if (!enabled) {
+      if (mascotModule && typeof mascotModule.unmount === "function") {
+        try { mascotModule.unmount(); } catch (e) { /* ignore */ }
+      }
+      return Promise.resolve(false);
+    }
+    ensureMascotStyle();
+    return ensureMascotScript().then(function () {
+      if (!mascotEnabled()) return false; // 加载期间用户又关了
+      mountMascot();
+      return true;
+    }).catch(function () {
+      store(LS.mascot, "0");
+      updateMascotMenuLabel();
+      toast("AI 形象加载失败，已保持关闭");
+      return false;
+    });
+  }
+
+  function onMascotMenuClick() {
+    var menu = $("menu");
+    if (menu) menu.classList.add("hidden");
+    var next = !mascotEnabled();
+    store(LS.mascot, next ? "1" : "0");
+    updateMascotMenuLabel();
+    if (next) {
+      applyMascotEnabled(true).then(function (ok) {
+        if (ok) toast("AI 形象已开启");
+      });
+    } else {
+      applyMascotEnabled(false);
+      toast("AI 形象已关闭");
+    }
+  }
+
   /* ================================ 初始化 ================================ */
   function init() {
     var savedUrl = load(LS.url);
@@ -4419,6 +4575,7 @@
       $("menu").classList.toggle("hidden");
     });
     on($("menu-new"), "click", onNewSession);
+    on($("menu-mascot"), "click", onMascotMenuClick);
     on($("menu-history"), "click", openHistory);
     on($("menu-disconnect"), "click", onDisconnect);
     on($("btn-back"), "click", openHistory);
@@ -4489,7 +4646,10 @@
     updateVoiceModeUi();
     hideRecordingBar();
     autoGrow();
+    updateMascotMenuLabel();
     showView("connect");
+    // AI 形象可选择性加载：只有用户此前开启过才在启动时加载资源
+    if (mascotEnabled()) applyMascotEnabled(true);
 
     // UX-1：resume 默认开启（首次启动补写 "1"，之后尊重用户/服务端写入的值）
     if (load(LS.resume) === null) store(LS.resume, "1");
