@@ -28,7 +28,7 @@ jobs:
           - os: macos-15
             platform: macos-aarch64
             binary: target/release/qidi
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             platform: linux-aarch64
             binary: target/aarch64-unknown-linux-musl/release/qidi
     runs-on: ${{ matrix.os }}
