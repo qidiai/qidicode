@@ -1063,6 +1063,25 @@ impl SessionHub {
         self.ensure_driver(child);
     }
 
+    /// Remove one client from a child route after a targeted REPLAYED finish.
+    ///
+    /// Unlike a live finish, a replay only reflects history for the loading
+    /// client: other subscribers keep their route. When the target was the last
+    /// subscriber the whole child route is pruned.
+    pub fn child_replayed_finished(&mut self, child: &str, target: ClientId) {
+        let emptied = if let Some(subs) = self.subscribers.get_mut(child) {
+            subs.remove(&target);
+            subs.is_empty()
+        } else {
+            false
+        };
+        if emptied {
+            self.child_finished(child);
+        } else {
+            self.ensure_driver(child);
+        }
+    }
+
     /// Prune a finished child and re-parent still-live grandchildren.
     pub fn child_finished(&mut self, child: &str) {
         self.subscribers.remove(child);
@@ -2748,12 +2767,9 @@ where
                                     "Registered child route from replayed SubagentSpawned"
                                 );
                             }
-                            Some(ChildSessionEvent::Finished(child_sid))
-                                if hub.subscribers(&child_sid).is_empty() =>
-                            {
-                                hub.child_finished(&child_sid);
+                            Some(ChildSessionEvent::Finished(child_sid)) => {
+                                hub.child_replayed_finished(&child_sid, target);
                             }
-                            Some(ChildSessionEvent::Finished(_)) => {}
                             None => {}
                         }
                         let method = json.as_ref().and_then(method_of).unwrap_or_default();
@@ -2946,18 +2962,6 @@ where
                         send_agent_method_not_found(
                             &acp_tx,
                             json.as_ref().expect("driver request json"),
-                        );
-                    } else if is_reverse_request && is_interaction {
-                        if let Some(tcid) = interaction_tool_call_id.as_deref() {
-                            hub.reject_interaction_with_id(
-                                sid,
-                                tcid,
-                                json.as_ref().and_then(|json| json.get("id")),
-                            );
-                        }
-                        send_agent_method_not_found(
-                            &acp_tx,
-                            json.as_ref().expect("interaction json"),
                         );
                     }
                     if let Some(ChildSessionEvent::Finished(child_sid)) =
@@ -3533,8 +3537,13 @@ mod tests {
     async fn setup_persistent_server(
         temp: &TempDir,
     ) -> (PathBuf, CancellationToken, mpsc::UnboundedSender<String>) {
-        let (sock_path, cancel, response_tx, _acp_rx) =
+        let (sock_path, cancel, response_tx, mut acp_rx) =
             setup_persistent_server_with_agent(temp).await;
+        // Keep the agent-side receiver alive and drain forwarded requests:
+        // tests that only inject agent responses via `response_tx` still need
+        // client requests to be accepted instead of failing with a closed
+        // agent queue.
+        tokio::spawn(async move { while acp_rx.recv().await.is_some() {} });
         (sock_path, cancel, response_tx)
     }
     /// Like `setup_persistent_server` but also returns the agent-side receiver

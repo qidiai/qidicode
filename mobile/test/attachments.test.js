@@ -160,3 +160,13 @@ test("QidiAttachments formatSize renders readable MB and KB values", () => {
   assert.equal(attachments.formatSize(2048), "2KB");
   assert.equal(attachments.formatSize(0), "0KB");
 });
+
+test("QidiAttachments total limit fits the server 64MB WebSocket frame after base64 expansion", () => {
+  const attachments = loadAttachments({});
+  const serverFrameLimit = 64 * 1024 * 1024;
+  const encoded = Math.ceil(attachments.MAX_TOTAL_BYTES / 3) * 4 + 4 * 128;
+  assert.ok(
+    encoded < serverFrameLimit,
+    `base64-expanded ${attachments.MAX_TOTAL_BYTES} bytes (${encoded}) must stay under ${serverFrameLimit}`
+  );
+});

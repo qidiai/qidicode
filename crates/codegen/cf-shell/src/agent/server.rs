@@ -120,7 +120,15 @@ impl ConnectionIds {
     }
 }
 
-pub(crate) const MAX_BUFFER_SIZE: usize = 8 * 1024 * 1024;
+/// Maximum message size accepted on the WebSocket transport (and the in-memory
+/// ACP buffer bridging it to the agent).
+///
+/// Keep aligned with the leader IPC frame limit (`leader::protocol`) and the
+/// ACP line reader limit (`cf-acp-lib::line_reader`), both 64MB. The mobile
+/// client allows 20MB of image attachments (or 25MB of audio) as raw bytes;
+/// base64 expansion in `session/prompt` turns that into ~28MB (images) or
+/// ~33MB (audio), plus JSON framing, which exceeds the old 8MB ceiling.
+pub(crate) const MAX_BUFFER_SIZE: usize = 64 * 1024 * 1024;
 pub(crate) const KEEPALIVE_INTERVAL_SECS: u64 = 15;
 
 /// Configuration for the agent WebSocket server.
@@ -1768,6 +1776,34 @@ mod tests {
     use super::*;
 
     // ---- connection identity ----------------------------------------------
+
+    /// The mobile attachment/voice limits must fit inside the WS frame ceiling
+    /// after base64 expansion and JSON framing. This pins the server limit to
+    /// the client contract so tightening one without the other fails loudly.
+    #[test]
+    fn max_buffer_size_covers_mobile_attachment_payloads() {
+        fn base64_len(raw_bytes: usize) -> usize {
+            raw_bytes.div_ceil(3) * 4
+        }
+
+        // 4 images totaling 20MB: base64 expansion plus worst-case per-image
+        // padding and tiny JSON block framing.
+        let image_raw_budget = 20 * 1024 * 1024;
+        let image_payload = base64_len(image_raw_budget) + 4 * 3 + 4 * 128;
+        assert!(
+            MAX_BUFFER_SIZE > image_payload,
+            "MAX_BUFFER_SIZE ({MAX_BUFFER_SIZE}) must cover base64-expanded 20MB image attachments ({image_payload})"
+        );
+
+        // Voice-1 allows a 25MB recording; it enters the same session/prompt
+        // frame and must also fit.
+        let audio_raw_budget = 25 * 1024 * 1024;
+        let audio_payload = base64_len(audio_raw_budget) + 128;
+        assert!(
+            MAX_BUFFER_SIZE > audio_payload,
+            "MAX_BUFFER_SIZE ({MAX_BUFFER_SIZE}) must cover a base64-expanded 25MB audio attachment ({audio_payload})"
+        );
+    }
 
     #[test]
     fn connection_ids_are_monotonic() {
