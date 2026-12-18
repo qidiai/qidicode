@@ -5,6 +5,19 @@ All notable changes to QIDI Code will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-18
+
+### Added
+- `qidi doctor` 脱敏诊断命令（支持 `--json` / `--offline` / `--check-network`）
+- 首次启动两步向导、`qidi telemetry status|on|off`、9 篇用户上手文档与 GitHub Issue Forms
+- 手机远程能力：自动批准开关、旧会话预览与删除、切窗口保活、AI 形象 P1、语音与附件上限对齐
+- 发布流水线纳入 linux-aarch64 资产；CI 增加 fmt/clippy/deny 棘轮与 macOS 定向测试
+
+### Fixed
+- 手机 WebSocket 扩展方法补齐 ACP `_x.ai/*` 前缀，修复会话列表、删除与自动批准通知
+- 手机会话删除二次确认菜单点击不再被全局点击监听器提前关闭
+- 修复 leader/测试、bwrap 断言、浏览器单测与部署脚本路径回归
+
 ## [Unreleased]
 
 ### Added
