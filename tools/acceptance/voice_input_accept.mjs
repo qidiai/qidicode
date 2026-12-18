@@ -89,7 +89,7 @@ function positiveInt(raw, flag) {
 function parseArgs(argv) {
   const options = {
     sidecar: "http://127.0.0.1:18423",
-    fixture: path.join(REPO_ROOT, "deploy", "whisper", "fixtures", "voice-test.mp3"),
+    fixture: path.join(REPO_ROOT, "tools", "deploy", "whisper", "fixtures", "voice-test.mp3"),
     expect: "语音输入测试",
     transcribeTimeoutMs: 60_000,
     wsUrl: null,

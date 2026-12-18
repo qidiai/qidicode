@@ -81,7 +81,7 @@ esac
 # 2. 定位仓库根（脚本位置无关，worktree 亦可用）
 # ---------------------------------------------------------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 ANDROID_DIR="$REPO_ROOT/android"
 [ -f "$ANDROID_DIR/app/build.gradle.kts" ] \
   || die "未找到 $ANDROID_DIR/app/build.gradle.kts，请在仓库内运行本脚本"

@@ -5,7 +5,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 
 # unit 文件里写死的仓库根（从其它路径安装时会被替换成实际 REPO_ROOT）
 UNIT_DEFAULT_ROOT='/opt/qidicode'
