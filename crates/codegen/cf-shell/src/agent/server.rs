@@ -738,9 +738,9 @@ async fn handle_direct_connection(
                         continue;
                     }
                     update_mobile_capabilities_from_frame(&mobile_capabilities, trimmed);
+                    let normalized = normalize_mobile_ext_frame(trimmed).into_owned();
                     if let Err(reason) =
-                        enqueue_for_agent(&to_agent_tx, trimmed.to_string(), policy.write_timeout)
-                            .await
+                        enqueue_for_agent(&to_agent_tx, normalized, policy.write_timeout).await
                     {
                         warn!(
                             connection_id,
@@ -768,12 +768,9 @@ async fn handle_direct_connection(
                             continue;
                         }
                         update_mobile_capabilities_from_frame(&mobile_capabilities, trimmed);
-                        if let Err(reason) = enqueue_for_agent(
-                            &to_agent_tx,
-                            trimmed.to_string(),
-                            policy.write_timeout,
-                        )
-                        .await
+                        let normalized = normalize_mobile_ext_frame(trimmed).into_owned();
+                        if let Err(reason) =
+                            enqueue_for_agent(&to_agent_tx, normalized, policy.write_timeout).await
                         {
                             warn!(
                                 connection_id,
@@ -994,6 +991,32 @@ async fn enqueue_for_agent(
         Ok(Err(_)) => Err(EnqueueError::Closed),
         Err(_) => Err(EnqueueError::Timeout),
     }
+}
+
+/// Rewrite bare `x.ai/*` extension methods sent by mobile WebSocket clients
+/// into the ACP wire form (`_x.ai/*`) expected by the agent RPC decoder.
+///
+/// The ACP JSON-RPC decoder only routes `_`-prefixed custom methods to
+/// `ext_method`/`ext_notification`; standard ACP clients already send the
+/// prefixed form, while the phone's hand-written WebSocket protocol sends
+/// bare `x.ai/*` names. Frames that need no rewrite are returned borrowed so
+/// the hot path avoids re-serializing unchanged JSON.
+pub(crate) fn normalize_mobile_ext_frame(frame: &str) -> std::borrow::Cow<'_, str> {
+    let Ok(mut json) = serde_json::from_str::<serde_json::Value>(frame) else {
+        return std::borrow::Cow::Borrowed(frame);
+    };
+    let Some(method) = json.get("method").and_then(serde_json::Value::as_str) else {
+        return std::borrow::Cow::Borrowed(frame);
+    };
+    if !method.starts_with("x.ai/") {
+        return std::borrow::Cow::Borrowed(frame);
+    }
+    let prefixed = format!("_{method}");
+    let Some(obj) = json.as_object_mut() else {
+        return std::borrow::Cow::Borrowed(frame);
+    };
+    obj.insert("method".to_string(), serde_json::Value::String(prefixed));
+    std::borrow::Cow::Owned(json.to_string())
 }
 
 /// Update a connection's capability state from an inbound initialize frame.
@@ -2217,6 +2240,46 @@ mod tests {
 
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(body, r#"{"status":"starting"}"#);
+    }
+
+    #[test]
+    fn normalize_mobile_ext_frame_prefixes_bare_x_ai_methods() {
+        let frame = r#"{"jsonrpc":"2.0","id":2,"method":"x.ai/session/list","params":{"cwd":"/tmp","limit":5}}"#;
+        let normalized = normalize_mobile_ext_frame(frame);
+        let json: serde_json::Value = serde_json::from_str(&normalized).unwrap();
+        assert_eq!(json["method"], "_x.ai/session/list");
+        assert_eq!(json["id"], 2);
+        assert_eq!(json["params"], serde_json::json!({"cwd":"/tmp","limit":5}));
+    }
+
+    #[test]
+    fn normalize_mobile_ext_frame_prefixes_notifications() {
+        let frame =
+            r#"{"jsonrpc":"2.0","method":"x.ai/yolo_mode_changed","params":{"yolo_mode":true}}"#;
+        let normalized = normalize_mobile_ext_frame(frame);
+        let json: serde_json::Value = serde_json::from_str(&normalized).unwrap();
+        assert_eq!(json["method"], "_x.ai/yolo_mode_changed");
+        assert_eq!(json["params"]["yolo_mode"], true);
+    }
+
+    #[test]
+    fn normalize_mobile_ext_frame_leaves_prefixed_and_core_methods_unchanged() {
+        let prefixed = r#"{"jsonrpc":"2.0","id":1,"method":"_x.ai/session/list","params":{}}"#;
+        assert!(matches!(
+            normalize_mobile_ext_frame(prefixed),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let core = r#"{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"s"}}"#;
+        let normalized = normalize_mobile_ext_frame(core);
+        assert_eq!(normalized.as_ref(), core);
+        let response = r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#;
+        let normalized = normalize_mobile_ext_frame(response);
+        assert_eq!(normalized.as_ref(), response);
+    }
+
+    #[test]
+    fn normalize_mobile_ext_frame_passes_invalid_json_through() {
+        assert_eq!(normalize_mobile_ext_frame("not-json"), "not-json");
     }
 
     /// The probe bodies must not leak the secret, a path, a model or a session.

@@ -22,6 +22,7 @@ use tracing::{info, warn};
 
 use crate::agent::server::{
     KEEPALIVE_INTERVAL_SECS, MAX_BUFFER_SIZE, ServerConfig, WsBackend, WsServerState, WsTransport,
+    normalize_mobile_ext_frame,
 };
 use crate::agent::server_backpressure::PongWatchdog;
 use crate::leader::{
@@ -361,9 +362,9 @@ async fn handle_attach_connection(
                     if trimmed == "ping" || trimmed.is_empty() {
                         continue;
                     }
+                    let normalized = normalize_mobile_ext_frame(trimmed).into_owned();
                     if let Err(reason) =
-                        enqueue_for_leader(&to_leader_tx, trimmed.to_string(), policy.write_timeout)
-                            .await
+                        enqueue_for_leader(&to_leader_tx, normalized, policy.write_timeout).await
                     {
                         warn!(
                             connection_id,
@@ -390,12 +391,10 @@ async fn handle_attach_connection(
                         if trimmed == "ping" || trimmed.is_empty() {
                             continue;
                         }
-                        if let Err(reason) = enqueue_for_leader(
-                            &to_leader_tx,
-                            trimmed.to_string(),
-                            policy.write_timeout,
-                        )
-                        .await
+                        let normalized = normalize_mobile_ext_frame(trimmed).into_owned();
+                        if let Err(reason) =
+                            enqueue_for_leader(&to_leader_tx, normalized, policy.write_timeout)
+                                .await
                         {
                             warn!(
                                 connection_id,

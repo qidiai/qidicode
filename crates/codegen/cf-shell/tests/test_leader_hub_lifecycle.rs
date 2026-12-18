@@ -272,7 +272,10 @@ async fn hub_07_detach_is_local_and_terminal_close_is_driver_only_forwarded_once
     assert_eq!(closed["result"], serde_json::json!({}));
     assert_eq!(leader.agent.count_method("x.ai/session/close"), 1);
     assert_eq!(leader.agent.count_method("x.ai/session/detach"), 0);
-    assert_eq!(leader.agent.count_method("x.ai/internal/evict_sessions"), 0);
+    assert_eq!(
+        leader.agent.count_method("_x.ai/internal/evict_sessions"),
+        0
+    );
 
     driver.cancel();
     mobile_subscriber.cancel();
@@ -305,7 +308,7 @@ async fn hub_07_last_subscriber_detach_evicts_once_and_duplicate_is_idempotent()
         if attempt == 0 {
             let evict = leader
                 .agent
-                .recv_method("x.ai/internal/evict_sessions")
+                .recv_method("_x.ai/internal/evict_sessions")
                 .await;
             assert_eq!(
                 evict["params"]["sessionIds"],

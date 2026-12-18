@@ -3006,7 +3006,8 @@ where
 fn evict_sessions_payload(session_ids: &[String]) -> String {
     serde_json::json!({
         "jsonrpc": "2.0",
-        "method": "x.ai/internal/evict_sessions",
+        // ACP extension notifications arrive `_`-prefixed on the wire.
+        "method": "_x.ai/internal/evict_sessions",
         "params": { "sessionIds": session_ids },
     })
     .to_string()
@@ -5905,7 +5906,7 @@ mod tests {
             .expect("channel should not be closed");
         let json: serde_json::Value =
             serde_json::from_str(&eviction_msg).expect("should be valid JSON");
-        assert_eq!(json["method"], "x.ai/internal/evict_sessions");
+        assert_eq!(json["method"], "_x.ai/internal/evict_sessions");
         let session_ids = json["params"]["sessionIds"]
             .as_array()
             .expect("sessionIds should be an array");
