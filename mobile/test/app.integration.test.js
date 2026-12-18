@@ -338,6 +338,15 @@ function flushPromises() {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
+// 模拟真实浏览器 click 冒泡：元素处理器没 stopPropagation 就继续触发 document click。
+function clickWithBubbling(harness, element) {
+  let stopped = false;
+  (element.listeners.click || []).forEach((handler) => handler({ stopPropagation() { stopped = true; } }));
+  if (!stopped) {
+    (harness.documentListeners.click || []).forEach((handler) => handler({ stopPropagation() {} }));
+  }
+}
+
 function findAllByClass(root, className) {
   const matches = [];
   function visit(node) {
@@ -5243,10 +5252,11 @@ test("app integration: session rows show content preview and delete requires two
   const delBtn = harness.document.getElementById("session-action-delete");
   assert.equal(delBtn.textContent, "删除会话");
   const before = socket.sent.length;
-  delBtn.click();
+  clickWithBubbling(harness, delBtn);
   assert.equal(socket.sent.slice(before).some((m) => m.method === "x.ai/session/delete"), false);
   assert.equal(delBtn.textContent, "再次点击确认删除");
-  delBtn.click();
+  assert.equal(harness.document.getElementById("session-action-menu").classList.contains("hidden"), false, "first click must keep confirm menu open");
+  clickWithBubbling(harness, delBtn);
   const delReq = socket.sent.slice(before).find((m) => m.method === "x.ai/session/delete");
   assert.ok(delReq, "second click must send x.ai/session/delete");
   assert.deepEqual(delReq.params, { sessionId: "sess-old", cwd: "/work/old" });

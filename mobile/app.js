@@ -3987,7 +3987,8 @@
     if (menu) menu.classList.remove("hidden");
   }
 
-  function onForkRowClick() {
+  function onForkRowClick(ev) {
+    if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
     var item = sessionActionItem;
     closeSessionRowMenu();
     forkServerSession(item);
@@ -4045,7 +4046,8 @@
     });
   }
 
-  function onDeleteSessionClick() {
+  function onDeleteSessionClick(ev) {
+    if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
     var item = sessionActionItem;
     if (!item) return;
     var btn = $("session-action-delete");
@@ -4792,6 +4794,11 @@
     // I3-B2：会话行动作菜单（「⋯」→「Fork 此会话」）
     on($("session-action-fork"), "click", onForkRowClick);
     on($("session-action-delete"), "click", onDeleteSessionClick);
+    // 行内菜单内的点击不能冒泡到 document：否则全局 click 会立刻关闭菜单并
+    // 重置 sessionDeleteArmed，导致「再次点击确认删除」永远点不到第二次。
+    on($("session-action-menu"), "click", function (ev) {
+      if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+    });
     on($("session-action-backdrop"), "click", closeSessionRowMenu);
     on($("menu-info"), "click", function () {
       $("menu").classList.add("hidden");
