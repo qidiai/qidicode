@@ -951,7 +951,7 @@ body {
   font-family: inherit; cursor: pointer;
 }
 .perm-opt:active { transform: scale(0.98); }
-.sheet-foot { display: flex; justify-content: flex-end; margin-top: 14px; }
+.sheet-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 
 /* ============================ 计划审批 sheet ============================ */
 .plan-panel { max-height: 88vh; max-height: 88dvh; }

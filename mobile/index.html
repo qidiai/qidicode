@@ -72,6 +72,7 @@
   <div id="menu" class="menu hidden">
     <button id="menu-new" class="menu-item" type="button">新会话</button>
     <button id="menu-mascot" class="menu-item" type="button">AI 形象：关</button>
+    <button id="menu-auto-approve" class="menu-item" type="button">自动批准：关</button>
     <button id="menu-info" class="menu-item" type="button">连接信息</button>
     <button id="menu-disconnect" class="menu-item" type="button">断开连接</button>
   </div>
@@ -80,6 +81,7 @@
   <div id="session-action-menu" class="row-menu hidden" role="menu" aria-label="会话操作">
     <div id="session-action-title" class="row-menu-title"></div>
     <button id="session-action-fork" class="menu-item" type="button" role="menuitem" aria-disabled="false">Fork 此会话</button>
+    <button id="session-action-delete" class="menu-item" type="button" role="menuitem" aria-disabled="false">删除会话</button>
   </div>
 </section>
 
@@ -148,6 +150,7 @@
       <div id="perm-options" class="perm-options"></div>
     </div>
     <div class="sheet-foot">
+      <button id="perm-auto" class="btn ghost" type="button">自动批准</button>
       <button id="perm-cancel" class="btn ghost" type="button">取消</button>
     </div>
   </div>
@@ -232,6 +235,6 @@
 <script src="lib/qidi-subagent.js?v=20261130d"></script>
 <script src="lib/qidi-pairing.js?v=20261130e"></script>
 <script src="lib/qidi-attachments.js?v=20261205a"></script>
-<script src="app.js?v=20261218a"></script>
+<script src="app.js?v=20261218b"></script>
 </body>
 </html>

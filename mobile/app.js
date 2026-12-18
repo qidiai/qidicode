@@ -24,7 +24,9 @@
     voiceMode: "qidiPhone.voiceMode",        // "audio"（默认，发语音）| "text"（转文字）
     engineReady: "qidiPhone.voiceEngineReady", // "1" 用户已处理过语音引擎引导，不再反复弹
     // AI 形象（可选加载）：默认关闭；"1" 开启后才动态加载 lib/qidi-mascot.js + mascot.css
-    mascot: "qidiPhone.mascot"
+    mascot: "qidiPhone.mascot",
+    // 自动批准（always-approve）："1" 开启后本机手机的会话不再逐项弹权限
+    autoApprove: "qidiPhone.autoApprove"
   };
   var MASCOT_SCRIPT_SRC = "lib/qidi-mascot.js?v=20261218a";
   var MASCOT_STYLE_HREF = "mascot.css?v=20261218a";
@@ -207,6 +209,7 @@
   var sessionListSequence = 0;
   var sessionActionItem = null;    // I3-B2：当前打开动作菜单的会话行（server 行）
   var forkBusy = false;            // I3-B2：整会话 Fork 请求进行中（防重入）
+  var sessionDeleteArmed = false;  // 删除需点两次确认（避免 WebView 原生 confirm 差异）
   var sessionSearchTimer = null;
   var toastTimer = null;
   var micRec = null;
@@ -439,7 +442,10 @@
 
     var cwd = (typeof cwdOverride === "string" && cwdOverride) ? cwdOverride : (conn ? conn.cwd : "");
     var params = { sessionId: sessionId, cwd: cwd, mcpServers: [] };
-    if (lastEventId) params._meta = { cursor: lastEventId };
+    var meta = {};
+    if (lastEventId) meta.cursor = lastEventId;
+    if (autoApproveEnabled()) meta.yoloMode = true;
+    if (Object.keys(meta).length) params._meta = meta;
     return params;
   }
 
@@ -1106,10 +1112,16 @@
       .catch(function (err) { onHandshakeFail(err, isReconnect); });
   }
 
+  function sessionNewParams() {
+    var params = { cwd: conn.cwd, mcpServers: [] };
+    if (autoApproveEnabled()) params._meta = { yoloMode: true };
+    return params;
+  }
+
   // P3 session/new；失败时区分 auth_required（PC 未登录）与 cwd 无效
   function newSession() {
     resetModeState();
-    return request("session/new", { cwd: conn.cwd, mcpServers: [] })
+    return request("session/new", sessionNewParams())
       .then(function (result) {
         if (!result || !result.sessionId) throw { kind: "protocol", error: "服务端未返回 sessionId" };
         applyModelState(result.models);
@@ -1153,6 +1165,8 @@
     rememberSession(sessionId, fresh);
     // UX-3：会话真正就绪才开启后台保活（重连成功同样要走一遍，服务可能已被系统回收）
     setBackgroundKeepAlive(true);
+    // 自动批准：恢复连接后重新同步一次当前会话的 yolo 状态（会话可能是旧会话或刚新建）
+    if (autoApproveEnabled()) notifyAutoApprove(true);
     // I3-C：重连后子代理卡可能停在"运行中"（replay 未必含 finished）→ 用 list_running 对账
     if (isReconnect) reconcileSubagents();
   }
@@ -3330,6 +3344,11 @@
 
   function showNextInteraction() {
     if (currentInteraction) return;
+    while (interactionQueue.length && autoApproveEnabled() && interactionQueue[0].kind === "permission") {
+      var autoEntry = interactionQueue.shift();
+      sendPermissionResponse(autoEntry, pickAllowOptionId(autoEntry));
+      if (autoEntry.toolCallId) interactionRouter.resolve(autoEntry.toolCallId);
+    }
     currentInteraction = interactionQueue.length ? interactionQueue.shift() : null;
     if (!currentInteraction) { hideSheets(); notifyMascot({ type: "waiting_end" }); return; }
 
@@ -3552,9 +3571,9 @@
     }));
   }
 
-  function respondPermission(optionId) {
-    if (!currentInteraction || currentInteraction.kind !== "permission") return;
-    var id = currentInteraction.msg.id; // 反向请求原 id，必须原样回传
+  function sendPermissionResponse(entry, optionId) {
+    if (!entry || entry.kind !== "permission") return;
+    var id = entry.msg.id; // 反向请求原 id，必须原样回传
     var payload;
     if (optionId !== undefined && optionId !== null) {
       payload = { jsonrpc: "2.0", id: id, result: { outcome: { outcome: "selected", optionId: optionId } } };
@@ -3562,7 +3581,54 @@
       payload = { jsonrpc: "2.0", id: id, result: { outcome: { outcome: "cancelled" } } };
     }
     sendRaw(payload);
+  }
+
+  function pickAllowOptionId(entry) {
+    var options = (entry && entry.params && Array.isArray(entry.params.options)) ? entry.params.options : [];
+    var allowAlways = null;
+    var allowOnce = null;
+    var firstAllowed = null;
+    for (var i = 0; i < options.length; i += 1) {
+      var opt = options[i];
+      if (!opt) continue;
+      var rawId = opt.optionId !== undefined ? opt.optionId : opt.option_id;
+      var id = rawId === undefined || rawId === null ? "" : String(rawId);
+      var name = opt.name !== undefined && opt.name !== null ? String(opt.name) : "";
+      var combo = (id + " " + name).toLowerCase();
+      if (/reject|deny|cancel|拒绝|取消/.test(combo)) continue;
+      if (id === "allow-once") { allowOnce = allowOnce === null ? rawId : allowOnce; continue; }
+      if (id === "always-allow" || id.indexOf("allow-always") === 0 || id === "allow-edits-session") {
+        allowAlways = allowAlways === null ? rawId : allowAlways;
+        continue;
+      }
+      if (/allow|允许|approve|yes/.test(combo) && firstAllowed === null) firstAllowed = rawId;
+    }
+    if (allowAlways !== null) return allowAlways;
+    if (allowOnce !== null) return allowOnce;
+    if (firstAllowed !== null) return firstAllowed;
+    return options.length ? (options[0].optionId !== undefined ? options[0].optionId : options[0].option_id) : undefined;
+  }
+
+  function respondPermission(optionId) {
+    if (!currentInteraction || currentInteraction.kind !== "permission") return;
+    var entry = currentInteraction;
+    sendPermissionResponse(entry, optionId);
     finishCurrentInteraction();
+  }
+
+  function onPermissionAutoClick() {
+    if (!currentInteraction || currentInteraction.kind !== "permission") return;
+    var entry = currentInteraction;
+    setAutoApprove(true);
+    var queuedPerms = interactionQueue.filter(function (item) { return item && item.kind === "permission"; });
+    interactionQueue = interactionQueue.filter(function (item) { return !item || item.kind !== "permission"; });
+    queuedPerms.forEach(function (item) {
+      sendPermissionResponse(item, pickAllowOptionId(item));
+      if (item.toolCallId) interactionRouter.resolve(item.toolCallId);
+    });
+    sendPermissionResponse(entry, pickAllowOptionId(entry));
+    finishCurrentInteraction();
+    toast("自动批准已开启：后续操作不再逐项询问");
   }
 
   function cancelPermission() {
@@ -3624,7 +3690,7 @@
       resetTurnRefs();
       clearMessages();
       setHeaderTitle("");
-      request("session/new", { cwd: conn.cwd, mcpServers: [] })
+      request("session/new", sessionNewParams())
         .then(function (res) {
           if (!res || !res.sessionId) { toast("新建会话失败：服务端未返回 sessionId"); return; }
           applyModelState(res.models);
@@ -3761,8 +3827,13 @@
       if ((typeof rawId !== "string" && typeof rawId !== "number") || rawId === "") return;
       var id = String(rawId);
       if (!id || seen[id]) return;
-      var title = (typeof item.title === "string" && item.title) ? item.title :
-        ((typeof item.summary === "string" && item.summary) ? item.summary : ("会话 " + id.slice(0, 8)));
+      var rawTitle = (typeof item.title === "string" && item.title.trim()) ? item.title.trim() : "";
+      var rawSummary = (typeof item.summary === "string" && item.summary.trim()) ? item.summary.trim() : "";
+      var rawFirst = (typeof item.firstPrompt === "string" && item.firstPrompt.trim()) ? item.firstPrompt.trim() :
+        ((typeof item.first_prompt === "string" && item.first_prompt.trim()) ? item.first_prompt.trim() : "");
+      var title = rawTitle || rawSummary || rawFirst || ("会话 " + id.slice(0, 8));
+      var preview = (rawFirst || rawSummary || rawTitle || "").replace(/\s+/g, " ").trim();
+      if (preview.length > 120) preview = preview.slice(0, 120) + "…";
       var updatedAt = (item.updatedAt !== undefined && item.updatedAt !== null && item.updatedAt !== "")
         ? item.updatedAt : item.lastActiveAt;
       var sessionMeta = item._meta && item._meta["x.ai/session"];
@@ -3774,10 +3845,14 @@
       var worktreeLabel = typeof item.worktreeLabel === "string" ? item.worktreeLabel :
         (sessionMeta && typeof sessionMeta.worktreeLabel === "string" ? sessionMeta.worktreeLabel : "");
       var metaWorktree = !!(sessionMeta && sessionMeta.worktree === true);
+      var numMessages = Number.isFinite(Number(item.numMessages !== undefined ? item.numMessages : item.num_messages))
+        ? Number(item.numMessages !== undefined ? item.numMessages : item.num_messages) : 0;
       seen[id] = true;
       sessions.push({
         id: id,
         title: title,
+        preview: preview,
+        numMessages: numMessages,
         cwd: typeof item.cwd === "string" ? item.cwd : "",
         t: updatedAt,
         kind: kind,
@@ -3793,9 +3868,12 @@
     return readHistory().filter(function (item) {
       return item && item.id !== undefined && item.id !== null && item.id !== "";
     }).map(function (item) {
+      var localTitle = item.title || ("会话 " + String(item.id).slice(0, 8));
       return {
         id: String(item.id),
-        title: item.title || ("会话 " + String(item.id).slice(0, 8)),
+        title: localTitle,
+        preview: (typeof item.preview === "string" && item.preview) ? item.preview : localTitle,
+        numMessages: item.numMessages || 0,
         cwd: typeof item.cwd === "string" ? item.cwd : "",
         t: item.t,
         kind: "",
@@ -3817,6 +3895,10 @@
     return !!item && item.server === true && typeof item.cwd === "string" && item.cwd !== "";
   }
 
+  function canManageSessionRow(item) {
+    return !!item && item.id !== undefined && item.id !== null && String(item.id) !== "";
+  }
+
   function appendSessionRow(box, item) {
     var wrap = el("div", "session-row-wrap");
     wrap.setAttribute("data-session-row", String(item.id));
@@ -3833,14 +3915,19 @@
     if (item.cwd) previewParts.push(cwdTail(item.cwd));
     if (item.kind) previewParts.push(item.kind);
     previewParts.push(item.id.slice(0, 8));
-    mid.appendChild(el("div", "session-preview", previewParts.join(" · ")));
+    var metaLine = previewParts.join(" · ");
+    var previewLine = item.preview ? (String(item.preview) + " · " + metaLine) : metaLine;
+    if (item.preview && item.numMessages > 0) {
+      previewLine = String(item.preview) + " · " + item.numMessages + " 条 · " + metaLine;
+    }
+    mid.appendChild(el("div", "session-preview", previewLine));
     row.appendChild(av); row.appendChild(mid);
     row.appendChild(el("div", "session-time", fmtTime(item.t)));
     if (String(item.id) === String(sessionId)) row.classList.add("current");
     on(row, "click", function () { openSessionFromList(item.id); });
     wrap.appendChild(row);
 
-    if (canForkRow(item)) {
+    if (canManageSessionRow(item)) {
       var more = el("button", "session-more", "⋯");
       more.type = "button";
       more.setAttribute("data-session-more", String(item.id));
@@ -3860,12 +3947,14 @@
     forkBusy = !!value;
     var btn = $("session-action-fork");
     if (!btn) return;
-    btn.disabled = forkBusy;
-    btn.setAttribute("aria-disabled", forkBusy ? "true" : "false");
+    var unavailable = forkBusy || !canForkRow(sessionActionItem);
+    btn.disabled = unavailable;
+    btn.setAttribute("aria-disabled", unavailable ? "true" : "false");
   }
 
   function closeSessionRowMenu() {
     sessionActionItem = null;
+    sessionDeleteArmed = false;
     var menu = $("session-action-menu");
     if (menu) menu.classList.add("hidden");
     var backdrop = $("session-action-backdrop");
@@ -3873,10 +3962,24 @@
   }
 
   function openSessionRowMenu(item) {
-    if (!canForkRow(item)) return;
+    if (!canManageSessionRow(item)) return;
     sessionActionItem = item;
+    sessionDeleteArmed = false;
     var title = $("session-action-title");
     if (title) title.textContent = "会话 " + String(item.id).slice(0, 8); // 纯文本，textContent 天然转义
+    var forkBtn = $("session-action-fork");
+    if (forkBtn) {
+      var canFork = canForkRow(item);
+      forkBtn.classList.toggle("hidden", !canFork);
+      forkBtn.disabled = !canFork || forkBusy;
+      forkBtn.setAttribute("aria-disabled", (!canFork || forkBusy) ? "true" : "false");
+    }
+    var delBtn = $("session-action-delete");
+    if (delBtn) {
+      delBtn.textContent = "删除会话";
+      delBtn.disabled = false;
+      delBtn.setAttribute("aria-disabled", "false");
+    }
     setForkBusy(forkBusy); // 同步菜单项 disabled 状态
     var backdrop = $("session-action-backdrop");
     if (backdrop) backdrop.classList.remove("hidden");
@@ -3888,6 +3991,72 @@
     var item = sessionActionItem;
     closeSessionRowMenu();
     forkServerSession(item);
+  }
+
+  function removeLocalHistoryEntry(id) {
+    var sid = String(id);
+    var next = readHistory().filter(function (item) { return !item || String(item.id) !== sid; });
+    writeHistory(next);
+  }
+
+  function deleteSessionRow(item) {
+    if (!item) return;
+    var id = String(item.id);
+    var done = function () {
+      removeLocalHistoryEntry(id);
+      sessionListItems = sessionListItems.filter(function (row) { return !row || String(row.id) !== id; });
+      if (sessionListState === "ready" || sessionListState === "empty") {
+        sessionListState = sessionListItems.length ? "ready" : "empty";
+        if (conn && conn.cwd) writeSessionListCache(conn.cwd, sessionListItems);
+      }
+      closeSessionRowMenu();
+      if (String(sessionId) === id) {
+        sessionId = null;
+        drop(LS.sessionId);
+        resetReplayState();
+        lastEventId = null;
+        clearPermQueue();
+        resetModelState();
+        resetTurnRefs();
+        setTurnState("idle");
+        clearMessages();
+        setHeaderTitle("");
+        showView("list");
+        renderSessionList();
+        toast("已删除当前会话");
+      } else {
+        renderSessionList();
+        toast("已删除会话 " + id.slice(0, 8));
+      }
+    };
+    if (!item.server) {
+      done();
+      return;
+    }
+    if (!connected || !ws || ws.readyState !== 1 /* OPEN */) {
+      toast("请先连接");
+      return;
+    }
+    var params = { sessionId: id };
+    if (item.cwd) params.cwd = item.cwd;
+    if (item.kind === "chat") params.kind = "chat";
+    request("x.ai/session/delete", params).then(done).catch(function (err) {
+      toast("删除失败：" + errorText(err && err.error ? err.error : err));
+    });
+  }
+
+  function onDeleteSessionClick() {
+    var item = sessionActionItem;
+    if (!item) return;
+    var btn = $("session-action-delete");
+    if (!sessionDeleteArmed) {
+      sessionDeleteArmed = true;
+      if (btn) btn.textContent = "再次点击确认删除";
+      return;
+    }
+    sessionDeleteArmed = false;
+    closeSessionRowMenu();
+    deleteSessionRow(item);
   }
 
   // 兼容 result.newSessionId / result.result.newSessionId / 裸对象；缺失或空 → null
@@ -4543,6 +4712,43 @@
     }
   }
 
+  /* ====================== 自动批准（本机手机会话） ======================
+   * 服务端默认把逐工具 always-allow 选项收在 remember_tool_approvals 门后，
+   * 手机端因此每次操作都会收到 allow-once/reject-once 权限弹窗。这里用服务端
+   * 已有协议 x.ai/yolo_mode_changed 做一个一键开关：只在 qidi-mobile 客户端
+   * 自己的会话上开启 always-approve，并把偏好写进 session/new / session/load
+   * 的 _meta.yoloMode，重连后自动恢复。 */
+  function autoApproveEnabled() { return load(LS.autoApprove) === "1"; }
+
+  function updateAutoApproveLabel() {
+    var btn = $("menu-auto-approve");
+    if (btn) btn.textContent = autoApproveEnabled() ? "自动批准：开" : "自动批准：关";
+  }
+
+  function notifyAutoApprove(enabled) {
+    if (!ws || ws.readyState !== 1 /* OPEN */) return false;
+    sendRaw({
+      jsonrpc: "2.0",
+      method: "x.ai/yolo_mode_changed",
+      params: { yolo_mode: !!enabled, permission_mode: enabled ? "always-approve" : "ask" }
+    });
+    return true;
+  }
+
+  function setAutoApprove(enabled) {
+    store(LS.autoApprove, enabled ? "1" : "0");
+    updateAutoApproveLabel();
+    return notifyAutoApprove(enabled);
+  }
+
+  function onAutoApproveMenuClick() {
+    var menu = $("menu");
+    if (menu) menu.classList.add("hidden");
+    var next = !autoApproveEnabled();
+    setAutoApprove(next);
+    toast(next ? "自动批准已开启：本会话不再逐项询问" : "自动批准已关闭：恢复逐项询问");
+  }
+
   /* ================================ 初始化 ================================ */
   function init() {
     var savedUrl = load(LS.url);
@@ -4576,6 +4782,7 @@
     });
     on($("menu-new"), "click", onNewSession);
     on($("menu-mascot"), "click", onMascotMenuClick);
+    on($("menu-auto-approve"), "click", onAutoApproveMenuClick);
     on($("menu-history"), "click", openHistory);
     on($("menu-disconnect"), "click", onDisconnect);
     on($("btn-back"), "click", openHistory);
@@ -4584,6 +4791,7 @@
     on($("session-search"), "input", scheduleSessionSearch);
     // I3-B2：会话行动作菜单（「⋯」→「Fork 此会话」）
     on($("session-action-fork"), "click", onForkRowClick);
+    on($("session-action-delete"), "click", onDeleteSessionClick);
     on($("session-action-backdrop"), "click", closeSessionRowMenu);
     on($("menu-info"), "click", function () {
       $("menu").classList.add("hidden");
@@ -4637,6 +4845,7 @@
     on($("btn-retry-chat"), "click", function () { reconnectCount = 0; hideBanner(); clearPermQueue(); startSocket(true); });
     on($("perm-close"), "click", cancelPermission);
     on($("perm-cancel"), "click", cancelPermission);
+    on($("perm-auto"), "click", onPermissionAutoClick);
     on($("perm-backdrop"), "click", cancelPermission);
 
     resetModeState();
@@ -4647,6 +4856,7 @@
     hideRecordingBar();
     autoGrow();
     updateMascotMenuLabel();
+    updateAutoApproveLabel();
     showView("connect");
     // AI 形象可选择性加载：只有用户此前开启过才在启动时加载资源
     if (mascotEnabled()) applyMascotEnabled(true);

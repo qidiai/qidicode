@@ -3034,7 +3034,7 @@ test("app integration: repeated fork taps while the request is in flight send on
   assert.match(harness.document.getElementById("toast").textContent, /Fork 请求进行中/);
 });
 
-test("app integration: conversation and local fallback rows expose no fork entry", async () => {
+test("app integration: conversation and local fallback rows expose delete but no fork entry", async () => {
   const harness = createHarness();
   const socket = await startSession(harness);
   harness.document.getElementById("btn-back").click();
@@ -3054,8 +3054,14 @@ test("app integration: conversation and local fallback rows expose no fork entry
 
   const wraps = sessionRowWraps(harness);
   assert.equal(wraps.length, 2);
-  assert.equal(findAllByClass(wraps[0], "session-more").length, 0, "conversation rows must not expose fork");
+  assert.equal(findAllByClass(wraps[0], "session-more").length, 1, "conversation rows expose more menu for delete");
   assert.equal(findAllByClass(wraps[1], "session-more").length, 1);
+  findAllByClass(wraps[0], "session-more")[0].click();
+  const convFork = harness.document.getElementById("session-action-fork");
+  assert.equal(convFork.classList.contains("hidden"), true, "conversation rows must not expose fork");
+  assert.equal(convFork.disabled, true);
+  assert.equal(harness.document.getElementById("session-action-delete").classList.contains("hidden"), false);
+  harness.document.getElementById("session-action-backdrop").click();
 
   const fallbackHarness = createHarness();
   const fallbackSocket = await startSession(fallbackHarness);
@@ -3070,7 +3076,12 @@ test("app integration: conversation and local fallback rows expose no fork entry
   const localWraps = sessionRowWraps(fallbackHarness);
   assert.equal(localWraps.length, 1);
   assert.equal(localWraps[0].children[0].getAttribute("data-session-source"), "local");
-  assert.equal(findAllByClass(localWraps[0], "session-more").length, 0, "local fallback rows must not expose fork");
+  assert.equal(findAllByClass(localWraps[0], "session-more").length, 1, "local fallback rows expose more menu for delete");
+  findAllByClass(localWraps[0], "session-more")[0].click();
+  const localFork = fallbackHarness.document.getElementById("session-action-fork");
+  assert.equal(localFork.classList.contains("hidden"), true, "local fallback rows must not expose fork");
+  assert.equal(localFork.disabled, true);
+  assert.equal(fallbackHarness.document.getElementById("session-action-delete").classList.contains("hidden"), false);
 });
 
 test("app integration: the session action menu renders ids as text and injects nothing", async () => {
@@ -3124,11 +3135,16 @@ test("app integration: session rows never nest buttons and the more button stays
     assert.equal(wrap.children.indexOf(more), wrap.children.indexOf(row) + 1, ".session-more is the row's next sibling");
   });
 
-  // 会话行（不可 Fork）没有「⋯」，容器内也没有多余的 button
+  // 会话行（不可 Fork）仍暴露「⋯」用于删除，但 Fork 项在菜单中隐藏
   const convWrap = wraps[2];
   assert.equal(convWrap.tag, "div", ".session-row-wrap is a plain container, not a button");
-  assert.equal(findAllByClass(convWrap, "session-more").length, 0, "conversation rows expose no more button");
-  assert.equal(findAllByTag(convWrap, "button").length, 1, "only the row button may exist inside the container");
+  assert.equal(findAllByClass(convWrap, "session-more").length, 1, "conversation rows expose more button for delete");
+  assert.equal(findAllByTag(convWrap, "button").length, 2, "row button + more button may exist inside the container");
+  const convMore = findOneByClass(convWrap, "session-more");
+  assert.equal(convMore.tag, "button");
+  const convRow = findOneByClass(convWrap, "session-row");
+  assert.equal(findAllByClass(convRow, "session-more").length, 0, ".session-more must not live inside .session-row");
+  assert.equal(convWrap.children.indexOf(convMore), convWrap.children.indexOf(convRow) + 1);
 
   // 4) 点「⋯」只开菜单，不得触发 openSessionFromList（否则会 detach + session/load）
   const menuBefore = findOneByClass(wraps[0], "session-more");
@@ -5112,4 +5128,131 @@ test("mascot: prompt RPC error drives the widget into the error state", async ()
   socket.receive({ id: prompt.id, error: { message: "boom" } });
   await flushPromises();
   assert.equal(widget.getAttribute("data-state"), "error", "prompt RPC failure should show error state");
+});
+
+/* ---------------- 自动批准 / 会话预览与删除 ---------------- */
+
+test("app integration: auto-approve toggle sends yolo_mode_changed and persists", async () => {
+  const harness = createHarness();
+  const socket = await startSession(harness);
+  const btn = harness.document.getElementById("menu-auto-approve");
+  assert.equal(btn.textContent, "自动批准：关");
+  const before = socket.sent.length;
+  btn.click();
+  await flushPromises();
+  const notification = socket.sent.slice(before).find((m) => m.method === "x.ai/yolo_mode_changed");
+  assert.ok(notification, "enabling auto-approve must send yolo_mode_changed");
+  assert.deepEqual(notification.params, { yolo_mode: true, permission_mode: "always-approve" });
+  assert.equal(harness.storage.get("qidiPhone.autoApprove"), "1");
+  assert.equal(btn.textContent, "自动批准：开");
+  assert.match(harness.document.getElementById("toast").textContent, /自动批准已开启/);
+
+  const beforeOff = socket.sent.length;
+  btn.click();
+  await flushPromises();
+  const off = socket.sent.slice(beforeOff).find((m) => m.method === "x.ai/yolo_mode_changed");
+  assert.ok(off, "disabling auto-approve must send yolo_mode_changed");
+  assert.deepEqual(off.params, { yolo_mode: false, permission_mode: "ask" });
+  assert.equal(harness.storage.get("qidiPhone.autoApprove"), "0");
+});
+
+test("app integration: stored auto-approve adds yoloMode to session/new", async () => {
+  const harness = createHarness({ storage: { "qidiPhone.autoApprove": "1" } });
+  const socket = await startSession(harness);
+  const created = socket.sent.find((m) => m.method === "session/new");
+  assert.deepEqual(created.params, { cwd: "/work/project", mcpServers: [], _meta: { yoloMode: true } });
+  assert.equal(harness.document.getElementById("menu-auto-approve").textContent, "自动批准：开");
+});
+
+test("app integration: permission auto button allows current and future permissions", async () => {
+  const harness = createHarness();
+  const socket = await startSession(harness);
+  socket.receive({
+    id: 151,
+    method: "session/request_permission",
+    params: {
+      toolCall: { toolCallId: "call-auto", title: "Bash" },
+      options: [
+        { optionId: "allow-once", name: "Yes, proceed" },
+        { optionId: "reject-once", name: "No" }
+      ]
+    }
+  });
+  assert.equal(harness.document.getElementById("perm-sheet").classList.contains("hidden"), false);
+  const before = socket.sent.length;
+  harness.document.getElementById("perm-auto").click();
+  await flushPromises();
+  const sent = socket.sent.slice(before);
+  assert.ok(sent.some((m) => m.method === "x.ai/yolo_mode_changed"));
+  const response = sent.find((m) => m.id === 151);
+  assert.deepEqual(response, {
+    jsonrpc: "2.0",
+    id: 151,
+    result: { outcome: { outcome: "selected", optionId: "allow-once" } }
+  });
+  assert.equal(harness.storage.get("qidiPhone.autoApprove"), "1");
+  assert.equal(harness.document.getElementById("perm-sheet").classList.contains("hidden"), true);
+
+  const beforeNext = socket.sent.length;
+  socket.receive({
+    id: 152,
+    method: "session/request_permission",
+    params: {
+      toolCall: { toolCallId: "call-auto-2", title: "Write" },
+      options: [
+        { optionId: "allow-once", name: "Yes" },
+        { optionId: "reject-once", name: "No" }
+      ]
+    }
+  });
+  await flushPromises();
+  const nextResponse = socket.sent.slice(beforeNext).find((m) => m.id === 152);
+  assert.ok(nextResponse, "future permissions should be auto-approved");
+  assert.equal(harness.document.getElementById("perm-sheet").classList.contains("hidden"), true);
+});
+
+test("app integration: session rows show content preview and delete requires two clicks", async () => {
+  const harness = createHarness();
+  const socket = await startSession(harness);
+  harness.document.getElementById("btn-back").click();
+  const listReq = socket.sent[socket.sent.length - 1];
+  socket.receive({
+    id: listReq.id,
+    result: {
+      result: {
+        sessions: [{
+          sessionId: "sess-old",
+          title: "Old title",
+          summary: "Old title",
+          firstPrompt: "昨天讨论的旧内容预览",
+          cwd: "/work/old",
+          updatedAt: new Date().toISOString(),
+          numMessages: 12,
+          _meta: { "x.ai/session": { kind: "build" } }
+        }]
+      }
+    }
+  });
+  await flushPromises();
+  const wraps = sessionRowWraps(harness);
+  assert.equal(wraps.length, 1);
+  const preview = findOneByClass(wraps[0], "session-preview").textContent;
+  assert.match(preview, /昨天讨论的旧内容预览/);
+  assert.match(preview, /12 条/);
+  findOneByClass(wraps[0], "session-more").click();
+  const delBtn = harness.document.getElementById("session-action-delete");
+  assert.equal(delBtn.textContent, "删除会话");
+  const before = socket.sent.length;
+  delBtn.click();
+  assert.equal(socket.sent.slice(before).some((m) => m.method === "x.ai/session/delete"), false);
+  assert.equal(delBtn.textContent, "再次点击确认删除");
+  delBtn.click();
+  const delReq = socket.sent.slice(before).find((m) => m.method === "x.ai/session/delete");
+  assert.ok(delReq, "second click must send x.ai/session/delete");
+  assert.deepEqual(delReq.params, { sessionId: "sess-old", cwd: "/work/old" });
+  socket.receive({ id: delReq.id, result: { success: true } });
+  await flushPromises();
+  assert.equal(sessionRowWraps(harness).length, 0);
+  assert.equal(harness.document.getElementById("session-action-menu").classList.contains("hidden"), true);
+  assert.match(harness.document.getElementById("toast").textContent, /已删除会话/);
 });
