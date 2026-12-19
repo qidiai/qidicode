@@ -33,6 +33,7 @@ v0.2.1 tag：`6004faee`；GitHub Release 已发布（linux-x86_64 / linux-aarch6
 
 - `cf-update --lib` 134/0；`test_subprocess` 12/0；`test_network` 21/0
 - Windows `test_install_internal` 2/0；`test_install_sh` 编译通过（Unix blitz 留 CI）
+- v0.2.1 发布与 E2E（2026-12-18~20）：四平台资产与 `SHA256SUMS`/`.sig` 发布；Linux x86_64 在 Ubuntu 24.04 运行 `qidi 0.2.1 (6004fae)`，SHA256 + Ed25519 校验通过；Windows v0.2.1 资产 SHA256/Ed25519 校验通过并输出 `qidi 0.2.1 (6004fae)` + `doctor`；企业 `/deployment/config` 端到端经修复后的 `install-enterprise.sh` 写入 `managed_config.toml`/`requirements.toml`（hwcloud Ubuntu 24.04）；经 hwcloud SOCKS5 出口完成 Windows `v0.2.0 → qidi update → v0.2.1 → 回滚 v0.2.0`（两次 exit 0，`qidi.exe` SHA256 在 `a99915…` ↔ `052d3d…` 间正确切换，`.old` 备份正常）
 - `cf-shell doctor` 8/0；`cf-pager telemetry_cmd` 7/0；`cf-pager docs` 19/0
 - T-06 6.5：terminal 37/0/17 ignored；bash 2/0/3 ignored
 - AGENTS §12 已回写 14 项预期 skip 基线（新增 `CI-TEST-DEBT-03`: cf-shell `test_kill_reaps_process_tree`，GitHub Windows WMI/CIM 变慢/挂起）
@@ -46,7 +47,7 @@ v0.2.1 tag：`6004faee`；GitHub Release 已发布（linux-x86_64 / linux-aarch6
 
 ## 尚未完成 / 未验证
 
-1. **Windows v0.2.1 升级/回滚 E2E 未完成**：本机访问 GitHub 大文件带宽极低（单连接约 7–100 KB/s，parallel 下载卡住），`qidi update` 从 v0.2.0 到 v0.2.1 的下载未跑完；Windows v0.2.1 资产哈希已核对、`.sig` 已用受信公钥验证成功，v0.2.0 Windows 安装脚本 E2E 已通过（SHA256SUMS、安装、config.toml、PATH；测试后已恢复 PATH）。
+
 2. **v0.2.1 Linux 端到端已完成**：`qidi-0.2.1-linux-x86_64` 在 hwcloud Ubuntu 24.04 上 `--version` 输出 `qidi 0.2.1 (6004fae)`；SHA256 与 Ed25519 `.sig` 校验通过；`install-enterprise.sh`（含部署 key）写入 `managed_config.toml`/`requirements.toml` 且输出 `Managed config applied` / `Requirements applied`；`qidi update --version 0.2.1 --force-reinstall` 成功下载、验签、替换 symlink。
 3. **v0.2.0→升级/回滚不能在同一 Ubuntu 24.04 上做**：v0.2.0 Linux 资产即因 GLIBC_2.43 无法启动（已由 v0.2.1 修复构建基线）；需在 Windows 或可运行 v0.2.0 的环境补跑升级/回滚。
 4. Gitee/CNB/GitCode 发布资产镜像未做；GitCode `master` 是独立历史（`89c8ec27`）未同步；Gitee/CNB/GitHub main 已同步。
@@ -62,6 +63,6 @@ v0.2.1 tag：`6004faee`；GitHub Release 已发布（linux-x86_64 / linux-aarch6
 
 ## 下一步顺序
 
-1. 网络恢复后补跑 Windows `v0.2.0 → qidi update → v0.2.1 → 回滚 v0.2.0` 真机 E2E（或先用本地镜像/代理绕过 GitHub 慢链路）。
-2. Gitee/CNB 发布资产镜像 + 更新发布说明/下载文档；决定 GitCode 独立历史处理。
-3. 首尔服务器不续费：确认到期时间与是否需要在到期前切换旧站点/DNS（资料已迁 hwcloud，临时 SSH 公钥已清理）。
+1. Gitee/CNB 发布资产镜像 + 更新发布说明/下载文档；决定 GitCode 独立历史处理。
+2. 首尔服务器不续费：确认到期时间与是否需要在到期前切换旧站点/DNS（资料已迁 hwcloud，临时 SSH 公钥已清理）。
+3. 本机 release 二进制更新到 v0.2.1 并复测桌面主链路。
