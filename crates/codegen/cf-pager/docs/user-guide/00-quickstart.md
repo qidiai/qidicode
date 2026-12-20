@@ -60,7 +60,7 @@ qidi -m <模型ID> -p "列出构建脚本"
 ## 5. 默认值与后续阅读
 
 - 默认权限模式会询问工具调用；自动接受编辑用 `--permission-mode acceptEdits`（[03-permissions.md](03-permissions.md)）。
-- 首次启动会出现两步向导（权限模式、上下文压缩/精简技能列表）；可用 `qidi --no-onboarding` 跳过，向导结果记在 `~/.qidi/state`。
+- 首次启动会出现两步向导（权限模式、上下文压缩/精简技能列表）；可用 `qidi --no-onboarding` 跳过，向导结果记在 `~/.qidi/onboarding_state`。
 - 沙箱默认关闭，按需 `--sandbox=workspace`；Windows 隔离弱于 Unix（[04-sandbox.md](04-sandbox.md)）。
 - 会话自动保存，`qidi --continue` 或 `/resume` 继续（[05-sessions.md](05-sessions.md)）。
 - TUI 内 `/context`、`/compact`、`/usage`、`/multiline`；默认只注入核心技能列表（[06-context-and-cost.md](06-context-and-cost.md)）。

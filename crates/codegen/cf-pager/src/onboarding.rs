@@ -11,14 +11,18 @@
 //!   - `docs/token-optimization/P0-3-skill清单按需投影-立项与侦察.md` and
 //!     `docs/ops/milestone-first-user.md` (15-25K token/session savings)
 //!
-//! Completion is recorded once in `$QIDI_HOME/state` (`$QIDI_HOME` defaults to
-//! `~/.qidi`). Non-TTY launches (headless/pipes) never write state and never
+//! Completion is recorded once in `$QIDI_HOME/onboarding_state` (`$QIDI_HOME`
+//! defaults to `~/.qidi`). Non-TTY launches (headless/pipes) never write state and never
 //! prompt.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
-pub const STATE_FILE_NAME: &str = "state";
+pub const STATE_FILE_NAME: &str = "onboarding_state";
+/// Older builds wrote `$QIDI_HOME/state`; on some machines that path is an
+/// existing directory (e.g. `~/.qidi/state/uumit-agent`), so reads fall back to
+/// it only when it is a readable file.
+const LEGACY_STATE_FILE_NAME: &str = "state";
 pub const ONBOARDING_STATE_KEY: &str = "onboarding_seen";
 pub const NEXT_STEPS_STATE_KEY: &str = "next_steps_seen";
 pub const AUTO_COMPACT_THRESHOLD_ENV: &str = "QIDI_AUTO_COMPACT_THRESHOLD_PERCENT";
@@ -236,9 +240,13 @@ pub fn run_wizard<R: BufRead, W: Write>(
     Ok(WizardOutcome::Completed { permission_mode })
 }
 
-/// `$QIDI_HOME/state` (after `QIDI_HOME` resolution, default `~/.qidi`).
+/// `$QIDI_HOME/onboarding_state` (after `QIDI_HOME` resolution, default `~/.qidi`).
 pub fn state_file_path(home: &Path) -> PathBuf {
     home.join(STATE_FILE_NAME)
+}
+
+fn legacy_state_file_path(home: &Path) -> PathBuf {
+    home.join(LEGACY_STATE_FILE_NAME)
 }
 
 fn read_state_text(path: &Path) -> std::io::Result<Option<String>> {
@@ -254,21 +262,35 @@ fn flag_line_key(line: &str) -> Option<&str> {
 }
 
 pub fn state_flag_set(home: &Path, key: &str) -> bool {
-    let path = state_file_path(home);
-    match read_state_text(&path) {
-        Ok(Some(text)) => text.lines().any(|line| {
+    let has_flag = |text: &str| {
+        text.lines().any(|line| {
             line.split_once('=')
                 .is_some_and(|(k, v)| k.trim() == key && v.trim() == "1")
-        }),
-        _ => false,
+        })
+    };
+    if let Ok(Some(text)) = read_state_text(&state_file_path(home))
+        && has_flag(&text)
+    {
+        return true;
     }
+    read_state_text(&legacy_state_file_path(home))
+        .ok()
+        .flatten()
+        .is_some_and(|text| has_flag(&text))
 }
 
 /// Add (or replace) a `key=1` line in `$QIDI_HOME/state`, preserving unrelated lines.
 pub fn mark_state_flag(home: &Path, key: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(home)?;
     let path = state_file_path(home);
-    let existing = read_state_text(&path)?.unwrap_or_default();
+    let existing = match read_state_text(&path) {
+        Ok(Some(text)) => text,
+        Ok(None) => read_state_text(&legacy_state_file_path(home))
+            .ok()
+            .flatten()
+            .unwrap_or_default(),
+        Err(_) => String::new(),
+    };
     let mut lines: Vec<String> = existing
         .lines()
         .filter(|line| flag_line_key(line) != Some(key))
@@ -578,6 +600,26 @@ mod tests {
             "state:\n{state}"
         );
         assert!(state.contains("other_key=1"), "state:\n{state}");
+    }
+
+    #[test]
+    fn state_directory_does_not_block_markers() {
+        let dir = tempdir().expect("tempdir");
+        let home = dir.path();
+        // Reproduce a machine where ~/.qidi/state is a directory (e.g. uumit-agent).
+        std::fs::create_dir_all(home.join("state")).expect("state dir");
+        assert!(!onboarding_seen(home));
+        mark_onboarding_seen(home).expect("mark onboarding with state directory present");
+        assert!(onboarding_seen(home));
+        assert!(home.join("onboarding_state").is_file());
+    }
+
+    #[test]
+    fn legacy_state_file_is_still_read() {
+        let dir = tempdir().expect("tempdir");
+        let home = dir.path();
+        std::fs::write(home.join("state"), "onboarding_seen=1\n").expect("legacy state");
+        assert!(onboarding_seen(home));
     }
 
     #[test]

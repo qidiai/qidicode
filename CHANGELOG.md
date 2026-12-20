@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- 首启向导状态改存 `~/.qidi/onboarding_state`，修复 `~/.qidi/state` 为目录时标记写入失败导致每次启动重复向导
+
 ### Changed
 - `/model` 恢复旧版按渠道商折叠行为：分组内模型只在折叠行展开后显示，不再在“按模型”区域平铺
 

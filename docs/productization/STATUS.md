@@ -22,7 +22,7 @@
 | T-06 6.5 红测试登记 | `c2582c93` + `19179e90` | 14 项带原因 ignore（terminal 10 + bash 3 + cf-shell `test_kill_reaps_process_tree` 1；新增 `CI-TEST-DEBT-03`） |
 | T-06 6.4 macOS 定向测试 | `67bef5b8` + `c84950d7` + `69aeeebe` | `macos-build` 增 `cf-tools symbols` 25 项×3、`cf-shell doctor` 8 项×3；修 macOS 测试编译的 Windows shell 调用；job 超时 90 分钟 |
 | T-06 6.3 CI 棘轮 | `cfc77f0d` + `605f8595` + `2743bc26` | `tools/ci-ratchet/{check.sh,collect.sh,normalize.py,README.md}` + 首版基线（fmt 1706 / clippy 1049 / deny 155）；`ci-ratchet` job 固定工具链且不挂 cargo cache |
-| T-06 6.1 首启向导 | `48f07ce3` + `6b9ddcf7` | 两步终端向导（权限四档默认 default；上下文压缩/精简技能列表状态与每会话 15-25K token 说明）；`--no-onboarding`；`~/.qidi/state` 记 `onboarding_seen`/`next_steps_seen`；首次会话退出后打印一次下一步建议 |
+| T-06 6.1 首启向导 | `48f07ce3` + `6b9ddcf7` | 两步终端向导（权限四档默认 default；上下文压缩/精简技能列表状态与每会话 15-25K token 说明）；`--no-onboarding`；`~/.qidi/onboarding_state` 记 `onboarding_seen`/`next_steps_seen`（兼容读取旧 `state` 文件，避免与 `state/` 目录冲突）；首次会话退出后打印一次下一步建议 |
 | Release v0.2.1 | `8b4b5a1b` + `97b160b6` + `56897fbe` + `6004faee` | 版本 bump 0.2.1；Release 流水线修复：Linux x86_64 固定 ubuntu-22.04（避免 GLIBC_2.43）、linux-aarch64 固定 ubuntu-24.04（qemu-user-static）、aarch64 musl ioctl 常量 u32 字面量；4 平台资产发布 |
 | 企业部署配置解析 | `00f20432` | 修复 `install-enterprise.sh` `json_get` 跨行 sed 崩溃；改 awk 解析并还原 JSON 转义；新增 `test_install_sh` 回归用例 |
 
@@ -58,7 +58,7 @@ v0.2.1 tag：`6004faee`；GitHub Release 已发布（linux-x86_64 / linux-aarch6
 - T-02：`install.ps1` / `install-enterprise.ps1` 早已存在，不应“新建”。
 - T-04：用户文档正确落位是 `crates/codegen/cf-pager/docs/user-guide/`，由 `cf-pager/src/docs.rs` 打包。
 - T-06 6.6：项目级代码已只扫 `.qidi`，不再扫 `.grok`；企业安装脚本迁移已在 `2500dc25` 完成，复核无 `.grok` 安装残留。
-- T-06 6.1：仓库原本没有 provider 向导或 first_run 标记机制；新增独立两步终端向导落在 `cf-pager/src/onboarding.rs`，不依赖 TUI 原始模式，状态写入 `~/.qidi/state`。
+- T-06 6.1：仓库原本没有 provider 向导或 first_run 标记机制；新增独立两步终端向导落在 `cf-pager/src/onboarding.rs`，不依赖 TUI 原始模式，状态写入 `~/.qidi/onboarding_state`。
 - README：`.github/workflows/` 只有 `ci.yml`，没有 `android-apk.yml`。
 
 ## 下一步顺序
