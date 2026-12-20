@@ -139,6 +139,10 @@ pub(crate) fn dispatch(action: Action, app: &mut AppView) -> Vec<Effect> {
             effects
         }
         Action::QuitForUpdate => {
+            if app.pending_update_version.is_none() {
+                app.show_toast("No update available (update check runs in background)");
+                return vec![];
+            }
             let mut effects = unregister_all_active_sessions(app);
             app.quit_for_update = true;
             effects.push(Effect::Quit);

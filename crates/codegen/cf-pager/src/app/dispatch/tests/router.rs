@@ -79,6 +79,29 @@ fn quit_returns_quit_effect() {
     let effects = dispatch(Action::Quit, &mut app);
     assert!(matches!(effects.as_slice(), [Effect::Quit]));
 }
+
+#[test]
+fn quit_for_update_requires_pending_update() {
+    let mut app = test_app_with_agent();
+    app.pending_update_version = None;
+    let effects = dispatch(Action::QuitForUpdate, &mut app);
+    assert!(effects.is_empty());
+    assert!(!app.quit_for_update);
+    let id = AgentId(0);
+    assert!(
+        app.agents[&id]
+            .toast
+            .as_ref()
+            .is_some_and(|(msg, _)| msg.contains("No update available")),
+        "toast should explain why /update did nothing: {:?}",
+        app.agents[&id].toast
+    );
+
+    app.pending_update_version = Some("9.9.9".into());
+    let effects = dispatch(Action::QuitForUpdate, &mut app);
+    assert!(effects.iter().any(|e| matches!(e, Effect::Quit)));
+    assert!(app.quit_for_update);
+}
 #[test]
 fn resume_foreign_session_consumes_hint_and_uses_each_tools_prompt() {
     use cf_workspace::foreign_sessions::ForeignSessionTool;

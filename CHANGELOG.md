@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `/model` 恢复旧版按渠道商折叠行为：分组内模型只在折叠行展开后显示，不再在“按模型”区域平铺
+
+### Added
+- 新增 `/update` 斜杠命令（等同 Ctrl+U 应用已检测到的更新并重启），启动升级提示也接受 `/update`
+
 ### Fixed
 - `install-enterprise.sh` 的 `/deployment/config` JSON 字段解析改用 awk 并正确还原转义字符，修复 `managed_config.toml` / `requirements.toml` 未写入的问题
 

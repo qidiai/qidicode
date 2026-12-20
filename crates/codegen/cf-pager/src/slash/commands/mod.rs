@@ -61,6 +61,7 @@ pub mod theme;
 pub mod timestamps;
 pub mod toggle_mouse_reporting;
 pub mod transcript;
+pub mod update;
 pub mod usage;
 pub mod view_plan;
 pub mod vim_mode;
@@ -85,6 +86,7 @@ pub fn builtin_commands() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(find::FindCommand),
         Arc::new(history::HistoryCommand),
         Arc::new(export::ExportCommand),
+        Arc::new(update::UpdateCommand),
         Arc::new(transcript::TranscriptCommand),
         Arc::new(expand::ExpandCommand),
         Arc::new(context::ContextCommand),

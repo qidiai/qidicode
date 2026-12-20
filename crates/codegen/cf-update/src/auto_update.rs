@@ -24,6 +24,12 @@ pub enum UpdateRunMode {
 }
 
 const PROMPT_UPDATE_NOW: &str = "Update now? [Y/n/d]";
+
+/// Accept the prompt's documented `y`/empty plus `u` and `/update` — users
+/// frequently type the TUI command name at the startup prompt.
+fn is_update_now_answer(ans: &str) -> bool {
+    matches!(ans, "" | "y" | "yes" | "u" | "update" | "/update")
+}
 const MSG_AUTO_UPDATE_BACKGROUND: &str = "Auto-update running in background.";
 const MSG_RUN_UPDATE_MANUAL: &str = "Run `qidi update` to get the latest version.";
 /// Manual-install release page for this platform.
@@ -564,7 +570,7 @@ pub async fn run_update_if_available(
             let mut line = String::new();
             if io::stdin().read_line(&mut line).is_ok() {
                 let ans = line.trim().to_ascii_lowercase();
-                if ans.is_empty() || ans == "y" || ans == "yes" {
+                if is_update_now_answer(&ans) {
                     if let Err(e) = run_update_subcommand(run_mode).await {
                         eprintln!("Update failed: {}", e);
                     } else if matches!(run_mode, UpdateRunMode::Blocking) {
@@ -3741,6 +3747,14 @@ mod tests {
     #[test]
     fn test_user_facing_constants_are_stable() {
         assert_eq!(PROMPT_UPDATE_NOW, "Update now? [Y/n/d]");
+        assert!(is_update_now_answer(""));
+        assert!(is_update_now_answer("y"));
+        assert!(is_update_now_answer("yes"));
+        assert!(is_update_now_answer("u"));
+        assert!(is_update_now_answer("update"));
+        assert!(is_update_now_answer("/update"));
+        assert!(!is_update_now_answer("d"));
+        assert!(!is_update_now_answer("n"));
         assert_eq!(
             MSG_AUTO_UPDATE_BACKGROUND,
             "Auto-update running in background."
