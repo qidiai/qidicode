@@ -44,6 +44,32 @@ pub fn display_version_with_commit(version_with_commit: &str, channel_label: &st
 mod tests {
     use super::*;
 
+    fn manifest_version(manifest: &str) -> String {
+        manifest
+            .lines()
+            .find_map(|line| {
+                let rest = line.strip_prefix("version = \"")?;
+                rest.strip_suffix('"').map(str::to_owned)
+            })
+            .expect("manifest should have a package version")
+    }
+
+    /// The updater compares `VERSION` against the release tag/asset version,
+    /// while `--version` and the release workflow use cf-pager/cf-pager-bin's
+    /// package version. If cf-version drifts (it was left at 0.2.0-dev after
+    /// the 0.2.1 bump), every launch treats the installed release as older
+    /// than itself and prompts for the same update forever.
+    #[test]
+    fn crate_version_matches_release_manifests() {
+        let pager = manifest_version(include_str!("../../cf-pager/Cargo.toml"));
+        let pager_bin = manifest_version(include_str!("../../cf-pager-bin/Cargo.toml"));
+        assert_eq!(VERSION, pager, "cf-version must match cf-pager version");
+        assert_eq!(
+            VERSION, pager_bin,
+            "cf-version must match cf-pager-bin version"
+        );
+    }
+
     /// Display formatting invariant matrix — verifies label appending
     /// works correctly across all label states (alpha, stable, empty).
     #[test]

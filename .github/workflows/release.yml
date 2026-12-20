@@ -85,8 +85,9 @@ jobs:
           }
           pager_version="$(version_from_manifest crates/codegen/cf-pager/Cargo.toml)"
           bin_version="$(version_from_manifest crates/codegen/cf-pager-bin/Cargo.toml)"
-          if [ -z "$bin_version" ] || [ "$pager_version" != "$bin_version" ]; then
-            echo "::error::Cargo version mismatch: cf-pager=$pager_version cf-pager-bin=$bin_version"
+          version_crate="$(version_from_manifest crates/codegen/cf-version/Cargo.toml)"
+          if [ -z "$bin_version" ] || [ "$pager_version" != "$bin_version" ] || [ "$version_crate" != "$bin_version" ]; then
+            echo "::error::Cargo version mismatch: cf-pager=$pager_version cf-pager-bin=$bin_version cf-version=$version_crate"
             exit 1
           fi
           case "$TAG" in
@@ -102,6 +103,7 @@ jobs:
             windows-*) asset_name="${asset_name}.exe" ;;
           esac
           echo "VERSION=$bin_version" >> "$GITHUB_ENV"
+          echo "QIDI_VERSION=$bin_version" >> "$GITHUB_ENV"
           echo "ASSET_NAME=$asset_name" >> "$GITHUB_ENV"
 
       - name: Build release binary
@@ -215,8 +217,9 @@ jobs:
           }
           pager_version="$(version_from_manifest crates/codegen/cf-pager/Cargo.toml)"
           bin_version="$(version_from_manifest crates/codegen/cf-pager-bin/Cargo.toml)"
-          if [ -z "$bin_version" ] || [ "$pager_version" != "$bin_version" ]; then
-            echo "::error::Cargo version mismatch: cf-pager=$pager_version cf-pager-bin=$bin_version"
+          version_crate="$(version_from_manifest crates/codegen/cf-version/Cargo.toml)"
+          if [ -z "$bin_version" ] || [ "$pager_version" != "$bin_version" ] || [ "$version_crate" != "$bin_version" ]; then
+            echo "::error::Cargo version mismatch: cf-pager=$pager_version cf-pager-bin=$bin_version cf-version=$version_crate"
             exit 1
           fi
           case "$TAG" in
