@@ -362,6 +362,7 @@ pub async fn run_stdio_agent(
     let local_set = tokio::task::LocalSet::new();
     let result = local_set
         .run_until(async move {
+            let config_acp_tx = acp_incoming_tx.clone();
             // Shut down the simplex writer on the LocalSet so it's cooperative with ACP handlers.
             let simplex_tx = acp_incoming_tx;
             tokio::task::spawn_local(async move {
@@ -385,6 +386,95 @@ pub async fn run_stdio_agent(
 
             // Restore managed policy right before bootstrap reads it (no stale window after prefetch).
             crate::managed_config::ensure_managed_policy_present(&auth_manager).await;
+
+            // Config hot-reload watcher (global ~/.qidi/config.toml, project
+            // configs, ~/.claude.json). Leader mode has its own watcher; the
+            // default TUI runs this stdio agent, so without this block adding
+            // a `[model.*]` entry required reopening the TUI.
+            let cwd_for_watcher = std::env::current_dir().unwrap_or_default();
+            let mut watch_paths = crate::config::find_project_configs(&cwd_for_watcher);
+            watch_paths.extend(crate::util::config::mcp_json_candidate_paths(
+                &cwd_for_watcher,
+            ));
+            if let Some(home) = dirs::home_dir() {
+                watch_paths.push(home.join(".claude.json"));
+            }
+            let auth_scope = agent_config.grok_com_config.auth_scope();
+            let initial_auth_key_hash = auth_manager
+                .current_or_expired()
+                .map(|a| crate::config::reloader::hash_auth_key(&a.key))
+                .unwrap_or(0);
+            let (config_update_tx, mut config_update_rx) =
+                mpsc::unbounded_channel::<crate::config::reloader::ConfigUpdate>();
+            let _config_watcher = if let Some((watcher, events_rx)) =
+                crate::config::watcher::ConfigFileWatcher::start(
+                    &grok_home::grok_home(),
+                    &watch_paths,
+                    Some(&cwd_for_watcher),
+                    None,
+                )
+            {
+                let initial_config = crate::config::load_effective_config()
+                    .unwrap_or_else(|_| toml::Value::Table(toml::map::Map::new()));
+                let reloader = crate::config::reloader::ConfigReloader::new(
+                    grok_home::grok_home(),
+                    initial_auth_key_hash,
+                    initial_config,
+                    auth_scope,
+                    agent_config.remote_settings.clone(),
+                    config_update_tx,
+                    agent_config.cli_experimental_memory,
+                    agent_config.cli_no_memory,
+                );
+                tokio::spawn(reloader.run(
+                    events_rx,
+                    tokio_util::sync::CancellationToken::new(),
+                ));
+                Some(watcher)
+            } else {
+                warn!("Config file watcher failed to start; hot-reload disabled");
+                None
+            };
+            tokio::task::spawn_local(async move {
+                use crate::config::reloader::ConfigUpdate;
+                while let Some(update) = config_update_rx.recv().await {
+                    let (req_id, method, params) = match update {
+                        ConfigUpdate::ModelsChanged => (
+                            "config-reload-models",
+                            "x.ai/internal/reload_models",
+                            serde_json::json!({}),
+                        ),
+                        ConfigUpdate::ModelsCacheChanged => (
+                            "config-reload-models-cache",
+                            "x.ai/internal/reload_models_cache",
+                            serde_json::json!({}),
+                        ),
+                        ConfigUpdate::McpServersChanged => (
+                            "config-reload-mcp",
+                            "x.ai/internal/reload_all_mcp_servers",
+                            serde_json::json!({}),
+                        ),
+                        ConfigUpdate::ProjectMcpServersChanged { cwd } => (
+                            "config-reload-project-mcp",
+                            "x.ai/internal/reload_project_mcp_servers",
+                            serde_json::json!({ "cwd": cwd.to_string_lossy() }),
+                        ),
+                        _ => continue,
+                    };
+                    let line = internal_reload_request_line(req_id, method, params);
+                    let mut tx = config_acp_tx.lock().await;
+                    if let Err(e) = tx.write_all(line.as_bytes()).await {
+                        warn!(
+                            error = %e,
+                            method,
+                            "failed to inject config reload into stdio ACP stream"
+                        );
+                    } else {
+                        info!(method, "injected config reload into stdio ACP stream");
+                    }
+                }
+            });
+
             let handle_io = spawn_agent_local(
                 agent_config,
                 auth_manager,

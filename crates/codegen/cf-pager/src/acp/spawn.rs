@@ -68,6 +68,95 @@ pub async fn spawn_grok_shell(
     let agent_cancel = cancel.child_token();
     let (acp_client, acp_agent) = acp_channels();
 
+    // Config hot-reload watcher for the in-process TUI agent. Leader mode and
+    // `qidi agent stdio` have their own watchers; the default TUI uses this
+    // in-process spawn path, which previously had none — editing
+    // `~/.qidi/config.toml` to add a model required reopening the TUI.
+    let inject_tx = acp_client.tx.clone();
+    let cwd_for_watcher = std::env::current_dir().unwrap_or_default();
+    let mut watch_paths = cf_shell::config::find_project_configs(&cwd_for_watcher);
+    watch_paths.extend(cf_shell::util::config::mcp_json_candidate_paths(
+        &cwd_for_watcher,
+    ));
+    if let Some(home) = dirs::home_dir() {
+        watch_paths.push(home.join(".claude.json"));
+    }
+    let auth_scope = agent_config.grok_com_config.auth_scope();
+    // Auth changes are not hot-applied on the in-process pager path; a zero
+    // initial hash simply avoids false auth-change detection. Model/MCP config
+    // reloads do not depend on this value.
+    let initial_auth_key_hash = 0;
+    let initial_config = cf_shell::config::load_effective_config()
+        .unwrap_or_else(|_| toml::Value::Table(toml::map::Map::new()));
+    let (config_update_tx, mut config_update_rx) =
+        tokio::sync::mpsc::unbounded_channel::<cf_shell::config::reloader::ConfigUpdate>();
+    if let Some((watcher, events_rx)) = cf_shell::config::watcher::ConfigFileWatcher::start(
+        &grok_home(),
+        &watch_paths,
+        Some(&cwd_for_watcher),
+        None,
+    ) {
+        let reloader = cf_shell::config::reloader::ConfigReloader::new(
+            grok_home(),
+            initial_auth_key_hash,
+            initial_config,
+            auth_scope,
+            agent_config.remote_settings.clone(),
+            config_update_tx,
+            agent_config.cli_experimental_memory,
+            agent_config.cli_no_memory,
+        );
+        tokio::spawn(reloader.run(events_rx, agent_cancel.child_token()));
+        let config_cancel = agent_cancel.clone();
+        tokio::spawn(async move {
+            let _watcher = watcher;
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = config_cancel.cancelled() => break,
+                    update = config_update_rx.recv() => {
+                        let Some(update) = update else { break };
+                        use cf_shell::config::reloader::ConfigUpdate;
+                        let (method, params) = match update {
+                            ConfigUpdate::ModelsChanged => (
+                                "x.ai/internal/reload_models",
+                                serde_json::json!({}),
+                            ),
+                            ConfigUpdate::ModelsCacheChanged => (
+                                "x.ai/internal/reload_models_cache",
+                                serde_json::json!({}),
+                            ),
+                            ConfigUpdate::McpServersChanged => (
+                                "x.ai/internal/reload_all_mcp_servers",
+                                serde_json::json!({}),
+                            ),
+                            ConfigUpdate::ProjectMcpServersChanged { cwd } => (
+                                "x.ai/internal/reload_project_mcp_servers",
+                                serde_json::json!({ "cwd": cwd.to_string_lossy() }),
+                            ),
+                            _ => continue,
+                        };
+                        let raw = match serde_json::value::to_raw_value(&params) {
+                            Ok(raw) => raw,
+                            Err(e) => {
+                                tracing::warn!(error = %e, method, "config reload params encode failed");
+                                continue;
+                            }
+                        };
+                        let req = agent_client_protocol::ExtRequest::new(method, raw.into());
+                        if let Err(e) = cf_acp_lib::acp_send(req, &inject_tx).await {
+                            tracing::warn!(error = %e, method, "failed to inject config reload into in-process agent");
+                        } else {
+                            tracing::info!(method, "injected config reload into in-process agent");
+                        }
+                    }
+                }
+            }
+        });
+    } else {
+        tracing::warn!("Config file watcher failed to start; TUI hot-reload disabled");
+    }
+
     // Clone before `auth_manager` is moved into the agent closure below, so the
     // pager (voice channel) can share the same refreshing bearer.
     let auth_manager_for_pager = auth_manager.clone();
