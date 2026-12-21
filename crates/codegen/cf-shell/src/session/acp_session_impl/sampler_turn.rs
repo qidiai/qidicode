@@ -1269,8 +1269,12 @@ impl SessionActor {
             self.chat_state_handle
                 .record_token_usage(u64::from(u.total_tokens));
             self.chat_state_handle.record_last_turn_usage(u.clone());
+            // Usage is keyed by the requested model alias (e.g. qidi-reason),
+            // not the underlying routed model id the relay reports on the
+            // response (`deepseek-v4-1-flash-...` / `Qwen4-35B-A3B`).
+            let requested_model = self.models_manager.current_model_id().0.to_string();
             self.chat_state_handle.record_model_call_usage(
-                response.assistant().and_then(|a| a.model_id.clone()),
+                Some(requested_model),
                 u.clone(),
                 api_duration_ms,
                 response.cost_usd_ticks,

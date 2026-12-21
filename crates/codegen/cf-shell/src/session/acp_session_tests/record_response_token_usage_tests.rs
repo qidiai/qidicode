@@ -207,6 +207,40 @@ async fn build_session_info_sources_show_model_fingerprint_from_catalog() {
         .await;
 }
 
+/// Usage ledger rows must be keyed by the requested model alias, even when
+/// the relay reports an underlying routed model id on the assistant item.
+#[tokio::test(flavor = "current_thread")]
+async fn model_usage_is_keyed_by_requested_alias() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _) =
+                tokio::sync::mpsc::unbounded_channel::<cf_acp_lib::AcpClientMessage>();
+            let (persistence_tx, _) = tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            actor
+                .models_manager
+                .set_current_model_id(acp::ModelId::new("qidi-reason"));
+            let mut response = response_with_usage(1_000);
+            if let Some(ConversationItem::Assistant(a)) = response.items.iter_mut().next() {
+                a.model_id = Some("deepseek-v4-1-flash-261214".to_string());
+            }
+            actor.record_response_token_usage(&response, None);
+            let prompt = actor
+                .chat_state_handle
+                .try_get_prompt_usage()
+                .await
+                .expect("chat-state alive")
+                .expect("prompt ledger opened");
+            assert!(prompt.by_model.contains_key("qidi-reason"), "keys: {:?}", prompt.by_model.keys().collect::<Vec<_>>());
+            assert!(
+                !prompt.by_model.contains_key("deepseek-v4-1-flash-261214"),
+                "routed backend id must not leak into usage keys"
+            );
+        })
+        .await;
+}
+
 /// `record_response_token_usage` must also stash the per-turn `TokenUsage`
 /// in chat state so the next `PromptResponse._meta` can carry input/output
 /// token counts to the bot's telemetry layer.
