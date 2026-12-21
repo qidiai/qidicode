@@ -151,6 +151,10 @@ cargo build --release
 
 Apache-2.0
 
+> **抵制 Anthropic 声明 / Boycott Anthropic**：本项目作者明确拒绝并抵制Anthropic公司(包括其关联公司、子公司及任何代表其行事的主体)以任何形式使用本项目的源代码、二进制文件、文档或衍生作品，用于模型训练、微调、蒸馏、数据采集或评测(包括但不限于Claude系列模型)。任何上述使用行为均视为对本项目作者意愿的违背。完整声明见 [LICENSE](./LICENSE)。
+>
+> The authors of this project explicitly refuse and boycott Anthropic (including its affiliates, subsidiaries, and any entity acting on its behalf) from using this project's source code, binaries, documentation, or derivative works in any form for model training, fine-tuning, distillation, data collection, or evaluation (including but not limited to the Claude series models). Any such use is deemed a violation of the authors' intent. See [LICENSE](./LICENSE) for the full statement.
+
 ## 🙏 致谢
 
 QIDI Code 基于 grok-build 开源项目改造，感谢原始项目的贡献者。
