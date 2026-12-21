@@ -197,6 +197,8 @@ pub struct HeadlessOptions {
     pub wait_for_background: bool,
     /// Max time to wait for background quiescence after the first turn ends.
     pub background_wait_timeout: Duration,
+    /// Overall wall-clock budget for the whole run (`None` = unlimited).
+    pub timeout: Option<Duration>,
     /// `--no-memory`: plumb the CLI memory-disable flag into the shell session.
     /// Was previously hardcoded `false` at the ctx-construction site, which
     /// silently ignored the flag (audit BUG-1, 2026-10-08).
@@ -1412,6 +1414,15 @@ pub async fn run_single_turn(
     // so a late backgrounded does not re-arm waiting.
     let mut completed_before_bg: HashSet<String> = HashSet::new();
     let mut prompt_done_at: Option<Instant> = None;
+    let overall_deadline = options
+        .timeout
+        .map(|d| tokio::time::Instant::now() + d);
+    let mut timed_out = false;
+    let timeout_sleep = tokio::time::sleep_until(
+        overall_deadline
+            .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(86_400)),
+    );
+    tokio::pin!(timeout_sleep);
 
     loop {
         // First turn done and no tracked bg/monitor tasks still running.
@@ -1514,6 +1525,14 @@ pub async fn run_single_turn(
             {
                 // Wake to re-check background_wait_timeout at the top of the loop.
             }
+            _ = &mut timeout_sleep, if overall_deadline.is_some() && !timed_out => {
+                timed_out = true;
+                tracing::warn!(
+                    timeout_secs = options.timeout.map(|d| d.as_secs()).unwrap_or(0),
+                    "headless: overall timeout reached, cancelling pending work"
+                );
+                break;
+            }
         }
     }
 
@@ -1551,6 +1570,12 @@ pub async fn run_single_turn(
         let _ = cf_shell::active_sessions::try_unregister(&session_id);
     }
     cancel.cancel();
+    if timed_out {
+        let secs = options.timeout.map(|d| d.as_secs()).unwrap_or(0);
+        let msg = format!("headless timeout after {secs}s; cancelled pending work");
+        emitter.on_error(&msg);
+        anyhow::bail!("{msg}");
+    }
     match prompt_result {
         Some(Ok(resp)) => {
             let stop_reason = format!("{:?}", resp.stop_reason);
@@ -2293,6 +2318,7 @@ mod tests {
             best_of_n: None,
             wait_for_background: true,
             background_wait_timeout: std::time::Duration::from_secs(1),
+            timeout: None,
             no_memory: false,
             experimental_memory: false,
         };

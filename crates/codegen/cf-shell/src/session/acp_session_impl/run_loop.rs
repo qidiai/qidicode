@@ -134,7 +134,12 @@ pub(super) async fn run_session(
     let session_for_mcp = session.clone();
     let completion_tx_for_mcp = completion_tx.clone();
     tokio::task::spawn_local(async move {
-        session_for_mcp.ensure_mcp_tools_initialized().await;
+        if !matches!(
+            session_for_mcp.mcp_strategy,
+            crate::session::mcp_servers::McpInitStrategy::Lazy
+        ) {
+            session_for_mcp.ensure_mcp_tools_initialized().await;
+        }
         SessionActor::maybe_start_running_task(session_for_mcp.clone(), completion_tx_for_mcp)
             .await;
     });

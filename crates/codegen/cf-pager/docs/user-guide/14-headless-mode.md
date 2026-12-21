@@ -33,6 +33,7 @@ QIDI Code processes the prompt, runs any necessary tools, and prints the result 
 | `--tools <TOOLS>`       | Allowlist of built-in tools (comma-separated). MCP meta-tools remain available unless denied. Works in TUI and headless. |
 | `--disallowed-tools <TOOLS>` | Denylist of built-in tools to remove (comma-separated). Supports `Agent` entries. Works in TUI and headless. |
 | `--max-turns <N>`       | Maximum number of agentic turns before stopping. Headless only. |
+| `--timeout <SECS>`      | Overall wall-clock budget for the run (default 1800s; 0 disables). On expiry pending background work/subagents are cancelled and an error object is emitted. |
 | `--reasoning-effort` / `--effort <LEVEL>` | Reasoning effort for reasoning models. Canonical levels: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (alias of `xhigh`). Also accepts per-model menu option ids (e.g. `deep` → mapped wire value), same as `/effort`. Works in TUI and headless. |
 | `--permission-mode <MODE>` | Permission mode. `bypassPermissions` enables always-approve via this flag (see [22-permissions-and-safety.md](22-permissions-and-safety.md)); for deny-by-default use `defaultMode` in `.claude/settings.json`. |
 | `--allow <RULE>`        | Permission allow rule with glob patterns (repeatable). Works in TUI and headless. |

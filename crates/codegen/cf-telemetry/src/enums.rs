@@ -14,14 +14,34 @@ pub enum McpInitStrategy {
     Blocking,
     /// Start immediately, advertise tools as they become available
     Progressive,
+    /// Do not start MCP servers until a turn actually needs them
+    /// (`search_tool`, `use_tool`, or an MCP-prefixed tool call).
+    Lazy,
 }
 
 impl<S: AsRef<str>> From<S> for McpInitStrategy {
     fn from(s: S) -> Self {
         match s.as_ref() {
             "progressive" => McpInitStrategy::Progressive,
+            "lazy" | "deferred" => McpInitStrategy::Lazy,
             _ => McpInitStrategy::Blocking,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_init_strategy_parses_lazy_and_deferred() {
+        assert_eq!(McpInitStrategy::from("lazy"), McpInitStrategy::Lazy);
+        assert_eq!(McpInitStrategy::from("deferred"), McpInitStrategy::Lazy);
+        assert_eq!(
+            McpInitStrategy::from("progressive"),
+            McpInitStrategy::Progressive
+        );
+        assert_eq!(McpInitStrategy::from("other"), McpInitStrategy::Blocking);
     }
 }
 

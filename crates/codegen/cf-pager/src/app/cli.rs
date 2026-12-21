@@ -815,6 +815,16 @@ pub struct PagerArgs {
         value_parser = clap::value_parser!(u64).range(1..)
     )]
     pub background_wait_timeout_secs: u64,
+    /// Overall wall-clock budget for a headless run in seconds (default 1800;
+    /// 0 disables). On expiry, pending background work/subagents are cancelled
+    /// and an error object is emitted (headless only).
+    #[arg(
+        long = "timeout",
+        value_name = "SECS",
+        default_value = "1800",
+        value_parser = clap::value_parser!(u64)
+    )]
+    pub timeout_secs: u64,
     /// Run the task N ways in parallel and pick the best (headless only).
     #[arg(long = "best-of-n", value_name = "N", conflicts_with = "no_subagents")]
     pub best_of_n: Option<u32>,
@@ -2001,6 +2011,15 @@ mod tests {
         ])
         .expect("direct serve policy flags parse");
         assert!(args.attach_policy_conflicts().is_empty());
+    }
+
+    #[test]
+    fn headless_timeout_defaults_to_1800_and_zero_disables() {
+        let default = PagerArgs::try_parse_from(["qidi", "-p", "hi"]).expect("parse default");
+        assert_eq!(default.timeout_secs, 1800);
+        let disabled =
+            PagerArgs::try_parse_from(["qidi", "-p", "hi", "--timeout", "0"]).expect("parse zero");
+        assert_eq!(disabled.timeout_secs, 0);
     }
 
     #[test]

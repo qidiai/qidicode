@@ -16,6 +16,8 @@ See the [MCP specification](https://modelcontextprotocol.io) for protocol detail
 
 ## Configuration
 
+> **Headless lazy startup:** `qidi -p` defaults to lazy MCP initialization — configured servers are not started unless the turn calls `search_tool`, `use_tool`, or an MCP-prefixed tool (interactive sessions still start progressively). Override with `MCP_INIT_STRATEGY=lazy|progressive|blocking`.
+
 MCP servers are configured in `~/.qidi/config.toml` under `[mcp_servers.<name>]` sections.
 
 ### stdio Transport (Local Process)

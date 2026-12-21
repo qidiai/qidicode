@@ -418,6 +418,20 @@ impl SessionActor {
                 )
                 .await;
             let call_name = call.function.name.clone();
+            if matches!(self.mcp_strategy, McpInitStrategy::Lazy)
+                && (call_name == "search_tool"
+                    || call_name == "use_tool"
+                    || parse_mcp_tool_name(&call_name).is_some())
+            {
+                let needs_init = !self.mcp_state.lock().await.is_initialized();
+                if needs_init {
+                    tracing::info!(
+                        tool = % call_name,
+                        "Lazy MCP: first tool needing MCP, initializing servers"
+                    );
+                    self.wait_for_mcp_initialized().await;
+                }
+            }
             match self.prepare_tool_call(call, &mut deferred_followups).await {
                 Err(err) => {
                     // Prepare failed at the ACP layer: the call never reached
@@ -937,6 +951,9 @@ impl SessionActor {
             match self.mcp_strategy {
                 McpInitStrategy::Blocking => {
                     let _span = tracing::info_span!("tool.wait_mcp_init").entered();
+                    self.wait_for_mcp_initialized().await;
+                }
+                McpInitStrategy::Lazy => {
                     self.wait_for_mcp_initialized().await;
                 }
                 McpInitStrategy::Progressive => {

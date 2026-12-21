@@ -165,7 +165,7 @@ impl SessionActor {
                     self.wait_for_mcp_initialized().await;
                 }
             }
-            McpInitStrategy::Progressive => {}
+            McpInitStrategy::Progressive | McpInitStrategy::Lazy => {}
         }
         let mcp_wait_ms = mcp_wait_start.elapsed().as_millis() as u64;
         let defs = self.prepare_tool_definitions_inner().await;

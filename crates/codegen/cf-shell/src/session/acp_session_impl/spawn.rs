@@ -513,7 +513,9 @@ pub(crate) async fn spawn_session_actor(
     });
     let mcp_strategy = match std::env::var("MCP_INIT_STRATEGY") {
         Ok(v) if !v.trim().is_empty() => McpInitStrategy::from(v),
-        _ if startup_hints.non_interactive => McpInitStrategy::Blocking,
+        // Headless coding tasks rarely need browser/ai-bridge MCP servers;
+        // start them only when a turn calls search_tool/use_tool or an MCP tool.
+        _ if startup_hints.non_interactive => McpInitStrategy::Lazy,
         _ => McpInitStrategy::Progressive,
     };
     let file_state_tracker = Arc::new(match rewind_points_path {

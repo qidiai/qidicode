@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Headless (`qidi -p`) 默认改用 MCP 延迟初始化：未用到 `search_tool` / `use_tool` / MCP 工具时不启动已配置的 MCP 服务（可用 `MCP_INIT_STRATEGY=lazy|progressive|blocking` 覆盖）
+
+### Added
+- headless 新增 `--timeout <SECS>` 总超时（默认 1800 秒，0 关闭），超时后中止后台任务/子代理并输出错误 JSON
+
 ## [0.2.2] - 2026-12-20
 
 ### Fixed
