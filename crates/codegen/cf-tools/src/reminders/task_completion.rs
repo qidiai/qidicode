@@ -603,6 +603,8 @@ pub fn consumed_completion_ids(output: &ToolOutput) -> Vec<&str> {
         | ToolOutput::ListSubagents(_)
         | ToolOutput::InterruptSubagent(_)
         | ToolOutput::WaitAgent(_)
+        | ToolOutput::VaultListAccounts(_)
+        | ToolOutput::VaultRun(_)
         | ToolOutput::ImageGen(_)
         | ToolOutput::ImageToVideo(_)
         | ToolOutput::ReferenceToVideo(_)

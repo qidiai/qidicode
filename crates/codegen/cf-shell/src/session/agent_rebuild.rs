@@ -95,6 +95,7 @@ pub(crate) struct AgentRebuildSpec {
     pub web_search_config: WebSearchConfig,
     pub backend_search: bool,
     pub web_fetch_config: WebFetchConfig,
+    pub vault_enabled: bool,
     pub image_gen_config: ImageGenConfig,
     pub video_gen_config: VideoGenConfig,
     pub app_builder_deployer_config: AppBuilderDeployerConfig,
@@ -197,6 +198,7 @@ impl AgentRebuildSpec {
             web_search_config,
             backend_search,
             web_fetch_config,
+            vault_enabled,
             image_gen_config,
             video_gen_config,
             app_builder_deployer_config,
@@ -257,6 +259,7 @@ impl AgentRebuildSpec {
         .with_video_gen_config(video_gen_config.clone())
         .with_app_builder_deployer_config(app_builder_deployer_config.clone())
         .with_web_fetch_config(web_fetch_config.clone())
+        .with_vault_enabled(*vault_enabled)
         .with_write_file_enabled(*write_file_enabled)
         .with_fs(fs_backend.clone())
         .with_subagents_enabled(*subagents_enabled)
@@ -405,6 +408,7 @@ pub(crate) fn test_rebuild_spec_default() -> Arc<AgentRebuildSpec> {
         web_search_config: WebSearchConfig::default(),
         backend_search: false,
         web_fetch_config: WebFetchConfig::Disabled,
+        vault_enabled: false,
         image_gen_config: ImageGenConfig::default(),
         video_gen_config: VideoGenConfig::default(),
         app_builder_deployer_config: AppBuilderDeployerConfig::default(),

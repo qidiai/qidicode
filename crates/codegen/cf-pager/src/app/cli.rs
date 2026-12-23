@@ -146,6 +146,8 @@ See ~/.qidi/README.md for more information.
     /// `QIDI_WORKSPACE_COMMAND=1` to enable it locally for testing.
     #[command(hide = true)]
     Workspace(WorkspaceMgmtArgs),
+    /// Manage the local encrypted credential vault
+    Vault(VaultArgs),
     /// Open the Agent Dashboard view at startup.
     ///
     /// Centralised, agent-native overview of every session (top-level and
@@ -2091,4 +2093,66 @@ mod tests {
         .expect("attach transport flags parse");
         assert!(args.attach_policy_conflicts().is_empty());
     }
+}
+
+/// `qidi vault <subcommand>` arguments.
+#[derive(Debug, Clone, clap::Args)]
+pub struct VaultArgs {
+    #[command(subcommand)]
+    pub command: VaultCommand,
+}
+
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum VaultCommand {
+    /// Add an account (password read from prompt or stdin)
+    Add(VaultAddArgs),
+    /// List account metadata (never prints passwords or TOTP secrets)
+    List {
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove an account by name or id
+    Remove {
+        /// Account name or id.
+        account: String,
+    },
+    /// Print the current TOTP code for an account
+    Totp {
+        /// Account name or id.
+        account: String,
+    },
+    /// Lock the vault for this process (lock is session-scoped)
+    Lock,
+    /// Show vault lock/status information
+    Status {
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Verify the vault can be unlocked/decrypted
+    Unlock,
+}
+
+#[derive(Debug, Clone, clap::Args)]
+pub struct VaultAddArgs {
+    /// Unique account name (e.g. "小红书主号").
+    pub name: String,
+    /// Login username.
+    pub username: String,
+    /// Optional platform label.
+    #[arg(long)]
+    pub platform: Option<String>,
+    /// Optional login URL.
+    #[arg(long)]
+    pub url: Option<String>,
+    /// Optional Base32 TOTP secret or otpauth:// URI.
+    #[arg(long)]
+    pub totp_secret: Option<String>,
+    /// Optional notes.
+    #[arg(long)]
+    pub notes: Option<String>,
+    /// Read the password from stdin (one line) instead of prompting without echo.
+    #[arg(long)]
+    pub password_stdin: bool,
 }

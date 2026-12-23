@@ -47,6 +47,7 @@ members = [
     "crates/codegen/cf-telemetry",
     "crates/codegen/cf-test-support",
     "crates/codegen/cf-tools",
+    "crates/codegen/cf-vault",
     "crates/codegen/cf-update",
     "crates/codegen/cf-version",
     "crates/codegen/cf-voice",

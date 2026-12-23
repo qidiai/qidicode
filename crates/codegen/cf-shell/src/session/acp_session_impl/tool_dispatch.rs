@@ -568,6 +568,7 @@ mod cost_hook_tests {
             concatenated_json_count: 0,
             dispatch_target_name: None,
             is_read_only: true,
+            secret_variants: Vec::new(),
         }
     }
 

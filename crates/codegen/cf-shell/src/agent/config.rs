@@ -2886,6 +2886,11 @@ impl Config {
     pub fn resolve_dynamic_tools(&self) -> bool {
         self.features.dynamic_tools.unwrap_or(false)
     }
+    /// Resolve the credential-vault feature switch (`[features] vault`,
+    /// default `false`).
+    pub fn resolve_vault(&self) -> bool {
+        self.features.vault.unwrap_or(false)
+    }
 }
 /// Canonical resolver for `mcp.liveness_watchers`. Stacks the full
 /// 7-step `BoolFlag` precedence:
@@ -4628,6 +4633,11 @@ pub struct Features {
     /// override hook is reserved (挂点预留) for Phase B灰度.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamic_tools: Option<bool>,
+    /// Credential vault tools (`vault_list_accounts` / `vault_run`) and
+    /// `{{vault:<account>.<field>}}` placeholder resolution. Default false:
+    /// off keeps zero schema cost and leaves placeholders literal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault: Option<bool>,
     /// Web fetch tool. `None` = defer to remote settings / env / default (false).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_fetch: Option<bool>,

@@ -95,6 +95,8 @@ pub struct AgentBuilder {
     /// registered as local Function tools.
     backend_search: bool,
     web_fetch_config: cf_tools::implementations::qidi_build::web_fetch::WebFetchConfig,
+    /// Credential vault tools gate (`[features] vault`, default false).
+    vault_enabled: bool,
     lsp: Option<std::sync::Arc<dyn cf_tools::implementations::lsp::LspBackend>>,
     symbols: Option<std::sync::Arc<dyn cf_tools::implementations::symbols::SymbolBackend>>,
     image_gen_config: cf_tools::implementations::qidi_build::image_gen::ImageGenConfig,
@@ -242,6 +244,7 @@ impl AgentBuilder {
             web_search_config: Default::default(),
             backend_search: false,
             web_fetch_config: Default::default(),
+            vault_enabled: false,
             lsp: None,
             symbols: None,
             image_gen_config: Default::default(),
@@ -470,6 +473,11 @@ impl AgentBuilder {
     /// is injected into `Resources`. When `Disabled` (default), the tool is not
     /// registered. Feature-flagged via remote settings `web_fetch_enabled` and
     /// `QIDI_WEB_FETCH` env var.
+    /// Enable the credential vault tools (`vault_list_accounts`, `vault_run`).
+    pub fn with_vault_enabled(mut self, enabled: bool) -> Self {
+        self.vault_enabled = enabled;
+        self
+    }
     pub fn with_web_fetch_config(
         mut self,
         config: cf_tools::implementations::qidi_build::web_fetch::WebFetchConfig,
@@ -779,6 +787,20 @@ impl AgentBuilder {
                 tool_config
                     .tools
                     .push((&cf_tools::implementations::qidi_build::LspTool).into());
+            }
+            if self.vault_enabled {
+                use cf_tools::implementations::vault::{
+                    VaultListAccountsTool, VaultRunTool, VAULT_LIST_ACCOUNTS_TOOL_NAME,
+                    VAULT_RUN_TOOL_NAME,
+                };
+                tool_config.tools.push(
+                    cf_tools::registry::types::ToolConfig::from(&VaultListAccountsTool)
+                        .with_name(VAULT_LIST_ACCOUNTS_TOOL_NAME),
+                );
+                tool_config.tools.push(
+                    cf_tools::registry::types::ToolConfig::from(&VaultRunTool)
+                        .with_name(VAULT_RUN_TOOL_NAME),
+                );
             }
             if self.symbols.is_some() {
                 // Gate already passed upstream (QIDI_SYMBOL_TOOLS / config
@@ -2988,5 +3010,54 @@ mod subagent_messaging_opt_in_tests {
         .await;
         assert!(primary.contains(&"send_subagent_message".to_string()));
         assert!(primary.contains(&"interrupt_subagent".to_string()));
+    }
+}
+
+
+#[cfg(test)]
+mod vault_tool_face_tests {
+    use super::*;
+    use cf_tools::computer::local::LocalTerminalBackend;
+    use cf_tools::notification::ToolNotificationHandle;
+
+    async fn names_for(builder: AgentBuilder) -> Vec<String> {
+        let agent = builder.build().await.unwrap();
+        agent
+            .tool_definitions()
+            .await
+            .iter()
+            .map(|d| d.function.name.clone())
+            .collect()
+    }
+
+    fn base() -> AgentBuilder {
+        let def = crate::config::AgentDefinition::qidi_build_plan();
+        AgentBuilder::new(
+            std::env::temp_dir(),
+            Arc::new(LocalTerminalBackend::new()),
+            ToolNotificationHandle::noop(),
+        )
+        .from_definition(def)
+        .with_subagents_enabled(false)
+    }
+
+    #[tokio::test]
+    async fn vault_tools_registered_only_when_enabled() {
+        let default_names = names_for(base()).await;
+        assert!(
+            !default_names.contains(&"vault_list_accounts".to_string()),
+            "vault tools must be off by default"
+        );
+        assert!(!default_names.contains(&"vault_run".to_string()));
+
+        let enabled_names = names_for(base().with_vault_enabled(true)).await;
+        assert!(
+            enabled_names.contains(&"vault_list_accounts".to_string()),
+            "vault_list_accounts missing: {enabled_names:?}"
+        );
+        assert!(
+            enabled_names.contains(&"vault_run".to_string()),
+            "vault_run missing: {enabled_names:?}"
+        );
     }
 }

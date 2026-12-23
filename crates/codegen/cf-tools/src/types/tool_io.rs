@@ -26,6 +26,7 @@ use crate::implementations::qidi_build::read_file::ReadFileInput;
 use crate::implementations::qidi_build::search_replace::SearchReplaceInput;
 use crate::implementations::qidi_build::todo::TodoWriteInput;
 use crate::implementations::qidi_build::goal_control::{CreateGoalInput, GetGoalInput};
+use crate::implementations::vault::{VaultListAccountsInput, VaultRunInput};
 use crate::implementations::qidi_build::subagent_control::{
     InterruptSubagentInput, ListSubagentsInput, SendSubagentMessageInput, WaitAgentInput,
 };
@@ -125,6 +126,8 @@ pub enum ToolInput {
     ListSubagents(ListSubagentsInput),
     InterruptSubagent(InterruptSubagentInput),
     WaitAgent(WaitAgentInput),
+    VaultListAccounts(VaultListAccountsInput),
+    VaultRun(VaultRunInput),
     /// Dynamic input for runtime-registered tools (MCP, etc.)
     Dynamic(serde_json::Value),
 }

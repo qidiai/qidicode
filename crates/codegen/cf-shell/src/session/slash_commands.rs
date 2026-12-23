@@ -234,6 +234,18 @@ pub(super) const BUILTIN_COMMANDS: &[BuiltinCommand] = &[
         },
     },
     BuiltinCommand {
+        name: "vault",
+        description: "Lock, unlock, or show credential vault status",
+        argument_hint: Some("lock | unlock | status"),
+        aliases: &[],
+        gate: BuiltinGate::AlwaysOn,
+        resolve: |args| match args.trim().to_lowercase().as_str() {
+            "lock" => BuiltinAction::VaultLock,
+            "unlock" => BuiltinAction::VaultUnlock,
+            _ => BuiltinAction::VaultStatus,
+        },
+    },
+    BuiltinCommand {
         name: "goal",
         description: "Set, manage, or check an autonomous goal",
         argument_hint: Some("<objective> [--budget <tokens>] | status | pause | resume | clear"),
@@ -660,6 +672,9 @@ pub(super) enum BuiltinAction {
     GoalPause,
     GoalResume,
     GoalClear,
+    VaultLock,
+    VaultUnlock,
+    VaultStatus,
 }
 
 impl BuiltinAction {
@@ -692,6 +707,9 @@ impl BuiltinAction {
             | BuiltinAction::GoalPause
             | BuiltinAction::GoalResume
             | BuiltinAction::GoalClear => "goal",
+            BuiltinAction::VaultLock
+            | BuiltinAction::VaultUnlock
+            | BuiltinAction::VaultStatus => "vault",
         }
     }
 
@@ -724,6 +742,9 @@ impl BuiltinAction {
             | BuiltinAction::GoalPause
             | BuiltinAction::GoalResume
             | BuiltinAction::GoalClear => false,
+            BuiltinAction::VaultLock
+            | BuiltinAction::VaultUnlock
+            | BuiltinAction::VaultStatus => true,
         }
     }
 }
@@ -1524,6 +1545,7 @@ mod tests {
                 "reload-plugins",
                 "session-info",
                 "feedback",
+                "vault",
                 "goal",
                 "loop",
                 "commit",

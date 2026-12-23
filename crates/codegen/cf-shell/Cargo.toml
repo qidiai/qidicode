@@ -146,6 +146,8 @@ cf-sqlite-journal = { workspace = true }
 cf-token-estimation = { workspace = true }
 cf-sampling-types = { path = "../cf-sampling-types" }
 cf-tools= { workspace = true }
+cf-dirs = { workspace = true }
+cf-vault = { path = "../cf-vault" }
 cf-tty-utils = { workspace = true }
 cf-workspace= { workspace = true }
 cf-agent= { path = "../cf-agent" }

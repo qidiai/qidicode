@@ -290,3 +290,45 @@ timeouts return `wait_agent_invalid_timeout`. Primary-agent only.
   (`corrupt`/`unsupported`/`unavailable`) and one-shot/external subagent
   semantics. Completion notifications remain the existing summary/output
   reminder (no structured result schema).
+
+## vault_list_accounts
+
+Lists credential-vault account metadata (`id`, `name`, `platform`, `url`,
+`username`, `notes`, `has_totp`). Passwords and TOTP secrets are never
+returned. Requires `[features] vault = true` in `config.toml` (default off —
+no schema cost and no tools registered when off). Tool kind is `Read`.
+
+## vault_run
+
+Runs a shell command with the selected vault account injected as environment
+variables `VAULT_USERNAME`, `VAULT_PASSWORD`, `VAULT_TOTP` (when configured),
+`VAULT_URL`, `VAULT_PLATFORM`, `VAULT_ACCOUNT_NAME`. Captured stdout/stderr is
+redacted for raw/base64/hex/URL-encoded secret variants before being returned.
+Tool kind is `Execute` (filtered out under ReadOnly capability modes). Output
+is compact JSON `{"ok":...,"exit_code":N,"stdout":"...","stderr":"..."}`.
+
+## Vault placeholders and lock state
+
+- Tool arguments may contain `{{vault:<account>.<field>}}` where field is
+  `username | password | totp | url`. Placeholders are resolved in the host
+  AFTER permission checks, only for the dispatched parsed arguments; hooks,
+  permission prompts, `tool_call_start` raw input, logs, and tracing keep the
+  placeholder text. Resolved secrets are never echoed back.
+- The vault is encrypted at rest (`~/.qidi/vault/vault.json`, AES-256-GCM +
+  scrypt with a master key in the OS keyring; no plaintext fallback). Locking
+  is a session latch (`/vault lock` or idle timeout `QIDI_VAULT_IDLE_TIMEOUT_SECS`,
+  default 900s) that requires an explicit unlock; locked vault calls return
+  error code `locked`.
+- CLI: `qidi vault add <name> <username>`, `list [--json]`,
+  `remove <account>`, `totp <account>`, `lock`, `status [--json]`, `unlock`.
+
+## Built-in browser profile and headed mode
+
+- The built-in browser now uses a persistent profile by default
+  (`<qidi_home>/browser-profile`) instead of a temp dir, so cookies/logins
+  survive qidi restarts. Override with `QIDI_BROWSER_PROFILE_DIR=<dir>`.
+  A `browser.lock` file prevents two live browsers from sharing one profile
+  (stale locks from dead pids are reclaimed).
+- Set `QIDI_BROWSER_HEADED=1` (or `true`/`on`) to launch a visible browser
+  window; default remains headless. Headed mode does not change the five
+  browser tool schemas or semantics.

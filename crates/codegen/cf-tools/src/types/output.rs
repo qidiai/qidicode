@@ -683,6 +683,8 @@ pub enum ToolOutput {
         crate::implementations::qidi_build::subagent_control::InterruptSubagentOutput,
     ),
     WaitAgent(crate::implementations::qidi_build::subagent_control::WaitAgentOutput),
+    VaultListAccounts(crate::implementations::vault::VaultListAccountsOutput),
+    VaultRun(crate::implementations::vault::VaultRunOutput),
     /// Dynamic output for runtime-registered tools (MCP, test tools, etc.)
     Dynamic(DynamicOutput),
     /// Generic text output for tools that produce simple formatted text
@@ -1039,6 +1041,8 @@ impl ToolOutput {
             ToolOutput::ListSubagents(o) => o.summary.clone(),
             ToolOutput::InterruptSubagent(o) => o.summary.clone(),
             ToolOutput::WaitAgent(o) => o.summary.clone(),
+            ToolOutput::VaultListAccounts(o) => o.summary.clone(),
+            ToolOutput::VaultRun(o) => o.summary.clone(),
             ToolOutput::Dynamic(v) => serde_json::to_string_pretty(&v.value).unwrap_or_default(),
             ToolOutput::Text(text) => text.text.clone(),
             ToolOutput::ImageGen(m) => m.prompt_text("Image generated"),

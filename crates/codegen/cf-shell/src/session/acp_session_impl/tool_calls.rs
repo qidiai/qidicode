@@ -647,6 +647,25 @@ impl SessionActor {
             self.signals_handle().record_tool_call(&prepared.tool_name);
             let tool_start = self.events.tool_started(prepared.tool_name.clone());
             let mut post_tool_use_result: Option<serde_json::Value> = None;
+            if !prepared.secret_variants.is_empty()
+                && let Ok(tool_result) = &mut result
+            {
+                tool_result.prompt_text = cf_vault::sanitize::redact(
+                    &tool_result.prompt_text,
+                    &prepared.secret_variants,
+                );
+                if let Ok(mut value) = serde_json::to_value(&tool_result.output) {
+                    crate::session::vault_placeholders::redact_json_strings(
+                        &mut value,
+                        &prepared.secret_variants,
+                    );
+                    if let Ok(redacted) =
+                        serde_json::from_value::<cf_tools::types::output::ToolOutput>(value)
+                    {
+                        tool_result.output = redacted;
+                    }
+                }
+            }
             if let Some((server, _)) =
                 crate::session::mcp_servers::parse_mcp_tool_name(&prepared.tool_name)
                 && server.starts_with(crate::session::managed_mcp::MANAGED_MCP_PREFIX)
@@ -715,6 +734,14 @@ impl SessionActor {
                 }
                 Err(err) => {
                     let err: anyhow::Error = err.into();
+                    let err = if prepared.secret_variants.is_empty() {
+                        err
+                    } else {
+                        anyhow::anyhow!(cf_vault::sanitize::redact(
+                            &format!("{err:#}"),
+                            &prepared.secret_variants
+                        ))
+                    };
                     let err_followups = self
                         .handle_tool_error(
                             &prepared.tool_call_id,
@@ -1555,16 +1582,50 @@ impl SessionActor {
                 )
             })
             .unwrap_or(false);
+        let mut secret_variants: Vec<String> = Vec::new();
+        let parsed_args = match self.tool_context.vault.as_ref() {
+            Some(vault) => {
+                match crate::session::vault_placeholders::resolve_placeholders_in_value_with_variants(
+                    &raw_input, vault,
+                ) {
+                    Ok((value, variants)) => {
+                        secret_variants = variants;
+                        value
+                    }
+                    Err(err) => {
+                        let error = anyhow::anyhow!(
+                            "vault placeholder resolution failed ({}): {}",
+                            err.code(),
+                            err
+                        );
+                        let followups = self
+                            .handle_tool_error(
+                                &tool_call_id,
+                                &call.id,
+                                &call.function.name,
+                                None,
+                                &error,
+                                &model_id_str,
+                            )
+                            .await;
+                        deferred_followups.extend(followups);
+                        return Ok(Err(ToolLoop::Continue));
+                    }
+                }
+            }
+            None => raw_input.clone(),
+        };
         let prepared = PreparedToolCall {
             call_id: call.id.clone(),
             tool_call_id,
             tool_name: call.function.name.clone(),
             raw_arguments: call.function.arguments.clone(),
-            parsed_args: raw_input.clone(),
+            parsed_args,
             model_id: model_id_str,
             concatenated_json_count,
             dispatch_target_name,
             is_read_only,
+            secret_variants,
         };
         Ok(Ok(prepared))
     }

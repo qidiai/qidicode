@@ -910,6 +910,9 @@ pub(crate) async fn spawn_session_actor(
         .and_then(|raw| crate::agent::config::Config::new_from_toml_cfg(&raw).ok())
         .unwrap_or_default();
     effective_config.remote_settings = remote_settings.clone();
+    tool_context.vault = effective_config.resolve_vault().then(|| {
+        std::sync::Arc::new(cf_vault::Vault::from_qidi_home(cf_dirs::qidi_home()))
+    });
     let rebuild_spec = std::sync::Arc::new(crate::session::agent_rebuild::AgentRebuildSpec {
         working_directory: tool_context.cwd.as_path().to_path_buf(),
         terminal_backend: terminal_backend.clone(),
@@ -931,6 +934,7 @@ pub(crate) async fn spawn_session_actor(
         web_search_config: web_search_config.clone(),
         backend_search: backend_tools_enabled,
         web_fetch_config: web_fetch_config.clone(),
+        vault_enabled: effective_config.resolve_vault(),
         image_gen_config: image_gen_config.clone(),
         video_gen_config: video_gen_config.clone(),
         app_builder_deployer_config: app_builder_deployer_config.clone(),
@@ -1584,6 +1588,14 @@ pub(crate) async fn spawn_session_actor(
             session.goal_control_tx.clone(),
         ))
         .await;
+    if let Some(vault) = session.tool_context.vault.clone() {
+        session
+            .agent
+            .borrow()
+            .tool_bridge()
+            .update_resource(cf_tools::implementations::vault::VaultResource(vault))
+            .await;
+    }
     if let Some(ref display_cwd) = prompt_display_cwd {
         session
             .agent

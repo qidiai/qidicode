@@ -150,3 +150,8 @@ scheduling. Do NOT invent or assume a default interval.
 ")
 }
 
+
+/// Model-facing tool name for listing vault account metadata (vault T2).
+pub const VAULT_LIST_ACCOUNTS_TOOL_NAME: &str = "vault_list_accounts";
+/// Model-facing tool name for running a command with vault credentials (vault T2).
+pub const VAULT_RUN_TOOL_NAME: &str = "vault_run";

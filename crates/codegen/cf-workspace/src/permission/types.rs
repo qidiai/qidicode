@@ -274,6 +274,9 @@ impl From<&cf_tools::types::ToolInput> for AccessKind {
             ToolInput::Write(w) => AccessKind::Edit(w.file_path.clone()),
             ToolInput::Bash(bash) => AccessKind::Bash(bash.command.to_string()),
             ToolInput::Monitor(m) => AccessKind::Bash(m.command.clone()),
+            // vault_run executes an arbitrary shell command with credentials:
+            // gate it exactly like Bash (never fall through to AccessKind::Read).
+            ToolInput::VaultRun(v) => AccessKind::Bash(v.command.clone()),
             ToolInput::MCPTool(mcp) => AccessKind::MCPTool {
                 name: mcp.tool_name.to_string(),
                 input: mcp.tool_input.clone(),
@@ -526,6 +529,20 @@ mod tests {
         assert!(
             matches!(access, AccessKind::Edit(ref p) if p == "src/main.rs"),
             "HashlineEdit should produce AccessKind::Edit with the file path, got {access:?}"
+        );
+    }
+    #[test]
+    fn vault_run_maps_to_bash_access() {
+        use cf_tools::implementations::vault::VaultRunInput;
+        use cf_tools::types::ToolInput;
+        let input = ToolInput::VaultRun(VaultRunInput {
+            account: "demo".into(),
+            command: "curl https://example.com".into(),
+        });
+        let access = AccessKind::from(&input);
+        assert!(
+            matches!(access, AccessKind::Bash(ref c) if c == "curl https://example.com"),
+            "vault_run must be gated like Bash, got {access:?}"
         );
     }
     #[test]

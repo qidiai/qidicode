@@ -11,8 +11,11 @@
 //! or a CSS selector. Click/typing are dispatched via the element API over
 //! CDP, which routes through native input synthesis.
 
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use tokio::sync::{Mutex, OnceCell};
@@ -79,15 +82,240 @@ where
     }
 }
 
+/// Where the browser profile lives.
+///
+/// `Persistent` is a user-owned directory that survives this process (login
+/// state is reused across runs); `Temp` is the legacy throwaway directory
+/// created when no `QIDI_HOME` resolves and kept for test/consumer
+/// compatibility. Temp dirs auto-clean on Drop; persistent ones never do.
+enum BrowserProfileDir {
+    Temp(tempfile::TempDir),
+    Persistent(PathBuf),
+}
+
+impl BrowserProfileDir {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Temp(dir) => dir.path(),
+            Self::Persistent(path) => path,
+        }
+    }
+}
+
+/// Resolved profile location before the directory is created/locked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ProfileLocation {
+    Persistent(PathBuf),
+    Temp,
+}
+
+/// Resolve the profile location from the two inputs that steer it:
+/// `QIDI_BROWSER_PROFILE_DIR` (non-empty wins) and the resolved qidi home.
+///
+/// Pure so tests can cover every branch without mutating process-global env.
+fn resolve_profile_location(
+    profile_env: Option<&str>,
+    qidi_home: Option<&Path>,
+) -> ProfileLocation {
+    if let Some(value) = profile_env.map(str::trim).filter(|value| !value.is_empty()) {
+        return ProfileLocation::Persistent(PathBuf::from(value));
+    }
+    match qidi_home {
+        Some(home) => ProfileLocation::Persistent(home.join("browser-profile")),
+        None => ProfileLocation::Temp,
+    }
+}
+
+/// Name of the single-instance lock file inside a persistent profile dir.
+const PROFILE_LOCK_FILE: &str = "browser.lock";
+/// An unparseable/empty lock file (e.g. a crashed writer before its first
+/// write) is reclaimed only after this age; a parseable pid is decided by
+/// liveness instead.
+const UNREADABLE_LOCK_STALE_AGE: Duration = Duration::from_secs(300);
+
+/// Single-instance lock guard for a persistent profile directory.
+///
+/// Removed on Drop only when the file still carries the exact content this
+/// guard wrote, so a lock reclaimed and re-acquired by another process is
+/// never deleted by a late drop.
+struct ProfileLock {
+    path: PathBuf,
+    content: String,
+}
+
+impl Drop for ProfileLock {
+    fn drop(&mut self) {
+        if let Ok(current) = fs::read_to_string(&self.path) {
+            if current == self.content {
+                let _ = fs::remove_file(&self.path);
+            }
+        }
+    }
+}
+
+/// Parse the `<pid>:<unix_ts>` lock content.
+fn parse_lock_pid(content: &str) -> Option<u32> {
+    let (pid_str, _ts_str) = content.trim().split_once(':')?;
+    pid_str.trim().parse().ok()
+}
+
+/// Decide whether an existing lock file is stale.
+///
+/// A lock carrying a pid is stale when that pid is no longer alive; a lock
+/// with no usable pid is stale only once it is older than
+/// [`UNREADABLE_LOCK_STALE_AGE`] (grace for a concurrent `create_new` + write).
+fn lock_is_stale(content: &str, age: Duration, pid_alive: impl Fn(u32) -> bool) -> bool {
+    match parse_lock_pid(content) {
+        Some(pid) => !pid_alive(pid),
+        None => age >= UNREADABLE_LOCK_STALE_AGE,
+    }
+}
+
+/// Best-effort liveness probe for a pid.
+fn process_is_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        let Ok(pid_i) = i32::try_from(pid) else {
+            return false;
+        };
+        if pid_i <= 0 {
+            return false;
+        }
+        // SAFETY: `kill(pid, 0)` is a POSIX-defined no-op existence probe.
+        let ret = unsafe { nix::libc::kill(pid_i, 0) };
+        if ret == 0 {
+            return true;
+        }
+        // EPERM means the process exists but we cannot signal it.
+        io::Error::last_os_error().raw_os_error() == Some(nix::libc::EPERM)
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
+        match handle {
+            Ok(handle) => {
+                let _ = unsafe { CloseHandle(handle) };
+                true
+            }
+            Err(_) => false,
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = pid;
+        true
+    }
+}
+
+fn lock_age(path: &Path) -> Duration {
+    fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .unwrap_or(Duration::ZERO)
+}
+
+/// Acquire the single-instance lock inside `dir` (`create_new` + pid/ts).
+///
+/// If the lock exists and is stale (dead holder, or an unparseable file past
+/// the grace age), it is removed and re-acquired once. A live holder yields a
+/// clear error naming the lock path and pid.
+fn acquire_profile_lock(dir: &Path) -> Result<ProfileLock, ComputerError> {
+    fs::create_dir_all(dir).map_err(|e| ComputerError::io(format!("profile dir failed: {e}")))?;
+    let path = dir.join(PROFILE_LOCK_FILE);
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let content = format!("{}:{}", std::process::id(), ts);
+
+    for attempt in 0..2 {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                use std::io::Write;
+                if let Err(e) = file.write_all(content.as_bytes()) {
+                    let _ = fs::remove_file(&path);
+                    return Err(ComputerError::io(format!(
+                        "profile lock write failed ({}): {e}",
+                        path.display()
+                    )));
+                }
+                return Ok(ProfileLock { path, content });
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let existing = fs::read_to_string(&path).unwrap_or_default();
+                if lock_is_stale(&existing, lock_age(&path), process_is_alive) {
+                    if attempt == 0 {
+                        // Re-check content right before removing so a lock that
+                        // a concurrent process just replaced is not deleted.
+                        let current = fs::read_to_string(&path).unwrap_or_default();
+                        if current == existing {
+                            let _ = fs::remove_file(&path);
+                        }
+                        continue;
+                    }
+                }
+                let holder = parse_lock_pid(&existing)
+                    .map(|pid| format!(" (pid {pid})"))
+                    .unwrap_or_default();
+                return Err(ComputerError::io(format!(
+                    "browser profile is already in use by another qidi process{holder}; \
+                     lock file: {}. Close the other browser session, or delete the lock \
+                     file if that process is no longer running",
+                    path.display()
+                )));
+            }
+            Err(e) => {
+                return Err(ComputerError::io(format!(
+                    "profile lock failed ({}): {e}",
+                    path.display()
+                )));
+            }
+        }
+    }
+    Err(ComputerError::io(format!(
+        "browser profile lock could not be acquired: {}",
+        path.display()
+    )))
+}
+
+/// Prepare the profile directory and, for persistent profiles, hold its
+/// single-instance lock.
+fn prepare_profile() -> Result<(BrowserProfileDir, Option<ProfileLock>), ComputerError> {
+    let profile_env = std::env::var("QIDI_BROWSER_PROFILE_DIR").ok();
+    let qidi_home = cf_config::user_grok_home();
+    match resolve_profile_location(profile_env.as_deref(), qidi_home.as_deref()) {
+        ProfileLocation::Persistent(dir) => {
+            let lock = acquire_profile_lock(&dir)?;
+            Ok((BrowserProfileDir::Persistent(dir), Some(lock)))
+        }
+        ProfileLocation::Temp => {
+            let dir = tempfile::Builder::new()
+                .prefix("qidi-browser-")
+                .tempdir()
+                .map_err(|e| ComputerError::io(format!("profile dir failed: {e}")))?;
+            Ok((BrowserProfileDir::Temp(dir), None))
+        }
+    }
+}
+
 struct Inner {
     /// Keep the browser handle alive for the process lifetime.
     _browser: chromiumoxide::Browser,
-    /// Owned profile dir. The default backend lives in a static OnceCell,
-    /// which Rust never drops: on exit this temp profile dir is left to OS
-    /// temp cleanup (tracked as F9.1). The Edge process tree is enrolled in
-    /// the `ProcessGroup` held by `_group` below (best-effort coverage -- see
-    /// `launch`).
-    _user_data: tempfile::TempDir,
+    /// Owned profile dir: persistent (survives exit) or temp (auto-cleaned).
+    /// The default backend lives in a static OnceCell, which Rust never drops:
+    /// on exit a temp profile dir is left to OS temp cleanup (tracked as
+    /// F9.1). The Edge process tree is enrolled in the `ProcessGroup` held by
+    /// `_group` below (best-effort coverage -- see `launch`).
+    _user_data: BrowserProfileDir,
+    /// Held for persistent profiles; removing the lock file is tied to Drop.
+    _profile_lock: Option<ProfileLock>,
     /// Owns the Job Object / process group that reaps the Edge tree.
     /// MUST be kept alive for the process lifetime: `ProcessScope::register`
     /// stores only a `Weak`, so dropping this `Arc` would turn the exit-path
@@ -587,6 +815,16 @@ fn build_browser_config(
     build_browser_config_with_executable(user_data, None)
 }
 
+/// Parse `QIDI_BROWSER_HEADED`: `1`/`true`/`on` (ASCII case-insensitive) mean
+/// headed; anything else (including unset/empty, `0`/`false`/`off`) means
+/// headless. Pure so the truth table is unit-tested.
+fn browser_headed_from_value(value: Option<&str>) -> bool {
+    matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "on")
+    )
+}
+
 /// Build the browser configuration with an optional explicit executable.
 ///
 /// Tests use the explicit path to exercise config construction on hosts with
@@ -596,8 +834,19 @@ fn build_browser_config_with_executable(
     user_data: &std::path::Path,
     executable: Option<&std::path::Path>,
 ) -> Result<chromiumoxide::BrowserConfig, String> {
+    let headed = browser_headed_from_value(std::env::var("QIDI_BROWSER_HEADED").ok().as_deref());
+    build_browser_config_inner(user_data, executable, headed)
+}
+
+/// Config construction with the headed flag explicit (tests bypass env).
+fn build_browser_config_inner(
+    user_data: &std::path::Path,
+    executable: Option<&std::path::Path>,
+    headed: bool,
+) -> Result<chromiumoxide::BrowserConfig, String> {
     // Default builder mode is headless; HeadlessMode is not re-exported at the
-    // crate root in 0.9, so plain headless it is.
+    // crate root in 0.9, so plain headless it is. `with_head()` flips the
+    // builder's internal headless mode to false.
     let mut builder = chromiumoxide::BrowserConfig::builder()
         .user_data_dir(user_data)
         .window_size(1280, 900)
@@ -606,6 +855,9 @@ fn build_browser_config_with_executable(
         // then describe the same page a headed browser would show.
         .viewport(None)
         .args(BROWSER_SWITCHES.iter().copied());
+    if headed {
+        builder = builder.with_head();
+    }
     if let Some(executable) = executable {
         builder = builder.chrome_executable(executable);
     }
@@ -673,10 +925,7 @@ fn enroll_browser_tree(
 /// so it does not normally outlive this process -- best-effort; the coverage
 /// boundary is stated at the enrollment site below.
 async fn launch(scope: &crate::util::ProcessScope) -> Result<Inner, ComputerError> {
-    let user_data = tempfile::Builder::new()
-        .prefix("qidi-browser-")
-        .tempdir()
-        .map_err(|e| ComputerError::io(format!("profile dir failed: {e}")))?;
+    let (user_data, profile_lock) = prepare_profile()?;
     let config = build_browser_config(user_data.path()).map_err(ComputerError::io)?;
     let (mut browser, mut handler) = chromiumoxide::Browser::launch(config)
         .await
@@ -730,6 +979,7 @@ async fn launch(scope: &crate::util::ProcessScope) -> Result<Inner, ComputerErro
     Ok(Inner {
         _browser: browser,
         _user_data: user_data,
+        _profile_lock: profile_lock,
         _group,
         page,
     })
@@ -897,6 +1147,167 @@ mod tests {
             envs.get("__COMPAT_LAYER").map(String::as_str),
             Some(""),
             "the compat layer must be cleared with an empty value"
+        );
+    }
+
+    #[test]
+    fn profile_location_prefers_env_override() {
+        let loc = resolve_profile_location(
+            Some("  D:\\profiles\\vault  "),
+            Some(Path::new("C:\\Users\\u\\.qidi")),
+        );
+        assert_eq!(
+            loc,
+            ProfileLocation::Persistent(PathBuf::from("D:\\profiles\\vault"))
+        );
+    }
+
+    #[test]
+    fn profile_location_defaults_to_qidi_home_browser_profile() {
+        let home = Path::new("/home/u/.qidi");
+        assert_eq!(
+            resolve_profile_location(None, Some(home)),
+            ProfileLocation::Persistent(home.join("browser-profile"))
+        );
+        // Empty/whitespace env falls through to the qidi-home default.
+        assert_eq!(
+            resolve_profile_location(Some("   "), Some(home)),
+            ProfileLocation::Persistent(home.join("browser-profile"))
+        );
+    }
+
+    #[test]
+    fn profile_location_falls_back_to_temp_without_qidi_home() {
+        assert_eq!(resolve_profile_location(None, None), ProfileLocation::Temp);
+        assert_eq!(
+            resolve_profile_location(Some(""), None),
+            ProfileLocation::Temp
+        );
+    }
+
+    #[test]
+    fn browser_headed_env_truth_table() {
+        for truthy in ["1", "true", "TRUE", "True", "on", "ON", " On "] {
+            assert!(
+                browser_headed_from_value(Some(truthy)),
+                "{truthy:?} must enable headed mode"
+            );
+        }
+        for falsy in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("false"),
+            Some("FALSE"),
+            Some("off"),
+            Some("no"),
+            Some("2"),
+        ] {
+            assert!(
+                !browser_headed_from_value(falsy),
+                "{falsy:?} must stay headless"
+            );
+        }
+    }
+
+    #[test]
+    fn browser_config_builds_with_headed_flag() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fake_chrome = dir.path().join("fake-chrome");
+        for headed in [false, true] {
+            let config = build_browser_config_inner(dir.path(), Some(&fake_chrome), headed)
+                .unwrap_or_else(|e| panic!("config (headed={headed}): {e}"));
+            assert_eq!(config.user_data_dir.as_deref(), Some(dir.path()));
+        }
+    }
+
+    #[test]
+    fn profile_lock_conflicts_then_releases_on_drop() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lock_path = dir.path().join(PROFILE_LOCK_FILE);
+        let lock = acquire_profile_lock(dir.path()).expect("first lock");
+        assert!(lock_path.exists(), "lock file must be created");
+        let content = fs::read_to_string(&lock_path).expect("read lock");
+        assert_eq!(
+            parse_lock_pid(&content),
+            Some(std::process::id()),
+            "lock must carry our pid: {content}"
+        );
+        assert!(
+            content.contains(':'),
+            "lock must carry a timestamp: {content}"
+        );
+
+        let err = acquire_profile_lock(dir.path())
+            .err()
+            .expect("second acquire must fail while locked");
+        let msg = err.to_string();
+        assert!(
+            msg.contains(&lock_path.display().to_string()),
+            "error must name the lock path: {msg}"
+        );
+        assert!(
+            msg.contains(&std::process::id().to_string()),
+            "error must name the holder pid: {msg}"
+        );
+
+        drop(lock);
+        assert!(!lock_path.exists(), "drop must remove our own lock");
+        let _again = acquire_profile_lock(dir.path()).expect("reacquire after drop");
+    }
+
+    #[test]
+    fn profile_lock_reclaims_stale_pid() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lock_path = dir.path().join(PROFILE_LOCK_FILE);
+        // u32::MAX is not a live process on any supported platform.
+        fs::write(&lock_path, format!("{}:1", u32::MAX)).expect("write stale lock");
+        let lock = acquire_profile_lock(dir.path()).expect("stale lock must be reclaimed");
+        let content = fs::read_to_string(&lock_path).expect("read lock");
+        assert_eq!(parse_lock_pid(&content), Some(std::process::id()));
+        drop(lock);
+        assert!(!lock_path.exists());
+    }
+
+    #[test]
+    fn stale_decision_handles_unreadable_lock_grace() {
+        let dead = |_pid: u32| false;
+        let alive = |_pid: u32| true;
+        assert!(lock_is_stale("42:100", Duration::ZERO, dead));
+        assert!(!lock_is_stale("42:100", Duration::ZERO, alive));
+        // Unparseable/empty lock: only stale after the grace age.
+        assert!(!lock_is_stale("", Duration::from_secs(1), alive));
+        assert!(lock_is_stale(
+            "",
+            UNREADABLE_LOCK_STALE_AGE + Duration::from_secs(1),
+            alive
+        ));
+        assert!(!lock_is_stale("garbage", Duration::ZERO, alive));
+    }
+
+    #[test]
+    fn profile_lock_drop_does_not_remove_foreign_lock() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lock_path = dir.path().join(PROFILE_LOCK_FILE);
+        let lock = acquire_profile_lock(dir.path()).expect("lock");
+        let foreign = format!("{}:999", std::process::id().wrapping_add(1));
+        fs::write(&lock_path, &foreign).expect("overwrite lock");
+        drop(lock);
+        assert_eq!(
+            fs::read_to_string(&lock_path).expect("foreign lock must survive"),
+            foreign
+        );
+    }
+
+    #[test]
+    fn process_liveness_reports_self_and_dead_pids() {
+        assert!(
+            process_is_alive(std::process::id()),
+            "own pid must be alive"
+        );
+        assert!(
+            !process_is_alive(u32::MAX),
+            "u32::MAX cannot be a live process"
         );
     }
 

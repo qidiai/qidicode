@@ -145,6 +145,8 @@ pub fn canonical_input(input: &ToolInput) -> Option<serde_json::Value> {
         | ToolInput::ListSubagents(_)
         | ToolInput::InterruptSubagent(_)
         | ToolInput::WaitAgent(_)
+        | ToolInput::VaultListAccounts(_)
+        | ToolInput::VaultRun(_)
         | ToolInput::Dynamic(_) => return None,
     })
 }

@@ -815,6 +815,8 @@ impl ToolRegistryBuilder {
         b.register::<qidi_build::ListSubagentsTool>();
         b.register::<qidi_build::InterruptSubagentTool>();
         b.register::<qidi_build::WaitAgentTool>();
+        b.register::<crate::implementations::vault::VaultListAccountsTool>();
+        b.register::<crate::implementations::vault::VaultRunTool>();
         b.register::<qidi_build::WebSearchTool>();
         b.register_with_params::<qidi_build::WebFetchTool, qidi_build::web_fetch::WebFetchParams>();
         b.register::<qidi_build::LspTool>();

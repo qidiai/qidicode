@@ -555,6 +555,10 @@ pub(crate) struct PreparedToolCall {
     dispatch_target_name: Option<String>,
     /// Read-only per `ToolKind`; decides whether the call takes the per-file lock.
     is_read_only: bool,
+    /// Secret variants expanded from `{{vault:...}}` placeholders in this
+    /// call's arguments; used to scrub tool output/hooks/UI before they are
+    /// shown or persisted. Empty for ordinary calls.
+    secret_variants: Vec<String>,
 }
 impl PreparedToolCall {
     /// The tool name hooks see: the resolved dispatch target, else the wire name.

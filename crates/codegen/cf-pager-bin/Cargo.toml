@@ -24,6 +24,9 @@ cf-pager= { path = "../cf-pager" }
 
 # Agent runtime + leader/stdio/headless entry points.
 cf-shell= { workspace = true }
+cf-vault = { path = "../cf-vault" }
+cf-dirs = { workspace = true }
+rpassword = "7"
 cf-workspace= { workspace = true }
 cf-acp-lib = { workspace = true }
 

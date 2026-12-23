@@ -67,6 +67,8 @@ pub struct ToolContext {
     /// Shared LSP runtime — cloned cheaply (Arc) from parent to child.
     /// Same pattern as `fs` and `terminal`.
     pub lsp: Option<Arc<dyn cf_tools::implementations::lsp::LspBackend>>,
+    /// Session-scoped credential vault (present only when `[features] vault`).
+    pub vault: Option<Arc<cf_vault::Vault>>,
     /// Code-graph symbol backend (Phase 1). `Some` only when the enable gate
     /// and the file-count gate passed (spec
     /// docs/fix-plans/2026-11-22-codebase-graph-phase1-spec.md §二.3/§二.5);
@@ -161,6 +163,7 @@ impl ToolContext {
             subagent_depth: 0,
             subagent_event_tx: None,
             lsp: None,
+            vault: None,
             symbols: None,
             lsp_server_names: Vec::new(),
             is_turn_active: None,
@@ -200,6 +203,7 @@ impl ToolContext {
             subagent_depth: 0,
             subagent_event_tx: None,
             lsp: None,
+            vault: None,
             symbols: None,
             lsp_server_names: Vec::new(),
             is_turn_active: None,
@@ -260,6 +264,7 @@ mod tests {
                 subagent_depth: 0,
                 subagent_event_tx: None,
                 lsp: None,
+                vault: None,
                 symbols: None,
                 lsp_server_names: Vec::new(),
                 is_turn_active: None,

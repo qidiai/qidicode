@@ -350,6 +350,7 @@ pub mod plan_mode;
 pub mod prompt_history;
 pub mod prompt_parser;
 pub mod session_reference;
+pub mod vault_placeholders;
 pub(crate) mod prompt_timing;
 pub mod reasoning_summarizer;
 pub(crate) mod replay_events;

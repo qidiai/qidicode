@@ -57,6 +57,7 @@ serde_path_to_error = { workspace = true }
 cf-tool-runtime = { workspace = true }
 cf-tool-types = { workspace = true }
 cf-tool-protocol = { workspace = true }
+cf-vault = { path = "../cf-vault" }
 
 futures = { workspace = true }
 similar = { workspace = true }

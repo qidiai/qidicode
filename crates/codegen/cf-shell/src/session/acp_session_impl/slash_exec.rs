@@ -902,6 +902,42 @@ impl SessionActor {
                 self.send_slash_command_output("Goal cleared.").await;
                 ok_end_turn(0, None)
             }
+            BuiltinAction::VaultLock
+            | BuiltinAction::VaultUnlock
+            | BuiltinAction::VaultStatus => {
+                let message = match self.tool_context.vault.as_ref() {
+                    None => "Credential vault is disabled (set [features] vault = true in config.toml).".to_string(),
+                    Some(vault) => match action {
+                        BuiltinAction::VaultLock => {
+                            vault.lock();
+                            "Vault locked. Run /vault unlock to use it again.".to_string()
+                        }
+                        BuiltinAction::VaultUnlock => match vault.unlock_explicit() {
+                            Ok(()) => "Vault unlocked.".to_string(),
+                            Err(err) => format!("Vault unlock failed ({}): {err}", err.code()),
+                        },
+                        _ => {
+                            let status = vault.status();
+                            if status.locked {
+                                "Vault is locked. Run /vault unlock.".to_string()
+                            } else {
+                                match vault.list_accounts() {
+                                    Ok(accounts) => format!(
+                                        "Vault unlocked ({} account(s)).",
+                                        accounts.len()
+                                    ),
+                                    Err(err) => format!(
+                                        "Vault status error ({}): {err}",
+                                        err.code()
+                                    ),
+                                }
+                            }
+                        }
+                    },
+                };
+                self.send_slash_command_output(&message).await;
+                ok_end_turn(0, None)
+            }
         }
     }
 

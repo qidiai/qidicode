@@ -36,6 +36,7 @@ use cf_pager::app::{
     PairingArgs, PairingCmd, join_early_prefetch, resolve_use_leader,
 };
 use cf_pager::app::{WorkspaceMgmtArgs, WorkspaceMgmtCommand, WorkspaceStartArgs};
+use cf_pager::app::{VaultAddArgs, VaultArgs, VaultCommand};
 use cf_pager::client_identity::PAGER_CLIENT_VERSION;
 use cf_shell::agent::app::{run_headless, run_leader, run_stdio_agent};
 use cf_shell::agent::config::Config as AgentConfig;
@@ -501,6 +502,102 @@ fn env_flag_enabled(value: &str) -> bool {
 fn fetch_remote_settings() -> Option<cf_shell::util::config::RemoteSettings> {
     join_early_prefetch(cf_shell::agent::models::start_early_prefetch(None))
 }
+
+fn vault_from_env_or_exit() -> cf_vault::Vault {
+    cf_vault::Vault::from_qidi_home(cf_dirs::qidi_home())
+}
+
+fn vault_error(err: cf_vault::VaultError) -> anyhow::Error {
+    anyhow::anyhow!("vault error ({}): {}", err.code(), err)
+}
+
+/// `qidi vault <subcommand>` — manage the local encrypted credential vault.
+fn run_vault_command(args: VaultArgs) -> Result<()> {
+    let vault = vault_from_env_or_exit();
+    match args.command {
+        VaultCommand::Add(add) => {
+            let password = if add.password_stdin {
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)?;
+                line.trim_end_matches(&['\r', '\n'][..]).to_string()
+            } else {
+                rpassword::prompt_password("Vault password: ")?
+            };
+            let meta = vault
+                .add_account(cf_vault::AccountInput {
+                    name: add.name,
+                    platform: add.platform,
+                    url: add.url,
+                    username: add.username,
+                    password,
+                    totp_secret: add.totp_secret,
+                    notes: add.notes,
+                })
+                .map_err(vault_error)?;
+            println!("Added account {} (id {})", meta.name, meta.id);
+            Ok(())
+        }
+        VaultCommand::List { json } => {
+            let accounts = vault.list_accounts().map_err(vault_error)?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&accounts).unwrap_or_else(|_| "[]".into())
+                );
+            } else if accounts.is_empty() {
+                println!("No accounts in vault.");
+            } else {
+                for meta in accounts {
+                    println!(
+                        "{}	{}	{}	{}	{}",
+                        meta.name,
+                        meta.username,
+                        meta.platform.unwrap_or_default(),
+                        meta.url.unwrap_or_default(),
+                        if meta.has_totp { "totp" } else { "" }
+                    );
+                }
+            }
+            Ok(())
+        }
+        VaultCommand::Remove { account } => {
+            let removed = vault.remove_account(&account).map_err(vault_error)?;
+            println!("Removed account {removed}");
+            Ok(())
+        }
+        VaultCommand::Totp { account } => {
+            let code = vault.totp_for(&account).map_err(vault_error)?;
+            println!("{code}");
+            Ok(())
+        }
+        VaultCommand::Lock => {
+            vault.lock();
+            println!("Vault locked (lock state is process/session-scoped).");
+            Ok(())
+        }
+        VaultCommand::Status { json } => {
+            let status = vault.status();
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&status).unwrap_or_else(|_| "{}".into())
+                );
+            } else {
+                println!(
+                    "locked={} exists={} file={}",
+                    status.locked, status.exists, status.vault_file
+                );
+            }
+            Ok(())
+        }
+        VaultCommand::Unlock => {
+            vault.unlock_explicit().map_err(vault_error)?;
+            println!("Vault unlocked (decryption verified).");
+            Ok(())
+        }
+    }
+}
+
 async fn run_workspace_mgmt(args: WorkspaceMgmtArgs) -> Result<()> {
     let env_override = workspace_command_env_override();
     let remote_settings = if env_override.is_none() {
@@ -2131,6 +2228,9 @@ async fn async_main() -> Result<()> {
                 init_tracing_simple("cli");
                 let _otel_guard = cf_telemetry::otel_layer::otel_guard();
                 return run_workspace_mgmt(workspace_args).await;
+            }
+            Command::Vault(vault_args) => {
+                return run_vault_command(vault_args);
             }
             Command::Sessions(sessions_args) => {
                 init_tracing_simple("cli");

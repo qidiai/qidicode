@@ -15,6 +15,7 @@ pub mod task_output;
 pub mod browser;
 pub mod think;
 pub mod use_tool;
+pub mod vault;
 pub mod web_search;
 pub use qidi_build::bash::{BashError, BashToolInput};
 pub use qidi_build::{

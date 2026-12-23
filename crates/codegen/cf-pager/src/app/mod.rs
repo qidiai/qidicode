@@ -50,6 +50,7 @@ pub use cli::{
     LeaderTargetArgs, OutputFormat, PagerArgs, PairingArgs, PairingCmd, ServeArgs, WrapArgs,
 };
 pub use cli::{WorkspaceMgmtArgs, WorkspaceMgmtCommand, WorkspaceStartArgs};
+pub use cli::{VaultAddArgs, VaultArgs, VaultCommand};
 use crossterm::cursor::{self, SetCursorStyle};
 use crossterm::event;
 use crossterm::execute;
