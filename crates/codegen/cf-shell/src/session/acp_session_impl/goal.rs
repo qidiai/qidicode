@@ -733,12 +733,32 @@ impl SessionActor {
                         .lock()
                         .record_classifier_stall(&gap_fingerprint);
                 if stalled {
-                    self.auto_pause_for_classifier_stall(&details_path, &pause_summary)
-                        .await;
-                    return UpdateGoalAck::ClassifierStalled {
-                        details_path,
-                        attempt,
-                    };
+                    // Unattended + stay_on_audit_failure: do NOT pause on a
+                    // stall — reset the fingerprint streak and keep running so
+                    // the persisted gaps feed the next round (spec 2026-12-21
+                    // T2 §4). The cap above is untouched and stays a hard stop.
+                    if self.unattended_enabled && self.unattended_stay_on_audit_failure {
+                        self.goal_tracker.lock().reset_classifier_stall();
+                        tracing::info!(
+                            attempt,
+                            max_runs = policy.max_runs,
+                            "goal audit stall ignored in unattended mode; continuing"
+                        );
+                        cf_telemetry::unified_log::info(
+                            "goal.audit.stall_continued",
+                            Some(&self.session_id_string()),
+                            Some(serde_json::json!(
+                                { "attempt" : attempt, "max_runs" : policy.max_runs, }
+                            )),
+                        );
+                    } else {
+                        self.auto_pause_for_classifier_stall(&details_path, &pause_summary)
+                            .await;
+                        return UpdateGoalAck::ClassifierStalled {
+                            details_path,
+                            attempt,
+                        };
+                    }
                 }
                 // Stall-triggered strategist: fire only when neither the cap
                 // nor the stall paused this round (both returned above). The

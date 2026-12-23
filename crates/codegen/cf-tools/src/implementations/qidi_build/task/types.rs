@@ -35,6 +35,8 @@ pub struct SubagentRequest {
     pub prompt: String,
     pub description: String,
     pub subagent_type: String,
+    /// Optional stable name (unique per parent) for id-or-name addressing.
+    pub name: Option<String>,
     pub parent_session_id: String,
     /// Parent turn/prompt ID that launched this subagent.
     ///
@@ -676,6 +678,130 @@ pub struct SubagentDescribeRequest {
     pub respond_to: oneshot::Sender<SubagentDescribeOutcome>,
 }
 
+// Subagent message injection / listing (T4)
+
+/// Request to deliver a steer message to a subagent (running targets get the
+/// text as `SessionCommand::Interject`; finished targets are reported back
+/// as `NotRunning` so the caller can point at `resume_from`).
+#[derive(Educe)]
+#[educe(Debug)]
+pub struct SubagentSendMessageRequest {
+    /// Calling parent session id (scopes id-or-name resolution).
+    pub parent_session_id: String,
+    /// Target subagent id or name.
+    pub subagent_id: String,
+    pub message: String,
+    #[educe(Debug(ignore))]
+    pub respond_to: oneshot::Sender<SubagentMessageOutcome>,
+}
+
+/// Request to list every subagent tracked for `parent_session_id`.
+#[derive(Educe)]
+#[educe(Debug)]
+pub struct SubagentListRequest {
+    pub parent_session_id: String,
+    /// Optional parent session directory for on-disk meta fallback.
+    pub parent_session_dir: Option<String>,
+    #[educe(Debug(ignore))]
+    pub respond_to: oneshot::Sender<SubagentListOutcome>,
+}
+
+/// Model-facing sender name attributed to parent-agent messages (T4).
+pub const SUBAGENT_PARENT_SENDER_NAME: &str = "main";
+
+/// Request to interrupt the current turn of a subagent while keeping its inbox.
+#[derive(Educe)]
+#[educe(Debug)]
+pub struct SubagentInterruptRequest {
+    pub parent_session_id: String,
+    pub subagent_id: String,
+    #[educe(Debug(ignore))]
+    pub respond_to: oneshot::Sender<SubagentInterruptOutcome>,
+}
+
+/// Request to wait for the caller's next inbox event (completion/agent message).
+#[derive(Educe)]
+#[educe(Debug)]
+pub struct SubagentWaitRequest {
+    pub parent_session_id: String,
+    pub timeout_ms: u64,
+    #[educe(Debug(ignore))]
+    pub respond_to: oneshot::Sender<SubagentWaitInputOutcome>,
+}
+
+/// Outcome of an `interrupt_subagent` call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubagentInterruptOutcome {
+    /// Interrupt signal sent to a running target (inbox preserved).
+    Accepted { subagent_id: String },
+    /// Target exists but is not running (idle/initializing/completed): no-op.
+    Noop { subagent_id: String },
+    /// Target not found in the caller's scope.
+    NotFound,
+    /// Coordinator channel unavailable.
+    Unavailable,
+}
+
+/// Outcome of a `wait_agent` call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubagentWaitInputOutcome {
+    /// Inbox sequence advanced while waiting.
+    Input { waited_ms: u64 },
+    /// No inbox event arrived within the timeout.
+    TimedOut { waited_ms: u64 },
+    /// Coordinator channel unavailable.
+    Unavailable,
+}
+
+/// Outcome of a `send_subagent_message` call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubagentMessageOutcome {
+    /// Delivered as steer input to a running subagent's in-flight turn.
+    Delivered {
+        subagent_id: String,
+        status: String,
+        message_id: String,
+    },
+    /// Target exists but cannot take steer input now
+    /// (`completed` / `failed` / `cancelled` / `initializing` / `closed`).
+    NotRunning { subagent_id: String, status: String },
+    /// No subagent with this ID is tracked.
+    NotFound,
+    /// Coordinator channel unavailable.
+    Unavailable,
+    /// Child -> root delivery routed by the coordinator drainer.
+    RouteToRoot {
+        root_session_id: String,
+        sender_name: String,
+        text: String,
+        message_id: String,
+    },
+    /// Sending to self is forbidden (self / cross-tree authorization, Stage 3).
+    SelfSendForbidden { subagent_id: String },
+}
+
+/// One row of `list_subagents`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubagentSummary {
+    pub subagent_id: String,
+    /// Optional stable name (unique per parent).
+    pub name: Option<String>,
+    /// `initializing` | `running` | `completed` | `failed` | `cancelled`.
+    pub status: String,
+    pub description: String,
+    pub subagent_type: String,
+}
+
+/// Result of `list_subagents`: rows + capacity accounting.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SubagentListOutcome {
+    pub subagents: Vec<SubagentSummary>,
+    /// Occupied slots for the calling parent (pending + active).
+    pub running: usize,
+    /// Global coordinator limit.
+    pub limit: usize,
+}
+
 /// Coordinator message enum. Intentionally NOT `#[non_exhaustive]` —
 /// the cross-crate drain loop in `qidi-code` relies on
 /// compile-time exhaustiveness.
@@ -690,6 +816,10 @@ pub enum SubagentEvent {
     MarkUsageNotApplied(SubagentMarkUsageNotAppliedRequest),
     ValidateType(SubagentValidateTypeRequest),
     DescribeType(SubagentDescribeRequest),
+    SendMessage(SubagentSendMessageRequest),
+    ListSubagents(SubagentListRequest),
+    Interrupt(SubagentInterruptRequest),
+    WaitInput(SubagentWaitRequest),
 }
 
 // Resource types

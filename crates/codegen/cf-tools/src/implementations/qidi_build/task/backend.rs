@@ -17,8 +17,11 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::types::{
     SubagentCancelOutcome, SubagentCancelRequest, SubagentCancelTarget, SubagentDescribeOutcome,
-    SubagentDescribeRequest, SubagentEvent, SubagentQueryRequest, SubagentRequest, SubagentResult,
-    SubagentSnapshot, SubagentValidateTypeOutcome, SubagentValidateTypeRequest,
+    SubagentDescribeRequest, SubagentEvent, SubagentInterruptOutcome, SubagentInterruptRequest,
+    SubagentListOutcome, SubagentListRequest, SubagentMessageOutcome, SubagentQueryRequest,
+    SubagentRequest, SubagentResult, SubagentSendMessageRequest, SubagentSnapshot,
+    SubagentValidateTypeOutcome, SubagentValidateTypeRequest, SubagentWaitInputOutcome,
+    SubagentWaitRequest,
 };
 use crate::register_resource;
 use cf_tool_runtime::ToolError;
@@ -78,6 +81,40 @@ pub trait SubagentBackend: Send + Sync + 'static {
         harness_agent_type: Option<&str>,
         parent_session_id: &str,
     ) -> SubagentDescribeOutcome;
+
+    /// Deliver a steer message to a subagent by ID (T4).
+    ///
+    /// Running targets receive the text via `SessionCommand::Interject` on
+    /// their child session handle (injected at the next safe point of the
+    /// in-flight turn); finished targets report `NotRunning` with their
+    /// terminal status so the tool can point at `resume_from`.
+    async fn send_message(
+        &self,
+        parent_session_id: &str,
+        subagent_id: &str,
+        message: &str,
+    ) -> SubagentMessageOutcome;
+
+    /// List every subagent tracked for `parent_session_id` (T4).
+    async fn list_subagents(
+        &self,
+        parent_session_id: &str,
+        parent_session_dir: Option<&str>,
+    ) -> SubagentListOutcome;
+
+    /// Interrupt only the current turn of a running subagent (inbox kept).
+    async fn interrupt(
+        &self,
+        parent_session_id: &str,
+        subagent_id: &str,
+    ) -> SubagentInterruptOutcome;
+
+    /// Wait for the caller's next inbox event (completion / agent message).
+    async fn wait_input(
+        &self,
+        parent_session_id: &str,
+        timeout_ms: u64,
+    ) -> SubagentWaitInputOutcome;
 }
 
 /// Resource wrapper injected into every session's `Resources`.
@@ -222,6 +259,92 @@ impl SubagentBackend for ChannelBackend {
         }
     }
 
+    async fn send_message(
+        &self,
+        parent_session_id: &str,
+        subagent_id: &str,
+        message: &str,
+    ) -> SubagentMessageOutcome {
+        let (respond_to, response_rx) = oneshot::channel();
+        if self
+            .tx
+            .send(SubagentEvent::SendMessage(SubagentSendMessageRequest {
+                parent_session_id: parent_session_id.to_string(),
+                subagent_id: subagent_id.to_string(),
+                message: message.to_string(),
+                respond_to,
+            }))
+            .is_err()
+        {
+            return SubagentMessageOutcome::Unavailable;
+        }
+        response_rx
+            .await
+            .unwrap_or(SubagentMessageOutcome::Unavailable)
+    }
+
+    async fn interrupt(
+        &self,
+        parent_session_id: &str,
+        subagent_id: &str,
+    ) -> SubagentInterruptOutcome {
+        let (respond_to, response_rx) = oneshot::channel();
+        if self
+            .tx
+            .send(SubagentEvent::Interrupt(SubagentInterruptRequest {
+                parent_session_id: parent_session_id.to_string(),
+                subagent_id: subagent_id.to_string(),
+                respond_to,
+            }))
+            .is_err()
+        {
+            return SubagentInterruptOutcome::Unavailable;
+        }
+        response_rx
+            .await
+            .unwrap_or(SubagentInterruptOutcome::Unavailable)
+    }
+
+    async fn wait_input(
+        &self,
+        parent_session_id: &str,
+        timeout_ms: u64,
+    ) -> SubagentWaitInputOutcome {
+        let (respond_to, response_rx) = oneshot::channel();
+        if self
+            .tx
+            .send(SubagentEvent::WaitInput(SubagentWaitRequest {
+                parent_session_id: parent_session_id.to_string(),
+                timeout_ms,
+                respond_to,
+            }))
+            .is_err()
+        {
+            return SubagentWaitInputOutcome::Unavailable;
+        }
+        response_rx.await.unwrap_or(SubagentWaitInputOutcome::Unavailable)
+    }
+
+    async fn list_subagents(
+        &self,
+        parent_session_id: &str,
+        parent_session_dir: Option<&str>,
+    ) -> SubagentListOutcome {
+        let (respond_to, response_rx) = oneshot::channel();
+        if self
+            .tx
+            .send(SubagentEvent::ListSubagents(SubagentListRequest {
+                parent_session_id: parent_session_id.to_string(),
+                parent_session_dir: parent_session_dir.map(str::to_string),
+                respond_to,
+            }))
+            .is_err()
+        {
+            return SubagentListOutcome::default();
+        }
+        response_rx.await.unwrap_or_default()
+    }
+
     async fn describe_subagent_type(
         &self,
         subagent_type: &str,
@@ -338,6 +461,7 @@ mod tests {
 
         let (dummy_tx, _dummy_rx) = oneshot::channel();
         let request = SubagentRequest {
+            name: None,
             id: "test-id".to_string(),
             prompt: "do something".to_string(),
             description: "test".to_string(),
@@ -370,6 +494,7 @@ mod tests {
 
         let (dummy_tx, _dummy_rx) = oneshot::channel();
         let request = SubagentRequest {
+            name: None,
             id: "test-id".to_string(),
             prompt: "do something".to_string(),
             description: "test".to_string(),
@@ -523,6 +648,7 @@ mod tests {
 
         let (dummy_tx, _dummy_rx) = oneshot::channel();
         let request = SubagentRequest {
+            name: None,
             id: "drop-test".to_string(),
             prompt: "test".to_string(),
             description: "test".to_string(),

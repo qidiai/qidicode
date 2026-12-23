@@ -2329,6 +2329,7 @@ mod inline_auto_compact_flow_tests {
             tokio_util::sync::CancellationToken::new(),
         );
         chat_state_handle.record_token_usage(total_tokens);
+        let (goal_control_tx, goal_control_rx) = tokio::sync::mpsc::unbounded_channel();
         SessionActor {
             session_info: SessionInfo {
                 id: acp::SessionId::new("test-auto-compact"),
@@ -2450,6 +2451,8 @@ mod inline_auto_compact_flow_tests {
             goal_blocked_streak: std::sync::atomic::AtomicU32::new(0),
             goal_update_rx: std::cell::RefCell::new(Some(tokio::sync::mpsc::unbounded_channel().1)),
             goal_update_tx: tokio::sync::mpsc::unbounded_channel().0,
+            goal_control_rx: std::cell::RefCell::new(Some(goal_control_rx)),
+            goal_control_tx,
             goal_classifier_enabled: false,
             goal_planner_enabled: false,
             goal_summary_enabled: false,
@@ -2460,6 +2463,9 @@ mod inline_auto_compact_flow_tests {
                 crate::session::goal_classifier::GOAL_CLASSIFIER_MAX_RUNS_DEFAULT,
             goal_strategist_every: 5,
             goal_reverify_after: crate::session::acp_session::GOAL_REVERIFY_AFTER_DEFAULT,
+            unattended_enabled: false,
+            unattended_stay_on_audit_failure: false,
+            goal_auto_enter: crate::agent::config::GoalAutoEnter::Off,
             goal_plan_reconciled: std::sync::atomic::AtomicBool::new(false),
             pending_classifier_completions: parking_lot::Mutex::new(
                 std::collections::VecDeque::new(),

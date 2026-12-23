@@ -789,6 +789,23 @@ mod tests {
         }
     }
     #[test]
+    fn subagent_rendered_prompt_declares_main_delegator_and_agent_message_prefix() {
+        let rendered = render_subagent_template(base_template_ctx());
+        assert!(
+            rendered.contains("delegated by the main agent"),
+            "subagent prompt must state it was delegated by the main agent"
+        );
+        assert!(
+            rendered.contains("Agent main sent a message:"),
+            "subagent prompt must explain agent message framing"
+        );
+        let base = crate::prompt::template::base_template();
+        assert!(
+            !base.contains("delegated by the main agent"),
+            "Primary base template must not carry the subagent delegation identity line"
+        );
+    }
+    #[test]
     fn child_rendered_prompt_includes_memory_section() {
         let rendered = render_subagent_template(base_template_ctx());
         assert!(

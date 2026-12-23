@@ -139,6 +139,12 @@ pub fn canonical_input(input: &ToolInput) -> Option<serde_json::Value> {
         | ToolInput::SchedulerDelete(_)
         | ToolInput::SchedulerList(_)
         | ToolInput::UpdateGoal(_)
+        | ToolInput::CreateGoal(_)
+        | ToolInput::GetGoal(_)
+        | ToolInput::SendSubagentMessage(_)
+        | ToolInput::ListSubagents(_)
+        | ToolInput::InterruptSubagent(_)
+        | ToolInput::WaitAgent(_)
         | ToolInput::Dynamic(_) => return None,
     })
 }

@@ -635,11 +635,45 @@ pub async fn run(
         args.permission_mode_flag.as_deref(),
         remote_permission_mode,
     );
+    // Unattended permission-mode startup warning (spec 2026-12-21 T1 §6):
+    // warn + continue only — NEVER modify the permission mode or any
+    // permission decision here.
+    {
+        let unattended_cfg =
+            cf_shell::agent::config::Config::new_from_toml_cfg(&raw_config).ok();
+        let unattended_enabled = unattended_cfg
+            .as_ref()
+            .map(|c| c.resolve_unattended_enabled().value)
+            .unwrap_or(false);
+        let require_always_approve = unattended_cfg
+            .as_ref()
+            .map(|c| c.resolve_unattended_require_always_approve().value)
+            .unwrap_or(true);
+        let mode = if launch_yolo.yolo {
+            "always-approve"
+        } else if launch_auto {
+            "auto"
+        } else {
+            cf_shell::util::config::resolved_display_permission_mode(
+                raw_config.get("ui"),
+                remote_permission_mode,
+            )
+        };
+        if let Some(warn) = cf_shell::agent::unattended::permission_mode_warning(
+            unattended_enabled,
+            require_always_approve,
+            mode,
+        ) {
+            tracing::warn!("{warn}");
+            crate::unified_log::warn(&warn, None, None);
+        }
+    }
     let connect_flags = crate::acp::ConnectFlags {
         subagents: !args.no_subagents,
         experimental_memory: args.experimental_memory,
         no_memory: args.no_memory,
         disable_web_search: args.disable_web_search,
+        unattended: args.unattended,
         todo_gate: args.todo_gate,
         laziness_debug_log: None,
         storage_mode: args.storage_mode.clone(),

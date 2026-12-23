@@ -3706,10 +3706,29 @@ impl MvpAgent {
         self.push_roster_delta_upserted(&session_info.id);
         if chat_history.is_empty() {
             let _timer = crate::instrumentation_timer!("session.system_prompt_inject");
+            // Unattended rules suffix (spec 2026-12-21 T1 §3): build the
+            // string while briefly borrowing `self.cfg`, then release the
+            // borrow before any await. Disabled → None → prompt unchanged.
+            let unattended_suffix = {
+                let cfg = self.cfg.borrow();
+                if cfg.resolve_unattended_enabled().value {
+                    let log = cfg.resolve_unattended_decisions_log();
+                    let log_path = std::path::Path::new(&log);
+                    let abs = if log_path.is_absolute() {
+                        log_path.to_path_buf()
+                    } else {
+                        std::path::PathBuf::from(&session_info.cwd).join(log_path)
+                    };
+                    Some(crate::agent::unattended::unattended_system_prompt_suffix(&abs))
+                } else {
+                    None
+                }
+            };
             let system_prompt = build_spawn_system_prompt(
                 session_meta,
                 init_meta,
                 &agent_system_prompt,
+                unattended_suffix.as_deref(),
             );
             tracing::debug!(session_id = % session_info.id.0, "built system prompt");
             let _ = handle

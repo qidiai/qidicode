@@ -107,6 +107,7 @@ async fn persist_ack_waits_for_disk_flush_before_success() {
                 chat_event_tx,
                 tokio_util::sync::CancellationToken::new(),
             );
+            let (goal_control_tx, goal_control_rx) = tokio::sync::mpsc::unbounded_channel();
             let actor = Arc::new(SessionActor {
                 session_info,
                 cost_aggregator: std::sync::Arc::new(
@@ -234,6 +235,8 @@ async fn persist_ack_waits_for_disk_flush_before_success() {
                     tokio::sync::mpsc::unbounded_channel().1,
                 )),
                 goal_update_tx: tokio::sync::mpsc::unbounded_channel().0,
+                goal_control_rx: std::cell::RefCell::new(Some(goal_control_rx)),
+                goal_control_tx,
                 goal_classifier_enabled: false,
                 goal_planner_enabled: false,
                 goal_summary_enabled: false,
@@ -244,6 +247,9 @@ async fn persist_ack_waits_for_disk_flush_before_success() {
                     crate::session::goal_classifier::GOAL_CLASSIFIER_MAX_RUNS_DEFAULT,
                 goal_strategist_every: 5,
                 goal_reverify_after: crate::session::acp_session::GOAL_REVERIFY_AFTER_DEFAULT,
+                unattended_enabled: false,
+                unattended_stay_on_audit_failure: false,
+                goal_auto_enter: crate::agent::config::GoalAutoEnter::Off,
                 goal_plan_reconciled: std::sync::atomic::AtomicBool::new(false),
                 pending_classifier_completions: parking_lot::Mutex::new(VecDeque::new()),
                 goal_classifier_in_flight: std::sync::atomic::AtomicBool::new(false),
@@ -569,6 +575,7 @@ async fn first_turn_memory_injection_disabled_does_not_persist_to_chat_history()
                 auth_credentials: None,
             };
             let (event_tx, _event_rx) = tokio::sync::mpsc::unbounded_channel::<SessionEvent>();
+            let (goal_control_tx, goal_control_rx) = tokio::sync::mpsc::unbounded_channel();
             let actor = Arc::new(SessionActor {
                 session_info: session_info.clone(),
                 cost_aggregator: std::sync::Arc::new(
@@ -699,6 +706,8 @@ async fn first_turn_memory_injection_disabled_does_not_persist_to_chat_history()
                     tokio::sync::mpsc::unbounded_channel().1,
                 )),
                 goal_update_tx: tokio::sync::mpsc::unbounded_channel().0,
+                goal_control_rx: std::cell::RefCell::new(Some(goal_control_rx)),
+                goal_control_tx,
                 goal_classifier_enabled: false,
                 goal_planner_enabled: false,
                 goal_summary_enabled: false,
@@ -709,6 +718,9 @@ async fn first_turn_memory_injection_disabled_does_not_persist_to_chat_history()
                     crate::session::goal_classifier::GOAL_CLASSIFIER_MAX_RUNS_DEFAULT,
                 goal_strategist_every: 5,
                 goal_reverify_after: crate::session::acp_session::GOAL_REVERIFY_AFTER_DEFAULT,
+                unattended_enabled: false,
+                unattended_stay_on_audit_failure: false,
+                goal_auto_enter: crate::agent::config::GoalAutoEnter::Off,
                 goal_plan_reconciled: std::sync::atomic::AtomicBool::new(false),
                 pending_classifier_completions: parking_lot::Mutex::new(VecDeque::new()),
                 goal_classifier_in_flight: std::sync::atomic::AtomicBool::new(false),
@@ -845,6 +857,7 @@ async fn cancel_running_task_teardown_clears_running_and_pending_work() {
                     ),
                 )
                 .await;
+            let (goal_control_tx, goal_control_rx) = tokio::sync::mpsc::unbounded_channel();
             let actor = SessionActor {
                 session_info: SessionInfo {
                     id: acp::SessionId::new("test-cancel"),
@@ -986,24 +999,28 @@ async fn cancel_running_task_teardown_clears_running_and_pending_work() {
                     Some(tokio::sync::mpsc::unbounded_channel().1),
                 ),
                 goal_update_tx: tokio::sync::mpsc::unbounded_channel().0,
+                goal_control_rx: std::cell::RefCell::new(Some(goal_control_rx)),
+                goal_control_tx,
                 goal_classifier_enabled: false,
                 goal_planner_enabled: false,
                 goal_summary_enabled: false,
                 goal_verifier_skeptic_count: 1,
                 goal_role_models: Default::default(),
                 goal_use_current_model_only: false,
-                goal_classifier_max_runs: crate::session::goal_classifier::GOAL_CLASSIFIER_MAX_RUNS_DEFAULT,
+                goal_classifier_max_runs:
+                    crate::session::goal_classifier::GOAL_CLASSIFIER_MAX_RUNS_DEFAULT,
                 goal_strategist_every: 5,
                 goal_reverify_after: crate::session::acp_session::GOAL_REVERIFY_AFTER_DEFAULT,
+                unattended_enabled: false,
+                unattended_stay_on_audit_failure: false,
+                goal_auto_enter: crate::agent::config::GoalAutoEnter::Off,
                 goal_plan_reconciled: std::sync::atomic::AtomicBool::new(false),
                 pending_classifier_completions: parking_lot::Mutex::new(VecDeque::new()),
                 goal_classifier_in_flight: std::sync::atomic::AtomicBool::new(false),
                 managed_mcp_handle: Default::default(),
                 managed_mcp_expires_at: std::sync::Mutex::new(None),
                 initial_client_mcp_servers: vec![],
-                tool_metadata_snapshot: Arc::new(
-                    std::sync::Mutex::new(Default::default()),
-                ),
+                tool_metadata_snapshot: Arc::new(std::sync::Mutex::new(Default::default())),
                 mcp_announced_servers: Mutex::new(HashMap::new()),
                 mcp_reminder_mode: McpReminderMode::Delta,
                 mcp_reminder_dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -1897,6 +1914,7 @@ async fn cancel_propagates_to_sampler_handle_so_no_further_emission() {
                     ),
                 )
                 .await;
+            let (goal_control_tx, goal_control_rx) = tokio::sync::mpsc::unbounded_channel();
             let actor = SessionActor {
                 session_info: SessionInfo {
                     id: acp::SessionId::new("test-cancel-sampler"),
@@ -2038,24 +2056,28 @@ async fn cancel_propagates_to_sampler_handle_so_no_further_emission() {
                     Some(tokio::sync::mpsc::unbounded_channel().1),
                 ),
                 goal_update_tx: tokio::sync::mpsc::unbounded_channel().0,
+                goal_control_rx: std::cell::RefCell::new(Some(goal_control_rx)),
+                goal_control_tx,
                 goal_classifier_enabled: false,
                 goal_planner_enabled: false,
                 goal_summary_enabled: false,
                 goal_verifier_skeptic_count: 1,
                 goal_role_models: Default::default(),
                 goal_use_current_model_only: false,
-                goal_classifier_max_runs: crate::session::goal_classifier::GOAL_CLASSIFIER_MAX_RUNS_DEFAULT,
+                goal_classifier_max_runs:
+                    crate::session::goal_classifier::GOAL_CLASSIFIER_MAX_RUNS_DEFAULT,
                 goal_strategist_every: 5,
                 goal_reverify_after: crate::session::acp_session::GOAL_REVERIFY_AFTER_DEFAULT,
+                unattended_enabled: false,
+                unattended_stay_on_audit_failure: false,
+                goal_auto_enter: crate::agent::config::GoalAutoEnter::Off,
                 goal_plan_reconciled: std::sync::atomic::AtomicBool::new(false),
                 pending_classifier_completions: parking_lot::Mutex::new(VecDeque::new()),
                 goal_classifier_in_flight: std::sync::atomic::AtomicBool::new(false),
                 managed_mcp_handle: Default::default(),
                 managed_mcp_expires_at: std::sync::Mutex::new(None),
                 initial_client_mcp_servers: vec![],
-                tool_metadata_snapshot: Arc::new(
-                    std::sync::Mutex::new(Default::default()),
-                ),
+                tool_metadata_snapshot: Arc::new(std::sync::Mutex::new(Default::default())),
                 mcp_announced_servers: Mutex::new(HashMap::new()),
                 mcp_reminder_mode: McpReminderMode::Delta,
                 mcp_reminder_dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),

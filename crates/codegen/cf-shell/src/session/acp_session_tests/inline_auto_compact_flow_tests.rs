@@ -2,10 +2,10 @@ use super::support::*;
 use super::*;
 use crate::terminal::AsyncTerminalRunner;
 use crate::terminal::runner::{TerminalError, TerminalRunRequest, TerminalRunResult};
-use tokio::sync::mpsc;
 use cf_paths::AbsPathBuf;
 use cf_workspace::file_system::MockFs;
 use cf_workspace::permission::PermissionHandle;
+use tokio::sync::mpsc;
 #[derive(Debug)]
 struct DummyTerminal;
 #[async_trait::async_trait]
@@ -186,6 +186,8 @@ async fn create_test_actor(
         goal_blocked_streak: std::sync::atomic::AtomicU32::new(0),
         goal_update_rx: std::cell::RefCell::new(Some(tokio::sync::mpsc::unbounded_channel().1)),
         goal_update_tx: tokio::sync::mpsc::unbounded_channel().0,
+        goal_control_rx: std::cell::RefCell::new(Some(tokio::sync::mpsc::unbounded_channel().1)),
+        goal_control_tx: tokio::sync::mpsc::unbounded_channel().0,
         goal_classifier_enabled: false,
         goal_planner_enabled: false,
         goal_summary_enabled: false,
@@ -195,6 +197,9 @@ async fn create_test_actor(
         goal_classifier_max_runs: crate::session::goal_classifier::GOAL_CLASSIFIER_MAX_RUNS_DEFAULT,
         goal_strategist_every: 5,
         goal_reverify_after: crate::session::acp_session::GOAL_REVERIFY_AFTER_DEFAULT,
+        unattended_enabled: false,
+        unattended_stay_on_audit_failure: false,
+        goal_auto_enter: crate::agent::config::GoalAutoEnter::Off,
         goal_plan_reconciled: std::sync::atomic::AtomicBool::new(false),
         pending_classifier_completions: parking_lot::Mutex::new(VecDeque::new()),
         goal_classifier_in_flight: std::sync::atomic::AtomicBool::new(false),
@@ -672,6 +677,8 @@ async fn create_test_actor_with_memory(
         goal_blocked_streak: std::sync::atomic::AtomicU32::new(0),
         goal_update_rx: std::cell::RefCell::new(Some(tokio::sync::mpsc::unbounded_channel().1)),
         goal_update_tx: tokio::sync::mpsc::unbounded_channel().0,
+        goal_control_rx: std::cell::RefCell::new(Some(tokio::sync::mpsc::unbounded_channel().1)),
+        goal_control_tx: tokio::sync::mpsc::unbounded_channel().0,
         goal_classifier_enabled: false,
         goal_planner_enabled: false,
         goal_summary_enabled: false,
@@ -681,6 +688,9 @@ async fn create_test_actor_with_memory(
         goal_classifier_max_runs: crate::session::goal_classifier::GOAL_CLASSIFIER_MAX_RUNS_DEFAULT,
         goal_strategist_every: 5,
         goal_reverify_after: crate::session::acp_session::GOAL_REVERIFY_AFTER_DEFAULT,
+        unattended_enabled: false,
+        unattended_stay_on_audit_failure: false,
+        goal_auto_enter: crate::agent::config::GoalAutoEnter::Off,
         goal_plan_reconciled: std::sync::atomic::AtomicBool::new(false),
         pending_classifier_completions: parking_lot::Mutex::new(VecDeque::new()),
         goal_classifier_in_flight: std::sync::atomic::AtomicBool::new(false),
@@ -1250,9 +1260,7 @@ async fn test_e2e_idle_resume_refreshes_model_metadata() {
             let (gateway_tx, _) = mpsc::unbounded_channel::<cf_acp_lib::AcpClientMessage>();
             let (persistence_tx, _) = mpsc::unbounded_channel::<PersistenceMsg>();
             let cwd = cf_paths::AbsPathBuf::new(std::env::temp_dir()).unwrap();
-            let fs = Arc::new(cf_workspace::file_system::MockFs::new(
-                cwd.to_path_buf(),
-            ));
+            let fs = Arc::new(cf_workspace::file_system::MockFs::new(cwd.to_path_buf()));
             let terminal = Arc::new(DummyTerminal {});
             let (hunk_tx, _) = tokio::sync::mpsc::unbounded_channel();
             let hunk_tracker_handle = cf_hunk_tracker::HunkTrackerActor::spawn(
@@ -1438,6 +1446,8 @@ async fn test_e2e_idle_resume_refreshes_model_metadata() {
                     tokio::sync::mpsc::unbounded_channel().1,
                 )),
                 goal_update_tx: tokio::sync::mpsc::unbounded_channel().0,
+                goal_control_rx: std::cell::RefCell::new(Some(tokio::sync::mpsc::unbounded_channel().1)),
+                goal_control_tx: tokio::sync::mpsc::unbounded_channel().0,
                 goal_classifier_enabled: false,
                 goal_planner_enabled: false,
                 goal_summary_enabled: false,
@@ -1448,6 +1458,9 @@ async fn test_e2e_idle_resume_refreshes_model_metadata() {
                     crate::session::goal_classifier::GOAL_CLASSIFIER_MAX_RUNS_DEFAULT,
                 goal_strategist_every: 5,
                 goal_reverify_after: crate::session::acp_session::GOAL_REVERIFY_AFTER_DEFAULT,
+                unattended_enabled: false,
+                unattended_stay_on_audit_failure: false,
+                goal_auto_enter: crate::agent::config::GoalAutoEnter::Off,
                 goal_plan_reconciled: std::sync::atomic::AtomicBool::new(false),
                 pending_classifier_completions: parking_lot::Mutex::new(VecDeque::new()),
                 goal_classifier_in_flight: std::sync::atomic::AtomicBool::new(false),

@@ -29,6 +29,18 @@ use cf_tool_types::{SubagentCompletedOutput, SubagentIsolationMode, TaskToolInpu
 /// Maximum nesting depth for subagents. A top-level session is depth 0;
 /// the first subagent is depth 1. Subagents cannot spawn further subagents.
 pub const MAX_SUBAGENT_DEPTH: u32 = 1;
+/// Env override for configurable subagent nesting depth (1..=4; default 1).
+pub const MAX_SUBAGENT_DEPTH_ENV: &str = "QIDI_MAX_SUBAGENT_DEPTH";
+
+/// Effective subagent depth limit (Stage 3: configurable, default unchanged).
+pub fn parse_max_subagent_depth(raw: Option<&str>) -> u32 {
+    raw.and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|n| (1..=4).contains(n))
+        .unwrap_or(MAX_SUBAGENT_DEPTH)
+}
+pub fn max_subagent_depth() -> u32 {
+    parse_max_subagent_depth(std::env::var(MAX_SUBAGENT_DEPTH_ENV).ok().as_deref())
+}
 
 // ───────────────────────────────────────────────────────────────────────────
 // Tool implementation
@@ -154,9 +166,10 @@ impl cf_tool_runtime::Tool for TaskTool {
             )
         };
 
-        if depth >= MAX_SUBAGENT_DEPTH {
+        let max_depth = max_subagent_depth();
+        if depth >= max_depth {
             return Err(cf_tool_runtime::ToolError::invalid_arguments(format!(
-                "Subagent depth limit exceeded (current depth: {depth}, max: {MAX_SUBAGENT_DEPTH}). \
+                "Subagent depth limit exceeded (current depth: {depth}, max: {max_depth}). \
                  Cannot spawn further nested subagents."
             )));
         }
@@ -291,6 +304,7 @@ impl cf_tool_runtime::Tool for TaskTool {
         let (result_tx, _) = tokio::sync::oneshot::channel();
 
         let request = SubagentRequest {
+            name: None,
             id: id.clone(),
             prompt: input.prompt.clone(),
             description: input.description.clone(),
@@ -314,7 +328,7 @@ impl cf_tool_runtime::Tool for TaskTool {
             run_in_background: input.run_in_background,
             // Model-spawned subagents must still appear in the idle reminder.
             surface_completion: true,
-            fork_context: false,
+            fork_context: input.fork_context.unwrap_or(false),
             result_tx,
         };
 
@@ -506,6 +520,8 @@ mod tests {
             &tool,
             test_ctx(resources.into_shared()),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "test task".into(),
                 prompt: "do something".into(),
                 subagent_type: "general-purpose".into(),
@@ -538,6 +554,8 @@ mod tests {
             &TaskTool,
             test_ctx(resources.into_shared()),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "nested spawn".into(),
                 prompt: "should be rejected".into(),
                 subagent_type: "explore".into(),
@@ -569,6 +587,8 @@ mod tests {
             &tool,
             test_ctx(resources.into_shared()),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "test task".into(),
                 prompt: "do something".into(),
                 subagent_type: "general-purpose".into(),
@@ -628,6 +648,8 @@ mod tests {
             &tool,
             test_ctx(shared),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "Find auth middleware".into(),
                 prompt: "Search for authentication middleware files".into(),
                 subagent_type: "explore".into(),
@@ -685,6 +707,8 @@ mod tests {
             &tool,
             test_ctx(shared),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "test task".into(),
                 prompt: "do something".into(),
                 subagent_type: "general-purpose".into(),
@@ -728,6 +752,8 @@ mod tests {
             &tool,
             test_ctx(shared),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "test task".into(),
                 prompt: "do something".into(),
                 subagent_type: "general-purpose".into(),
@@ -812,6 +838,8 @@ mod tests {
 
     fn task_input(subagent_type: &str, background: bool) -> TaskToolInput {
         TaskToolInput {
+            name: None,
+            fork_context: None,
             description: "test".into(),
             prompt: "do it".into(),
             subagent_type: subagent_type.into(),
@@ -1186,6 +1214,8 @@ mod tests {
     #[test]
     fn task_input_roundtrips_through_json() {
         let input = TaskToolInput {
+            name: None,
+            fork_context: None,
             description: "find bugs".into(),
             prompt: "search for bugs".into(),
             subagent_type: "explore".into(),
@@ -1446,16 +1476,19 @@ mod tests {
     // ── resume_from tests ────────────────────────────────────────────
 
     #[test]
-    fn task_tool_input_has_no_fork_context_field() {
-        let _: TaskToolInput =
+    fn task_tool_input_exposes_fork_context_field() {
+        let parsed: TaskToolInput =
             serde_json::from_str(r#"{"description": "d", "prompt": "p", "fork_context": true}"#)
                 .unwrap();
+        assert_eq!(parsed.fork_context, Some(true));
         let schema_json = serde_json::to_string(&schemars::schema_for!(TaskToolInput)).unwrap();
         assert!(
-            !schema_json.contains("fork_context"),
-            "TaskToolInput JSON schema must not expose fork_context"
+            schema_json.contains("fork_context"),
+            "TaskToolInput JSON schema must expose fork_context (Stage 4)"
         );
         let serialized = serde_json::to_string(&TaskToolInput {
+            name: None,
+            fork_context: None,
             description: "d".into(),
             prompt: "p".into(),
             subagent_type: "general-purpose".into(),
@@ -1470,7 +1503,7 @@ mod tests {
         .unwrap();
         assert!(
             !serialized.contains("fork_context"),
-            "TaskToolInput serialization must not include fork_context"
+            "default serialization omits fork_context (None)"
         );
     }
 
@@ -1506,6 +1539,8 @@ mod tests {
             &TaskTool,
             test_ctx(shared),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "d".into(),
                 prompt: "p".into(),
                 subagent_type: "general-purpose".into(),
@@ -1542,6 +1577,8 @@ mod tests {
     #[test]
     fn resume_from_not_serialized_when_none() {
         let input = TaskToolInput {
+            name: None,
+            fork_context: None,
             description: "d".into(),
             prompt: "p".into(),
             subagent_type: "general-purpose".into(),
@@ -1589,6 +1626,8 @@ mod tests {
             &TaskTool,
             test_ctx(shared),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "resume".into(),
                 prompt: "continue".into(),
                 subagent_type: "general-purpose".into(),
@@ -1656,6 +1695,8 @@ mod tests {
                 &TaskTool,
                 test_ctx(shared),
                 TaskToolInput {
+                    name: None,
+                    fork_context: None,
                     description: "test sentinel".into(),
                     prompt: "work".into(),
                     subagent_type: "general-purpose".into(),
@@ -1702,6 +1743,8 @@ mod tests {
     #[test]
     fn cwd_not_serialized_when_none() {
         let input = TaskToolInput {
+            name: None,
+            fork_context: None,
             description: "d".into(),
             prompt: "p".into(),
             subagent_type: "general-purpose".into(),
@@ -1730,6 +1773,8 @@ mod tests {
             &TaskTool,
             test_ctx(resources.into_shared()),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "test cwd conflict".into(),
                 prompt: "work".into(),
                 subagent_type: "general-purpose".into(),
@@ -1785,6 +1830,8 @@ mod tests {
             &TaskTool,
             test_ctx(shared),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "test empty cwd".into(),
                 prompt: "work".into(),
                 subagent_type: "general-purpose".into(),
@@ -1836,6 +1883,8 @@ mod tests {
             &TaskTool,
             test_ctx(shared),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "test null cwd".into(),
                 prompt: "work".into(),
                 subagent_type: "general-purpose".into(),
@@ -1887,6 +1936,8 @@ mod tests {
             &TaskTool,
             test_ctx(shared),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "test whitespace cwd".into(),
                 prompt: "work".into(),
                 subagent_type: "general-purpose".into(),
@@ -1941,6 +1992,8 @@ mod tests {
             &TaskTool,
             test_ctx(shared),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "test nonexistent cwd".into(),
                 prompt: "work".into(),
                 subagent_type: "general-purpose".into(),
@@ -1975,6 +2028,8 @@ mod tests {
             &TaskTool,
             test_ctx(resources.into_shared()),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "test nonexistent cwd no worktree".into(),
                 prompt: "work".into(),
                 subagent_type: "general-purpose".into(),
@@ -2031,6 +2086,8 @@ mod tests {
                 &TaskTool,
                 test_ctx(shared.clone()),
                 TaskToolInput {
+                    name: None,
+                    fork_context: None,
                     description: "test sentinel cwd".into(),
                     prompt: "work".into(),
                     subagent_type: "general-purpose".into(),
@@ -2085,6 +2142,8 @@ mod tests {
             &TaskTool,
             test_ctx(shared),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "cwd test".into(),
                 prompt: "work".into(),
                 subagent_type: "general-purpose".into(),
@@ -2143,6 +2202,8 @@ mod tests {
             &TaskTool,
             test_ctx(shared),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "stray quote cwd".into(),
                 prompt: "work".into(),
                 subagent_type: "general-purpose".into(),
@@ -2196,6 +2257,8 @@ mod tests {
             &TaskTool,
             test_ctx(shared),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "cwd with none".into(),
                 prompt: "work".into(),
                 subagent_type: "general-purpose".into(),
@@ -2245,6 +2308,8 @@ mod tests {
             &TaskTool,
             test_ctx(shared),
             TaskToolInput {
+                name: None,
+                fork_context: None,
                 description: "cwd + resume".into(),
                 prompt: "work".into(),
                 subagent_type: "general-purpose".into(),
@@ -2593,5 +2658,63 @@ mod tests {
             ToolOutput::SubagentCompleted(sub) => assert!(sub.output.contains("resumed")),
             other => panic!("Expected SubagentCompleted, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn max_subagent_depth_parser_default_and_bounds() {
+        assert_eq!(super::parse_max_subagent_depth(None), 1);
+        assert_eq!(super::parse_max_subagent_depth(Some("2")), 2);
+        assert_eq!(super::parse_max_subagent_depth(Some(" 4 ")), 4);
+        assert_eq!(super::parse_max_subagent_depth(Some("0")), 1);
+        assert_eq!(super::parse_max_subagent_depth(Some("9")), 1);
+        assert_eq!(super::parse_max_subagent_depth(Some("abc")), 1);
+    }
+
+    #[tokio::test]
+    async fn model_task_spawn_propagates_fork_context_true() {
+        let (backend, mut rx) = make_backend();
+        let mut resources = Resources::new();
+        resources.insert(backend);
+        resources.insert(SubagentDepthCounter(0));
+        resources.insert(SessionIdResource("parent".to_string()));
+        resources.insert(CurrentPromptIdResource("prompt-fork".to_string()));
+        let shared = resources.into_shared();
+        let handle = tokio::spawn(async move {
+            let request = unwrap_spawn(rx.recv().await.unwrap());
+            assert!(
+                request.fork_context,
+                "fork_context:true must be forwarded to SubagentRequest"
+            );
+            request
+                .result_tx
+                .send(SubagentResult {
+                    success: true,
+                    output: "ok".into(),
+                    subagent_id: request.id.clone(),
+                    child_session_id: request.id.clone(),
+                    ..Default::default()
+                })
+                .unwrap();
+        });
+        let _ = cf_tool_runtime::Tool::run(
+            &TaskTool,
+            test_ctx(shared),
+            TaskToolInput {
+                name: None,
+                fork_context: Some(true),
+                description: "d".into(),
+                prompt: "p".into(),
+                subagent_type: "general-purpose".into(),
+                run_in_background: false,
+                capability_mode: None,
+                isolation: None,
+                resume_from: None,
+                cwd: None,
+                model: None,
+                task_id: None,
+            },
+        )
+        .await;
+        handle.await.unwrap();
     }
 }

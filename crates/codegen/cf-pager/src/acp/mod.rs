@@ -104,6 +104,11 @@ pub struct ConnectFlags {
     pub experimental_memory: bool,
     pub no_memory: bool,
     pub disable_web_search: bool,
+    /// CLI `--unattended` (spec 2026-12-21 T1 §5). The primary propagation is
+    /// the startup env stamp (`stamp_unattended_env`); this flag additionally
+    /// sets `agent_config.unattended.enabled` as an in-memory double insurance
+    /// (test-only coverage path).
+    pub unattended: bool,
     /// Session-scoped `--todo-gate` override. Forces
     /// `ReminderPolicy.todo_gate.enabled = true` for this session.
     pub todo_gate: bool,
@@ -185,6 +190,13 @@ pub async fn connect(cancel: &CancellationToken, flags: ConnectFlags) -> Result<
     // Permission mode seeds for every session this agent creates (CLI / config).
     agent_config.default_yolo_mode = flags.default_yolo_mode;
     agent_config.default_auto_mode = flags.default_auto_mode && !flags.default_yolo_mode;
+
+    // `--unattended` in-memory double insurance (spec 2026-12-21 T1 §5). The
+    // authoritative propagation is the startup env stamp; this also covers
+    // in-process callers that build `ConnectFlags` directly in tests.
+    if flags.unattended {
+        apply_unattended_seed(&mut agent_config);
+    }
 
     if let Some(effort) = flags.reasoning_effort_override {
         agent_config.reasoning_effort_override = Some(effort);
@@ -404,6 +416,9 @@ fn unsupported_leader_flags(flags: &ConnectFlags) -> Vec<&'static str> {
     if flags.disable_web_search {
         out.push("--disable-web-search");
     }
+    if flags.unattended {
+        out.push("--unattended");
+    }
     if flags.storage_mode.is_some() {
         out.push("--storage-mode");
     }
@@ -420,6 +435,13 @@ fn unsupported_leader_flags(flags: &ConnectFlags) -> Vec<&'static str> {
         out.push("--disallowed-tools");
     }
     out
+}
+
+/// Seed the in-memory unattended gate from CLI `--unattended` (spec
+/// 2026-12-21 T1 §5 double insurance). Pure so it is unit-testable without
+/// spawning an agent.
+fn apply_unattended_seed(agent_config: &mut AgentConfig) {
+    agent_config.unattended.enabled = Some(true);
 }
 
 /// Thread the CLI `--tools`/`--disallowed-tools` flags into
@@ -1020,15 +1042,35 @@ mod tests {
             disable_web_search: true,
             storage_mode: Some("writeback".into()),
             subagents: true,
+            unattended: true,
             ..Default::default()
         };
         let detected = unsupported_leader_flags(&flags);
-        assert_eq!(detected.len(), 5);
+        assert_eq!(detected.len(), 6);
         assert!(detected.contains(&"--experimental-memory"));
         assert!(detected.contains(&"--no-memory"));
         assert!(detected.contains(&"--disable-web-search"));
         assert!(detected.contains(&"--storage-mode"));
         assert!(detected.contains(&"--subagents"));
+        assert!(
+            detected.contains(&"--unattended"),
+            "leader mode must warn about --unattended: {detected:?}"
+        );
+    }
+
+    #[test]
+    fn connect_flags_default_unattended_false() {
+        assert!(!ConnectFlags::default().unattended);
+    }
+
+    #[test]
+    fn apply_unattended_seed_sets_enabled_true() {
+        let mut cfg = AgentConfig::default();
+        assert_eq!(cfg.unattended.enabled, None);
+        apply_unattended_seed(&mut cfg);
+        assert_eq!(cfg.unattended.enabled, Some(true));
+        // The seeded config must resolve unattended as enabled.
+        assert!(cfg.resolve_unattended_enabled().value);
     }
 
     #[test]

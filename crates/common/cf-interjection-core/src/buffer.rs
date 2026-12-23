@@ -1,7 +1,20 @@
 use serde::{Deserialize, Serialize};
 
 use crate::events::EventQueue;
-use crate::format::format_interjection;
+use crate::format::{format_agent_message, format_interjection};
+
+/// Who authored a buffered interjection. Distinct axis from
+/// `cf-file-utils::InterjectionSource` (`Direct`/`Queue`), which classifies
+/// *how* a human interjection entered the session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PendingInterjectionSource {
+    /// Human mid-turn interjection / queued-prompt send-now.
+    #[default]
+    User,
+    /// Another agent (e.g. the parent agent steering a subagent).
+    AgentMessage { sender_name: String },
+}
 
 /// A buffered mid-turn interjection awaiting the next safe drain point.
 /// `Attachment` is host-defined (inline images, asset IDs); core never reads it.
@@ -9,6 +22,8 @@ use crate::format::format_interjection;
 pub struct PendingInterjection<Attachment> {
     pub text: String,
     pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub source: PendingInterjectionSource,
 }
 
 /// A drained entry, wrapped and ready to emit as a synthetic user message.
@@ -34,9 +49,18 @@ pub fn drain_formatted<Attachment>(
     buffer
         .drain_all()
         .into_iter()
-        .map(|entry| FormattedInterjection {
-            text: format_interjection(sanitize_text(entry.text)),
-            attachments: entry.attachments,
+        .map(|entry| {
+            let sanitized = sanitize_text(entry.text);
+            let text = match entry.source {
+                PendingInterjectionSource::User => format_interjection(sanitized),
+                PendingInterjectionSource::AgentMessage { sender_name } => {
+                    format_agent_message(&sender_name, sanitized)
+                }
+            };
+            FormattedInterjection {
+                text,
+                attachments: entry.attachments,
+            }
         })
         .collect()
 }
@@ -51,10 +75,12 @@ mod tests {
         buf.push(PendingInterjection {
             text: "look at [SECRET] one".into(),
             attachments: vec![],
+            source: PendingInterjectionSource::User,
         });
         buf.push(PendingInterjection {
             text: "two".into(),
             attachments: vec![],
+            source: PendingInterjectionSource::User,
         });
 
         let out = drain_formatted(&buf, |t| t.replace("[SECRET] ", ""));
@@ -71,5 +97,26 @@ mod tests {
                 .text
                 .starts_with("The user sent a message while you were working:")
         );
+    }
+
+    #[test]
+    fn drain_formatted_frames_agent_message_with_sender() {
+        let buf: InterjectionBuffer<()> = InterjectionBuffer::new();
+        buf.push(PendingInterjection {
+            text: "请补测试".into(),
+            attachments: vec![],
+            source: PendingInterjectionSource::AgentMessage {
+                sender_name: "main".into(),
+            },
+        });
+        let out = drain_formatted(&buf, std::convert::identity);
+        assert_eq!(out.len(), 1);
+        assert!(
+            out[0].text.starts_with("Agent main sent a message:\n"),
+            "got: {}",
+            out[0].text
+        );
+        assert!(!out[0].text.contains("The user sent a message"));
+        assert!(out[0].text.contains("请补测试"));
     }
 }

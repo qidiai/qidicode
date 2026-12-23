@@ -128,7 +128,9 @@ enum UserEchoMode {
     PersistOnly,
 }
 fn user_echo_mode(prompt_id: &str) -> UserEchoMode {
-    if prompt_id.starts_with(super::interjection::INTERJECT_FALLBACK_PROMPT_PREFIX) {
+    if prompt_id.starts_with(super::interjection::INTERJECT_FALLBACK_PROMPT_PREFIX)
+        || prompt_id.starts_with(super::interjection::AGENT_MESSAGE_FALLBACK_PROMPT_PREFIX)
+    {
         return UserEchoMode::PersistOnly;
     }
     match super::super::PromptOrigin::from_prompt_id(prompt_id) {
@@ -296,7 +298,12 @@ impl SessionActor {
             availability,
             skill_rewrite,
         ) {
-            Ok(blocks) => blocks,
+            Ok(blocks) => {
+                let blocks = self
+                    .maybe_auto_enter_goal_from_prompt(prompt_id, blocks)
+                    .await;
+                blocks
+            }
             Err(SlashCommandOutcome::Builtin(action)) => {
                 let text_block =
                     |text: String| acp::ContentBlock::Text(acp::TextContent::new(text));
@@ -564,6 +571,18 @@ impl SessionActor {
         } else {
             (query, Vec::new())
         };
+        let query = if !verbatim
+            && super::super::PromptOrigin::from_prompt_id(prompt_id)
+                == super::super::PromptOrigin::User
+        {
+            crate::session::session_reference::expand_references(
+                &query,
+                self.session_info.id.0.as_ref(),
+                std::path::Path::new(&self.session_info.cwd),
+            )
+        } else {
+            query
+        };
         let assembled = crate::session::prompt_parser::ParsedPrompt::assemble_parts_with_skills(
             &context,
             &query,
@@ -694,7 +713,10 @@ impl SessionActor {
                 super::super::PromptOrigin::SchedulerFired => {
                     ConversationItem::scheduler_fired(user_message)
                 }
-                super::super::PromptOrigin::PlanResume => ConversationItem::user(user_message),
+                super::super::PromptOrigin::PlanResume
+                | super::super::PromptOrigin::AgentMessage => {
+                    ConversationItem::user(user_message)
+                }
                 super::super::PromptOrigin::User => {
                     let mut item = ConversationItem::user(user_message);
                     if let Some(interrupt) = self
@@ -2498,6 +2520,15 @@ mod user_echo_broadcast_tests {
     fn interject_fallback_turn_is_persist_only() {
         assert_eq!(
             user_echo_mode("interject-fallback-019e24b7"),
+            UserEchoMode::PersistOnly
+        );
+    }
+    /// T4: agent-message fallback turns are persist-only too (never broadcast
+    /// a live human-style echo for an agent-authored message).
+    #[test]
+    fn agent_message_fallback_turn_is_persist_only() {
+        assert_eq!(
+            user_echo_mode("agent-message-fallback-019e24b7"),
             UserEchoMode::PersistOnly
         );
     }

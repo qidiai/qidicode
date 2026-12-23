@@ -379,7 +379,10 @@ impl AgentView {
                         return InputOutcome::Changed;
                     }
                     _ => {
-                        return InputOutcome::Changed;
+                        // Close the static overlay and forward the key so
+                        // typing/paste can reach the composer instead of
+                        // silently disappearing behind the modal.
+                        self.show_goal_detail = false;
                     }
                 }
             }
@@ -944,7 +947,12 @@ impl AgentView {
             && key.code == KeyCode::Char('g')
             && key.modifiers.is_empty()
             && self.goal_state.is_some()
+            && self.active_pane != AgentPane::Prompt
         {
+            // Goal-detail shortcut applies outside the composer: bare `g`
+            // typed in the prompt pane must insert the character (typing
+            // Chinese via IME also emits `g` key events) instead of opening
+            // the modal overlay and swallowing all further keystrokes.
             return InputOutcome::Action(Action::ToggleGoalDetail);
         }
         if let Event::Key(key) = ev
@@ -1505,6 +1513,75 @@ mod voice_stop_click_during_plan_review_tests {
         assert!(
             matches!(outcome, InputOutcome::Action(Action::VoiceToggle)),
             "[stop] click during plan feedback must dispatch VoiceToggle, got {outcome:?}"
+        );
+    }
+}
+
+
+#[cfg(test)]
+mod goal_input_typing_tests {
+    use super::test_fixtures::make_agent;
+    use super::{AgentPane, InputOutcome};
+    use crate::actions::ActionRegistry;
+    use crate::app::actions::Action;
+    use crate::app::agent::GoalDisplayState;
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(code: KeyCode) -> Event {
+        Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn goal_active_prompt_g_types_character_instead_of_opening_overlay() {
+        let mut agent = make_agent();
+        agent.set_active_pane(AgentPane::Prompt, true);
+        agent.goal_state = Some(GoalDisplayState::test_stub());
+        assert!(!agent.show_goal_detail);
+
+        let outcome = agent.handle_input(&key(KeyCode::Char('g')), &ActionRegistry::defaults());
+        assert!(
+            !matches!(outcome, InputOutcome::Action(Action::ToggleGoalDetail)),
+            "typing 'g' in the prompt must not toggle goal detail"
+        );
+        assert!(
+            !agent.show_goal_detail,
+            "goal detail overlay must stay closed"
+        );
+        assert_eq!(
+            agent.prompt.text(),
+            "g",
+            "the character must land in the composer while a goal is active"
+        );
+    }
+
+    #[test]
+    fn goal_detail_overlay_closes_and_forwards_typed_character() {
+        let mut agent = make_agent();
+        agent.set_active_pane(AgentPane::Prompt, true);
+        agent.goal_state = Some(GoalDisplayState::test_stub());
+        agent.show_goal_detail = true;
+
+        let _ = agent.handle_input(&key(KeyCode::Char('a')), &ActionRegistry::defaults());
+        assert!(
+            !agent.show_goal_detail,
+            "typing must dismiss the goal detail overlay instead of being swallowed"
+        );
+        assert_eq!(
+            agent.prompt.text(),
+            "a",
+            "the typed character must be forwarded to the composer"
+        );
+    }
+
+    #[test]
+    fn goal_state_does_not_steal_scrollback_goto_top_shortcut() {
+        let mut agent = make_agent();
+        agent.set_active_pane(AgentPane::Scrollback, true);
+        agent.goal_state = Some(GoalDisplayState::test_stub());
+        let outcome = agent.handle_input(&key(KeyCode::Char('g')), &ActionRegistry::defaults());
+        assert!(
+            !matches!(outcome, InputOutcome::Action(Action::ToggleGoalDetail)),
+            "scrollback 'g' must stay GotoTop (and never open goal detail while typing)"
         );
     }
 }

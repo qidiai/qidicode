@@ -63,6 +63,9 @@ pub struct AgentBuilder {
     persona_summaries: Vec<String>,
     /// Whether this builder produces a primary or subagent session prompt.
     prompt_audience: crate::prompt::context::PromptAudience,
+    /// Explicit Stage 3 opt-in: allow subagents to use send/list subagent
+    /// control tools (same-root authorization still enforced by coordinator).
+    allow_subagent_messaging: bool,
     /// Role instructions to inject into the system prompt.
     role_instructions: Option<String>,
     /// Persona instructions to inject into the system prompt.
@@ -101,6 +104,10 @@ pub struct AgentBuilder {
     write_file_enabled: bool,
     subagents_enabled: bool,
     ask_user_question_enabled: bool,
+    /// Plan-mode tools gate (`enter_plan_mode`/`exit_plan_mode`). Defaults to
+    /// `true`; unattended policy (spec 2026-12-21 T1 §4) sets it `false` to
+    /// avoid waiting on plan approvals. Independent of `ask_user_question_enabled`.
+    plan_mode_enabled: bool,
     subagent_toggle: HashMap<String, bool>,
     task_model_slugs: Vec<String>,
     skills_config: crate::prompt::skills::SkillsConfig,
@@ -135,15 +142,16 @@ pub struct AgentBuilder {
     /// `list_skills_with_plugins()`.
     preloaded_skills: Option<Vec<cf_tools::implementations::skills::types::SkillInfo>>,
 }
-/// Ensure plan mode tools (`enter_plan_mode`, `exit_plan_mode`,
-/// `ask_user_question`) are present in the tool config.
+/// Ensure the plan-mode tools (`enter_plan_mode`, `exit_plan_mode`) are present
+/// in the tool config when `plan_mode_enabled` (spec 2026-12-21 T1 §4: the plan
+/// gate is independent of the `ask_user_question` gate so
+/// `disable_plan_mode=true` + `strip_ask_user_question=false` keeps the ask tool).
 fn ensure_plan_mode_tools(tool_config: &mut cf_tools::registry::types::ToolServerConfig) {
     use cf_tools::implementations::qidi_build;
     let existing: std::collections::HashSet<&str> =
         tool_config.tools.iter().map(|tc| tc.id.as_str()).collect();
     let missing_enter = !existing.contains("QidiBuild:enter_plan_mode");
     let missing_exit = !existing.contains("QidiBuild:exit_plan_mode");
-    let missing_ask = !existing.contains("QidiBuild:ask_user_question");
     drop(existing);
     if missing_enter {
         tool_config
@@ -155,7 +163,17 @@ fn ensure_plan_mode_tools(tool_config: &mut cf_tools::registry::types::ToolServe
             .tools
             .push((&qidi_build::ExitPlanModeTool).into());
     }
-    if missing_ask {
+}
+
+/// Ensure `ask_user_question` is present in the tool config. Split out of the
+/// former combined `ensure_plan_mode_tools` so the two gates are independent.
+fn ensure_ask_user_question_tool(tool_config: &mut cf_tools::registry::types::ToolServerConfig) {
+    use cf_tools::implementations::qidi_build;
+    if !tool_config
+        .tools
+        .iter()
+        .any(|tc| tc.id == "QidiBuild:ask_user_question")
+    {
         tool_config
             .tools
             .push((&qidi_build::AskUserQuestionTool).into());
@@ -199,6 +217,7 @@ impl AgentBuilder {
             definition: None,
             persona_summaries: Vec::new(),
             prompt_audience: crate::prompt::context::PromptAudience::Primary,
+            allow_subagent_messaging: false,
             role_instructions: None,
             persona_instructions: None,
             name: None,
@@ -231,6 +250,7 @@ impl AgentBuilder {
             write_file_enabled: true,
             subagents_enabled: false,
             ask_user_question_enabled: true,
+            plan_mode_enabled: true,
             subagent_toggle: HashMap::new(),
             task_model_slugs: Vec::new(),
             skills_config: Default::default(),
@@ -286,6 +306,12 @@ impl AgentBuilder {
         audience: crate::prompt::context::PromptAudience,
     ) -> Self {
         self.prompt_audience = audience;
+        self
+    }
+    /// Stage 3: explicitly authorize subagent control tools for subagent
+    /// audiences (same-root authorization still enforced by the coordinator).
+    pub fn with_subagent_messaging(mut self, enabled: bool) -> Self {
+        self.allow_subagent_messaging = enabled;
         self
     }
     pub fn with_role_instructions(mut self, instructions: Option<String>) -> Self {
@@ -570,6 +596,13 @@ impl AgentBuilder {
         self.ask_user_question_enabled = enabled;
         self
     }
+    /// Gate the plan-mode tools (`enter_plan_mode`/`exit_plan_mode`)
+    /// independently of `ask_user_question`. Unattended policy (spec
+    /// 2026-12-21 T1 §4) disables plan mode without stripping ask.
+    pub fn with_plan_mode_enabled(mut self, enabled: bool) -> Self {
+        self.plan_mode_enabled = enabled;
+        self
+    }
     /// Set per-subagent enable/disable toggles from `[subagents.toggle]`.
     ///
     /// Keys are agent names, values are booleans. Omitted agents default
@@ -793,7 +826,20 @@ impl AgentBuilder {
                     .tools
                     .push((&cf_tools::implementations::opencode::OpenCodeWriteTool).into());
             }
-            ensure_plan_mode_tools(&mut tool_config);
+            if self.plan_mode_enabled {
+                ensure_plan_mode_tools(&mut tool_config);
+            }
+            if self.ask_user_question_enabled {
+                ensure_ask_user_question_tool(&mut tool_config);
+            }
+        }
+        if !self.plan_mode_enabled {
+            // Strip preset-supplied plan-mode tools too (spec 2026-12-21 T1 §4):
+            // `disable_plan_mode` must remove them even when the definition
+            // pre-declares them.
+            tool_config.tools.retain(|tc| {
+                tc.id != "QidiBuild:enter_plan_mode" && tc.id != "QidiBuild:exit_plan_mode"
+            });
         }
         if self.memory_backend.is_none() {
             let qidi_build_ns = cf_tools::types::tool::ToolNamespace::QidiBuild.to_string();
@@ -815,6 +861,58 @@ impl AgentBuilder {
                 cf_tools::types::tool::ToolNamespace::QidiBuild,
             );
             tool_config.tools.retain(|tc| tc.id != ask_user_id);
+        }
+        let send_subagent_message_id = format!(
+            "{}:{}",
+            cf_tools::types::tool::ToolNamespace::QidiBuild,
+            cf_tools::implementations::qidi_build::SEND_SUBAGENT_MESSAGE_TOOL_NAME
+        );
+        let list_subagents_id = format!(
+            "{}:{}",
+            cf_tools::types::tool::ToolNamespace::QidiBuild,
+            cf_tools::implementations::qidi_build::LIST_SUBAGENTS_TOOL_NAME
+        );
+        let interrupt_subagent_id = format!(
+            "{}:{}",
+            cf_tools::types::tool::ToolNamespace::QidiBuild,
+            cf_tools::implementations::qidi_build::INTERRUPT_SUBAGENT_TOOL_NAME
+        );
+        let wait_agent_id = format!(
+            "{}:{}",
+            cf_tools::types::tool::ToolNamespace::QidiBuild,
+            cf_tools::implementations::qidi_build::WAIT_AGENT_TOOL_NAME
+        );
+        let keep_subagent_messaging = (self.allow_subagent_messaging
+            || subagent_messaging_env_enabled_value(
+                std::env::var("QIDI_SUBAGENT_MESSAGING").ok().as_deref(),
+            ))
+            && self.prompt_audience == crate::prompt::context::PromptAudience::Subagent;
+        if self.prompt_audience != crate::prompt::context::PromptAudience::Primary {
+            // T3 (spec 2026-12-21 §2): goal creation is a top-level human
+            // request capability — subagents never see create_goal/get_goal,
+            // even if a definition toolset preset carries them.
+            let create_goal_id = format!(
+                "{}:{}",
+                cf_tools::types::tool::ToolNamespace::QidiBuild,
+                cf_tools::implementations::qidi_build::CREATE_GOAL_TOOL_NAME
+            );
+            let get_goal_id = format!(
+                "{}:{}",
+                cf_tools::types::tool::ToolNamespace::QidiBuild,
+                cf_tools::implementations::qidi_build::GET_GOAL_TOOL_NAME
+            );
+            tool_config
+                .tools
+                .retain(|tc| tc.id != create_goal_id && tc.id != get_goal_id);
+            // T4: subagent control tools are a primary-agent capability —
+            // subagents (depth 1, no nested spawning) never see them.
+            tool_config.tools.retain(|tc| {
+                tc.id != interrupt_subagent_id
+                    && tc.id != wait_agent_id
+                    && (keep_subagent_messaging
+                        || (tc.id != send_subagent_message_id
+                            && tc.id != list_subagents_id))
+            });
         }
         let task_tool_id = format!(
             "{}:{}",
@@ -852,6 +950,15 @@ impl AgentBuilder {
             }
         }
         if task_stripped {
+            // T4: no spawn_subagent => no subagent control tools either
+            // (except an explicitly authorized subagent messaging face).
+            tool_config.tools.retain(|tc| {
+                tc.id != interrupt_subagent_id
+                    && tc.id != wait_agent_id
+                    && (keep_subagent_messaging
+                        || (tc.id != send_subagent_message_id
+                            && tc.id != list_subagents_id))
+            });
             use cf_tools::types::tool::ToolNamespace;
             let has_satisfier = |ns: ToolNamespace, id: &str, needs_bg: bool| {
                 let fq = format!("{ns}:{id}");
@@ -1054,6 +1161,21 @@ impl AgentBuilder {
                     params.insert("auto_background_on_timeout".into(), false.into());
                 }
             }
+        }
+        // T4 invariant: control tools only exist alongside spawn_subagent.
+        // If any filter above (disallowedTools, allowlist, session denylist,
+        // task-classifier directive, no-subagents) removed spawn_subagent,
+        // strip send_subagent_message/list_subagents too — `tool_for_kind(Task)`
+        // must never resolve to a control tool, and the model must not be
+        // offered steer/list tools with no way to spawn.
+        if !tool_config.tools.iter().any(|tc| tc.id == task_tool_id) {
+            tool_config.tools.retain(|tc| {
+                tc.id != interrupt_subagent_id
+                    && tc.id != wait_agent_id
+                    && (keep_subagent_messaging
+                        || (tc.id != send_subagent_message_id
+                            && tc.id != list_subagents_id))
+            });
         }
         let use_backend_search = self.backend_search;
         let web_search_enabled = self.web_search_config.is_enabled();
@@ -1376,6 +1498,18 @@ fn resolve_shell_for_prompt() -> String {
             .name()
             .to_string()
     }
+}
+
+/// Stage 3 opt-in env switch for subagent-to-subagent/root messaging.
+fn subagent_messaging_env_enabled_value(value: Option<&str>) -> bool {
+    value
+        .map(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "on"
+            )
+        })
+        .unwrap_or(false)
 }
 #[cfg(test)]
 mod tests {
@@ -1732,6 +1866,28 @@ mod tests {
                 has_task, *subagents,
                 "[{label}] spawn_subagent presence should match subagents_enabled={subagents}; got tools: {names:?}"
             );
+            // T4: subagent control tools only exist alongside spawn_subagent.
+            let t4_controls = [
+                "send_subagent_message",
+                "list_subagents",
+                "interrupt_subagent",
+                "wait_agent",
+            ];
+            for control in t4_controls {
+                assert_eq!(
+                    names.contains(&control), *subagents,
+                    "[{label}] {control} presence should match spawn_subagent presence; got tools: {names:?}"
+                );
+            }
+            let task_for_kind = agent
+                .tool_bridge()
+                .tool_for_kind(cf_tools::types::tool::ToolKind::Task)
+                .await;
+            assert_eq!(
+                task_for_kind.as_deref(),
+                (*subagents).then_some("spawn_subagent"),
+                "[{label}] tool_for_kind(Task) must be spawn_subagent (or None without subagents), never a control tool"
+            );
             assert!(
                 names.contains(&"enter_plan_mode"),
                 "[{label}] enter_plan_mode must always be present (TUI plan-mode keybind needs it); got tools: {names:?}"
@@ -1742,6 +1898,100 @@ mod tests {
             );
         }
     }
+    /// Plan-mode gate tests (spec 2026-12-21 T1 §4): `with_plan_mode_enabled(false)`
+    /// removes `enter_plan_mode`/`exit_plan_mode` but keeps `ask_user_question`;
+    /// both gates off removes all three; defaults keep all three.
+    async fn build_tool_names(
+        plan_mode_enabled: bool,
+        ask_user_question_enabled: bool,
+    ) -> Vec<String> {
+        use cf_tools::computer::local::LocalTerminalBackend;
+        use cf_tools::notification::ToolNotificationHandle;
+        let profile = crate::config::AgentDefinition::default_qidi_build();
+        let agent = AgentBuilder::new(
+            std::env::temp_dir(),
+            Arc::new(LocalTerminalBackend::new()),
+            ToolNotificationHandle::noop(),
+        )
+        .from_definition(profile)
+        .with_plan_mode_enabled(plan_mode_enabled)
+        .with_ask_user_question_enabled(ask_user_question_enabled)
+        .build()
+        .await
+        .expect("agent should build");
+        agent
+            .tool_definitions()
+            .await
+            .into_iter()
+            .map(|d| d.function.name)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn plan_mode_disabled_keeps_ask_user_question() {
+        let names = build_tool_names(false, true).await;
+        assert!(
+            !names.contains(&"enter_plan_mode".to_string()),
+            "enter_plan_mode must be absent when plan_mode disabled: {names:?}"
+        );
+        assert!(
+            !names.contains(&"exit_plan_mode".to_string()),
+            "exit_plan_mode must be absent when plan_mode disabled: {names:?}"
+        );
+        assert!(
+            names.contains(&"ask_user_question".to_string()),
+            "ask_user_question must survive disable_plan_mode + keep-ask: {names:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn plan_mode_and_ask_both_disabled_remove_all_three() {
+        let names = build_tool_names(false, false).await;
+        assert!(
+            !names.contains(&"enter_plan_mode".to_string()),
+            "{names:?}"
+        );
+        assert!(
+            !names.contains(&"exit_plan_mode".to_string()),
+            "{names:?}"
+        );
+        assert!(
+            !names.contains(&"ask_user_question".to_string()),
+            "{names:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn plan_mode_defaults_keep_all_three_tools() {
+        use cf_tools::computer::local::LocalTerminalBackend;
+        use cf_tools::notification::ToolNotificationHandle;
+        let profile = crate::config::AgentDefinition::default_qidi_build();
+        let agent = AgentBuilder::new(
+            std::env::temp_dir(),
+            Arc::new(LocalTerminalBackend::new()),
+            ToolNotificationHandle::noop(),
+        )
+        .from_definition(profile)
+        .build()
+        .await
+        .expect("agent should build");
+        let names: Vec<String> = agent
+            .tool_definitions()
+            .await
+            .into_iter()
+            .map(|d| d.function.name)
+            .collect();
+        assert!(
+            names.contains(&"enter_plan_mode".to_string()),
+            "{names:?}"
+        );
+        assert!(
+            names.contains(&"exit_plan_mode".to_string()),
+            "{names:?}"
+        );
+        assert!(names.contains(&"ask_user_question".to_string()), "{names:?}");
+    }
+
     #[tokio::test]
     async fn curated_empty_toolset_fails_agent_build() {
         use cf_tools::computer::local::LocalTerminalBackend;
@@ -1822,6 +2072,164 @@ mod tests {
         .build()
         .await
         .unwrap()
+    }
+    /// T3 (spec 2026-12-21 §2): goal creation is a top-level human-request
+    /// capability — a `Subagent`-audience build must not expose
+    /// `create_goal`/`get_goal` even when the preset carries them; a
+    /// `Primary` build keeps them.
+    #[tokio::test]
+    async fn subagent_tool_face_excludes_goal_control_tools() {
+        use cf_tools::computer::local::LocalTerminalBackend;
+        use cf_tools::notification::ToolNotificationHandle;
+
+        let build_names = |audience: crate::prompt::context::PromptAudience| async move {
+            let def = crate::config::AgentDefinition::qidi_build_plan();
+            let agent = AgentBuilder::new(
+                std::env::temp_dir(),
+                Arc::new(LocalTerminalBackend::new()),
+                ToolNotificationHandle::noop(),
+            )
+            .from_definition(def)
+            .with_prompt_audience(audience)
+            .build()
+            .await
+            .unwrap();
+            agent
+                .tool_definitions()
+                .await
+                .iter()
+                .map(|d| d.function.name.clone())
+                .collect::<Vec<String>>()
+        };
+
+        // Advertised `tool_definitions().function.name` keeps the ToolId
+        // namespace form `qidi_build:CreateGoal` / `qidi_build:GetGoal`
+        // (same form as `qidi_build:UpdateGoal` in the prefix_budget ledger).
+        let primary = build_names(crate::prompt::context::PromptAudience::Primary).await;
+        assert!(
+            primary.contains(&"qidi_build:CreateGoal".to_string()),
+            "Primary must keep create_goal; got: {primary:?}"
+        );
+        assert!(
+            primary.contains(&"qidi_build:GetGoal".to_string()),
+            "Primary must keep get_goal; got: {primary:?}"
+        );
+
+        let subagent = build_names(crate::prompt::context::PromptAudience::Subagent).await;
+        assert!(
+            !subagent.contains(&"qidi_build:CreateGoal".to_string())
+                && !subagent.contains(&"qidi_build:GetGoal".to_string())
+                && !subagent.contains(&"create_goal".to_string())
+                && !subagent.contains(&"get_goal".to_string()),
+            "Subagent tool face must exclude create_goal/get_goal; got: {subagent:?}"
+        );
+    }
+    /// T4 (spec 2026-12-22 §1): subagent control tools (`send_subagent_message`
+    /// / `list_subagents`) are primary-agent capabilities — the Subagent
+    /// audience must not expose them, the Primary build keeps both.
+    #[tokio::test]
+    async fn subagent_tool_face_excludes_subagent_control_tools() {
+        use cf_tools::computer::local::LocalTerminalBackend;
+        use cf_tools::notification::ToolNotificationHandle;
+
+        let build_names = |audience: crate::prompt::context::PromptAudience| async move {
+            let def = crate::config::AgentDefinition::qidi_build_plan();
+            let agent = AgentBuilder::new(
+                std::env::temp_dir(),
+                Arc::new(LocalTerminalBackend::new()),
+                ToolNotificationHandle::noop(),
+            )
+            .from_definition(def)
+            .with_prompt_audience(audience)
+            .with_subagents_enabled(true)
+            .build()
+            .await
+            .unwrap();
+            agent
+                .tool_definitions()
+                .await
+                .iter()
+                .map(|d| d.function.name.clone())
+                .collect::<Vec<String>>()
+        };
+
+        let primary = build_names(crate::prompt::context::PromptAudience::Primary).await;
+        assert!(
+            primary.contains(&"spawn_subagent".to_string()),
+            "Primary must keep spawn_subagent; got: {primary:?}"
+        );
+        assert!(
+            primary.contains(&"send_subagent_message".to_string()),
+            "Primary must keep send_subagent_message; got: {primary:?}"
+        );
+        assert!(
+            primary.contains(&"list_subagents".to_string()),
+            "Primary must keep list_subagents; got: {primary:?}"
+        );
+
+        let subagent = build_names(crate::prompt::context::PromptAudience::Subagent).await;
+        assert!(
+            !subagent.contains(&"send_subagent_message".to_string())
+                && !subagent.contains(&"list_subagents".to_string())
+                && !subagent.contains(&"interrupt_subagent".to_string())
+                && !subagent.contains(&"wait_agent".to_string()),
+            "Subagent tool face must exclude subagent control tools by default; got: {subagent:?}"
+        );
+    }
+    /// T4: when discovery yields zero subagents (all types toggled off), the
+    /// task-stripped branch must also drop send_subagent_message/list_subagents
+    /// and `tool_for_kind(Task)` must resolve to None (never a control tool).
+    #[tokio::test]
+    async fn empty_discovered_subagents_strips_subagent_control_tools() {
+        use cf_tools::computer::local::LocalTerminalBackend;
+        use cf_tools::notification::ToolNotificationHandle;
+
+        let discovered = crate::discovery::all_subagents_with_plugins(
+            &std::env::temp_dir(),
+            &std::collections::HashMap::new(),
+            None,
+        );
+        assert!(
+            !discovered.is_empty(),
+            "sanity: expected at least one builtin subagent to toggle off"
+        );
+        let toggle: std::collections::HashMap<String, bool> = discovered
+            .into_iter()
+            .map(|e| (e.name, false))
+            .collect();
+
+        let def = crate::config::AgentDefinition::qidi_build_plan();
+        let agent = AgentBuilder::new(
+            std::env::temp_dir(),
+            Arc::new(LocalTerminalBackend::new()),
+            ToolNotificationHandle::noop(),
+        )
+        .from_definition(def)
+        .with_subagents_enabled(true)
+        .with_subagent_toggle(toggle)
+        .build()
+        .await
+        .unwrap();
+        let names: Vec<String> = agent
+            .tool_definitions()
+            .await
+            .iter()
+            .map(|d| d.function.name.clone())
+            .collect();
+        for banned in ["spawn_subagent", "send_subagent_message", "list_subagents"] {
+            assert!(
+                !names.contains(&banned.to_string()),
+                "empty discovered subagents must strip {banned}; got: {names:?}"
+            );
+        }
+        let task_for_kind = agent
+            .tool_bridge()
+            .tool_for_kind(cf_tools::types::tool::ToolKind::Task)
+            .await;
+        assert!(
+            task_for_kind.is_none(),
+            "tool_for_kind(Task) must be None when no spawn tool is present, got {task_for_kind:?}"
+        );
     }
     /// F4 regression: the default write-tool fallback must honour
     /// `write_file_enabled`. A read-only/execute subagent has its write tool
@@ -2500,5 +2908,85 @@ mod tests {
         let agent = build_with_web_search(true, false, &[]).await;
         assert!(!agent.backend_search_enabled());
         assert!(agent.hosted_tools().is_empty());
+    }
+}
+
+
+#[cfg(test)]
+mod subagent_messaging_opt_in_tests {
+    use super::*;
+    use cf_tools::computer::local::LocalTerminalBackend;
+    use cf_tools::notification::ToolNotificationHandle;
+
+    #[test]
+    fn subagent_messaging_env_toggle_parses_truthy_values() {
+        for truthy in ["1", "true", "TRUE", "on", " On "] {
+            assert!(
+                subagent_messaging_env_enabled_value(Some(truthy)),
+                "{truthy:?} must enable subagent messaging"
+            );
+        }
+        for falsy in [None, Some(""), Some("0"), Some("false"), Some("off")] {
+            assert!(!subagent_messaging_env_enabled_value(falsy));
+        }
+    }
+
+    async fn names_for(builder: AgentBuilder) -> Vec<String> {
+        let agent = builder.build().await.unwrap();
+        agent
+            .tool_definitions()
+            .await
+            .iter()
+            .map(|d| d.function.name.clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn subagent_messaging_opt_in_exposes_send_list_only() {
+        let def = crate::config::AgentDefinition::qidi_build_plan();
+        let base = || {
+            AgentBuilder::new(
+                std::env::temp_dir(),
+                Arc::new(LocalTerminalBackend::new()),
+                ToolNotificationHandle::noop(),
+            )
+            .from_definition(def.clone())
+            .with_subagents_enabled(true)
+        };
+        let default_sub = names_for(
+            base()
+                .with_prompt_audience(crate::prompt::context::PromptAudience::Subagent),
+        )
+        .await;
+        assert!(!default_sub.contains(&"send_subagent_message".to_string()));
+        assert!(!default_sub.contains(&"list_subagents".to_string()));
+        assert!(!default_sub.contains(&"interrupt_subagent".to_string()));
+
+        let allowed_sub = names_for(
+            base()
+                .with_prompt_audience(crate::prompt::context::PromptAudience::Subagent)
+                .with_subagent_messaging(true),
+        )
+        .await;
+        assert!(
+            allowed_sub.contains(&"send_subagent_message".to_string()),
+            "opt-in subagent must see send_subagent_message: {allowed_sub:?}"
+        );
+        assert!(
+            allowed_sub.contains(&"list_subagents".to_string()),
+            "opt-in subagent must see list_subagents: {allowed_sub:?}"
+        );
+        assert!(
+            !allowed_sub.contains(&"interrupt_subagent".to_string())
+                && !allowed_sub.contains(&"wait_agent".to_string()),
+            "interrupt/wait stay primary-only: {allowed_sub:?}"
+        );
+
+        let primary = names_for(
+            base().with_prompt_audience(crate::prompt::context::PromptAudience::Primary),
+        )
+        .await;
+        assert!(primary.contains(&"send_subagent_message".to_string()));
+        assert!(primary.contains(&"interrupt_subagent".to_string()));
     }
 }

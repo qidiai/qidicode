@@ -586,6 +586,13 @@ pub enum SessionCommand {
     /// one auto-runs). On an interactive cancel only the running turn (the front
     /// of `pending_inputs`) is torn down; the follow-up `maybe_start_running_task`
     /// promotes the new front so the user's next queued prompt auto-runs.
+    /// Interrupt only the current turn of a subagent while preserving its
+    /// pending interjection inbox (Stage 2 lifecycle). Unlike `Cancel`, this
+    /// does not clear `pending_interjections` and does not auto-start a new
+    /// turn at turn end (park gate).
+    InterruptTurn {
+        trigger: Option<String>,
+    },
     Cancel {
         cancel_subagents: bool,
         kill_background_tasks: bool,
@@ -695,6 +702,17 @@ pub enum SessionCommand {
         /// Pasted images riding along with the interjection. Empty from
         /// text-only / older clients.
         images: Vec<acp::ImageContent>,
+    },
+    /// Inject a message authored by another agent (e.g. the parent agent
+    /// steering a subagent) without mislabeling it as a human interjection.
+    /// Running turns buffer it in `pending_interjections` with an
+    /// `AgentMessage` source; idle sessions queue a fallback prompt with
+    /// `agent-message-fallback-` prefix. `message_id` is the tool-receipt id
+    /// (distinct from the client-minted `Interject.id` dedupe id).
+    AgentMessage {
+        sender_name: String,
+        text: String,
+        message_id: String,
     },
     /// Trigger a model turn so the model can print a visible goal progress
     /// summary.  The goal orchestrator injects a system reminder into context

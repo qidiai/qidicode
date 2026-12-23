@@ -673,6 +673,16 @@ pub enum ToolOutput {
     SchedulerDelete(crate::implementations::qidi_build::scheduler::delete::SchedulerDeleteOutput),
     SchedulerList(crate::implementations::qidi_build::scheduler::list::SchedulerListOutput),
     UpdateGoal(crate::implementations::qidi_build::update_goal::UpdateGoalOutput),
+    CreateGoal(crate::implementations::qidi_build::goal_control::CreateGoalOutput),
+    GetGoal(crate::implementations::qidi_build::goal_control::GetGoalOutput),
+    SendSubagentMessage(
+        crate::implementations::qidi_build::subagent_control::SendSubagentMessageOutput,
+    ),
+    ListSubagents(crate::implementations::qidi_build::subagent_control::ListSubagentsOutput),
+    InterruptSubagent(
+        crate::implementations::qidi_build::subagent_control::InterruptSubagentOutput,
+    ),
+    WaitAgent(crate::implementations::qidi_build::subagent_control::WaitAgentOutput),
     /// Dynamic output for runtime-registered tools (MCP, test tools, etc.)
     Dynamic(DynamicOutput),
     /// Generic text output for tools that produce simple formatted text
@@ -1023,6 +1033,12 @@ impl ToolOutput {
                 }
             }
             ToolOutput::UpdateGoal(o) => o.summary.clone(),
+            ToolOutput::CreateGoal(o) => o.summary.clone(),
+            ToolOutput::GetGoal(o) => o.summary.clone(),
+            ToolOutput::SendSubagentMessage(o) => o.summary.clone(),
+            ToolOutput::ListSubagents(o) => o.summary.clone(),
+            ToolOutput::InterruptSubagent(o) => o.summary.clone(),
+            ToolOutput::WaitAgent(o) => o.summary.clone(),
             ToolOutput::Dynamic(v) => serde_json::to_string_pretty(&v.value).unwrap_or_default(),
             ToolOutput::Text(text) => text.text.clone(),
             ToolOutput::ImageGen(m) => m.prompt_text("Image generated"),

@@ -216,6 +216,13 @@ impl SessionActor {
                     ),
                 )
                 .await;
+            // T3: the goal-control channel survives agent rebuilds via the
+            // retained tx half — re-register the handle on the fresh bridge.
+            bridge
+                .update_resource(cf_tools::implementations::qidi_build::goal_control::GoalControlHandle(
+                    self.goal_control_tx.clone(),
+                ))
+                .await;
             self.inject_deny_read_globs().await;
         }
         {

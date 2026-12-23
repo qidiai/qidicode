@@ -1117,12 +1117,18 @@ fn build_spawn_system_prompt(
     session_meta: Option<&acp::Meta>,
     init_meta: Option<&acp::Meta>,
     agent_system_prompt: &str,
+    unattended_suffix: Option<&str>,
 ) -> String {
     if let Some(override_prompt) = system_prompt_override_from_meta(
         session_meta,
         init_meta,
     ) {
-        override_prompt.to_owned()
+        // Unattended rules ride along even on the override path (spec
+        // 2026-12-21 T1 §3): a client-supplied override must not silently
+        // drop the unattended contract.
+        let mut prompt = override_prompt.to_owned();
+        prompt.push_str(unattended_suffix.unwrap_or(""));
+        prompt
     } else {
         let mut prompt = agent_system_prompt.to_owned();
         if let Some(rules) = read_session_or_init_meta_str(
@@ -1134,6 +1140,7 @@ fn build_spawn_system_prompt(
             prompt.push_str(rules);
             prompt.push_str("\n</human_rules>");
         }
+        prompt.push_str(unattended_suffix.unwrap_or(""));
         prompt
     }
 }

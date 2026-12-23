@@ -598,6 +598,11 @@ pub struct PagerArgs {
     /// (see `cf_workspace::permission::yolo_startup_check`).
     #[arg(long = "ack-no-sandbox")]
     pub ack_no_sandbox: bool,
+    /// 无人值守模式：禁止提问与 plan 等待，记录自主决策（配合目标模式）
+    /// (spec 2026-12-21 T1 §5). Stamped into `QIDI_UNATTENDED=1` at startup
+    /// (see [`stamp_unattended_env`]) so every shell-side resolver sees it.
+    #[arg(long = "unattended")]
+    pub unattended: bool,
     /// Trust this folder and persist the decision to the trust store.
     #[arg(long = "trust", alias = "trust-folder", hide = true)]
     pub trust: bool,
@@ -973,6 +978,18 @@ fn resolve_cwd(cwd: Option<PathBuf>, base: &Path) -> anyhow::Result<Option<PathB
     Ok(Some(std::path::absolute(base.join(cwd))?))
 }
 
+/// CLI `--unattended` 写入进程 env，供 shell 侧 resolver 统一读取（仅在 true
+/// 时设置）。spec 2026-12-21 T1 §5：CLI > env > config —— `--unattended` 会把
+/// `QIDI_UNATTENDED` 置 1，即使外部 env 原为 0。
+pub fn stamp_unattended_env(unattended: bool) {
+    if unattended {
+        // SAFETY: 启动早期、单线程 CLI 解析阶段（headless/TUI 入口调用一次）;
+        // 与现有 QIDI_* 环境变量覆盖机制一致（见 cf-pager-bin main.rs 既有
+        // QIDI_COMPACTION_MODE/QIDI_DEBUG_LOG stamping 段）。
+        unsafe { std::env::set_var("QIDI_UNATTENDED", "1") };
+    }
+}
+
 impl PagerArgs {
     /// Parse CLI arguments and apply `--cwd` if provided.
     pub fn parse_and_apply_cwd() -> anyhow::Result<Self> {
@@ -1270,6 +1287,41 @@ mod tests {
             "`--help` must not render `Usage: grok`; got:\n{help}"
         );
     }
+    #[test]
+    fn unattended_flag_parses() {
+        let args = PagerArgs::try_parse_from(["qidi", "--unattended"]).unwrap();
+        assert!(args.unattended);
+        let args = PagerArgs::try_parse_from(["qidi"]).unwrap();
+        assert!(!args.unattended, "--unattended must default to false");
+    }
+
+    /// `stamp_unattended_env(false)` must not set the env var; `true` sets it
+    /// to "1" and overwrites a prior "0" (spec 2026-12-21 T1 §5: CLI wins over
+    /// a pre-set `QIDI_UNATTENDED=0`). Serial + cleanup per spec 约束.
+    #[test]
+    #[serial_test::serial]
+    fn stamp_unattended_env_sets_only_when_true() {
+        unsafe {
+            std::env::remove_var("QIDI_UNATTENDED");
+        }
+        stamp_unattended_env(false);
+        assert!(
+            std::env::var_os("QIDI_UNATTENDED").is_none(),
+            "stamp_unattended_env(false) must not set QIDI_UNATTENDED"
+        );
+        stamp_unattended_env(true);
+        assert_eq!(
+            std::env::var("QIDI_UNATTENDED").ok().as_deref(),
+            Some("1"),
+            "stamp_unattended_env(true) must set QIDI_UNATTENDED=1"
+        );
+        // Overwrite semantics: a prior "0" is replaced by "1" (CLI > env).
+        unsafe { std::env::set_var("QIDI_UNATTENDED", "0") };
+        stamp_unattended_env(true);
+        assert_eq!(std::env::var("QIDI_UNATTENDED").ok().as_deref(), Some("1"));
+        unsafe { std::env::remove_var("QIDI_UNATTENDED") };
+    }
+
     #[test]
     fn version_flag_exits_zero() {
         let err = PagerArgs::try_parse_from(["qidi", "--version"]).unwrap_err();

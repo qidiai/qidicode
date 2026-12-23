@@ -12,7 +12,10 @@ use super::*;
 // Re-exported for `acp_session.rs` which does `pub(crate) use interjection::*;`
 // so retained code and co-located tests keep resolving by `acp_session::` path.
 #[allow(unused_imports)]
-pub(crate) use cf_interjection_core::{InterjectionBuffer, drain_formatted, format_interjection};
+pub(crate) use cf_interjection_core::{
+    InterjectionBuffer, PendingInterjectionSource, drain_formatted, format_agent_message,
+    format_interjection,
+};
 
 /// Shell instantiation of the shared entry type: images are ACP content.
 pub(crate) type PendingInterjection = cf_interjection_core::PendingInterjection<acp::ImageContent>;
@@ -23,6 +26,8 @@ pub(crate) type PendingInterjection = cf_interjection_core::PendingInterjection<
 /// persist-only: every pane already rendered the text from the
 /// `x.ai/session/interjection` broadcast, so a live echo would duplicate it.
 pub(crate) const INTERJECT_FALLBACK_PROMPT_PREFIX: &str = "interject-fallback-";
+/// Prefix for idle fallback prompts converted from an agent-authored message.
+pub(crate) const AGENT_MESSAGE_FALLBACK_PROMPT_PREFIX: &str = "agent-message-fallback-";
 
 impl SessionActor {
     /// Convert a stranded interjection into a queued prompt turn.
@@ -49,8 +54,58 @@ impl SessionActor {
         images: Vec<acp::ImageContent>,
         front: bool,
     ) {
-        let prompt_id = format!("{INTERJECT_FALLBACK_PROMPT_PREFIX}{}", uuid::Uuid::now_v7());
-        let mut prompt_blocks = vec![acp::ContentBlock::Text(acp::TextContent::new(text))];
+        self.queue_source_fallback_prompt(text, images, front, PendingInterjectionSource::User)
+            .await;
+    }
+
+    /// Idle fallback for an agent-authored message (preserves authorship in
+    /// both the prompt id prefix/origin and the model-visible text).
+    pub(super) async fn queue_agent_message_fallback_prompt(
+        &self,
+        sender_name: String,
+        text: String,
+        front: bool,
+    ) {
+        self.queue_source_fallback_prompt(
+            text,
+            Vec::new(),
+            front,
+            PendingInterjectionSource::AgentMessage { sender_name },
+        )
+        .await;
+    }
+
+    async fn queue_source_fallback_prompt(
+        &self,
+        text: String,
+        images: Vec<acp::ImageContent>,
+        front: bool,
+        source: PendingInterjectionSource,
+    ) {
+        let (prompt_id, origin) = match &source {
+            PendingInterjectionSource::User => (
+                format!("{INTERJECT_FALLBACK_PROMPT_PREFIX}{}", uuid::Uuid::now_v7()),
+                super::super::PromptOrigin::User,
+            ),
+            PendingInterjectionSource::AgentMessage { .. } => (
+                format!("{AGENT_MESSAGE_FALLBACK_PROMPT_PREFIX}{}", uuid::Uuid::now_v7()),
+                super::super::PromptOrigin::AgentMessage,
+            ),
+        };
+        let visible_text = match &source {
+            PendingInterjectionSource::User => text,
+            // The turn prompt pipeline (verbatim=false) adds the <user_query>
+            // envelope itself; only prepend the agent author line here so we
+            // never nest envelopes.
+            PendingInterjectionSource::AgentMessage { sender_name } => {
+                format!(
+                    "{}{text}",
+                    cf_interjection_core::agent_message_header(sender_name)
+                )
+            }
+        };
+        let mut prompt_blocks =
+            vec![acp::ContentBlock::Text(acp::TextContent::new(visible_text))];
         prompt_blocks.extend(images.into_iter().map(acp::ContentBlock::Image));
         // Respect an active plan mode: the interjection was aimed at a turn
         // that ran under it, so its fallback turn must not escape the gate.
@@ -72,7 +127,7 @@ impl SessionActor {
             screen_mode: None,
             verbatim: false,
             json_schema: None,
-            origin: super::super::PromptOrigin::User,
+            origin,
             respond_to,
             persist_ack: None,
             parsed_prompt_tx: None,
@@ -107,8 +162,16 @@ impl SessionActor {
         }
         // Reversed push_fronts keep entry 0 front-most.
         for entry in stranded.into_iter().rev() {
-            self.queue_interjection_fallback_prompt(entry.text, entry.attachments, true)
-                .await;
+            match entry.source {
+                PendingInterjectionSource::User => {
+                    self.queue_interjection_fallback_prompt(entry.text, entry.attachments, true)
+                        .await;
+                }
+                PendingInterjectionSource::AgentMessage { sender_name } => {
+                    self.queue_agent_message_fallback_prompt(sender_name, entry.text, true)
+                        .await;
+                }
+            }
         }
         true
     }
@@ -292,15 +355,32 @@ impl SessionActor {
             return false;
         }
 
-        for PendingInterjection { text, attachments } in entries {
+        for PendingInterjection {
+            text,
+            attachments,
+            source,
+        } in entries
+        {
             // Sanitizer drops `[Image #N: <path>]` → `[Image #N]` before the
             // text reaches the model, covering legacy-client raw text AND the
             // queue-interject harvest. Wrapping and truncation stay in the
-            // shared crate (`format_interjection`).
+            // shared crate (`format_interjection` / `format_agent_message`).
             let sanitized =
                 crate::session::placeholder_images::strip_paths_from_image_placeholders(text);
-            let skill_information = self.interjection_skill_information(&sanitized).await;
-            let mut wrapped = format_interjection(sanitized);
+            // Agent messages are plain instructions from another agent; only
+            // human interjections expand skill references.
+            let skill_information = match &source {
+                PendingInterjectionSource::User => {
+                    self.interjection_skill_information(&sanitized).await
+                }
+                PendingInterjectionSource::AgentMessage { .. } => None,
+            };
+            let mut wrapped = match &source {
+                PendingInterjectionSource::User => format_interjection(sanitized.clone()),
+                PendingInterjectionSource::AgentMessage { sender_name } => {
+                    format_agent_message(sender_name, sanitized.clone())
+                }
+            };
             let images = self
                 .prepare_interjection_images(&mut wrapped, attachments)
                 .await;

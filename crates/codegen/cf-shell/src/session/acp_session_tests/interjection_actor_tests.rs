@@ -64,6 +64,7 @@ async fn drain_interjection_with_images_attaches_image_parts() {
             actor.pending_interjections.push(PendingInterjection {
                 text: "look at [Image #1]".to_string(),
                 attachments: vec![test_image_content()],
+                source: PendingInterjectionSource::User,
             });
 
             assert!(actor.drain_pending_interjections().await);
@@ -112,6 +113,7 @@ async fn drain_interjection_strips_placeholder_paths_from_text() {
             actor.pending_interjections.push(PendingInterjection {
                 text: "look at [Image #1: /tmp/secret/x.png] please".to_string(),
                 attachments: vec![test_image_content()],
+                source: PendingInterjectionSource::User,
             });
 
             assert!(actor.drain_pending_interjections().await);
@@ -171,6 +173,7 @@ async fn drain_interjection_expands_skill_slash_reference() {
             actor.pending_interjections.push(PendingInterjection {
                 text: "/find-session foo".to_string(),
                 attachments: vec![],
+                source: PendingInterjectionSource::User,
             });
             assert!(actor.drain_pending_interjections().await);
 
@@ -199,6 +202,7 @@ async fn drain_interjection_expands_skill_slash_reference() {
             actor.pending_interjections.push(PendingInterjection {
                 text: "don't run /find-session yet".to_string(),
                 attachments: vec![],
+                source: PendingInterjectionSource::User,
             });
             assert!(actor.drain_pending_interjections().await);
             let conversation = actor.chat_state_handle.get_conversation().await;
@@ -225,6 +229,7 @@ async fn drain_interjection_truncation_never_touches_image_data() {
             actor.pending_interjections.push(PendingInterjection {
                 text: huge_text,
                 attachments: vec![original_image.clone()],
+                source: PendingInterjectionSource::User,
             });
 
             assert!(actor.drain_pending_interjections().await);
@@ -326,10 +331,12 @@ async fn flush_stranded_interjections_converts_to_front_prompts_in_order() {
             actor.pending_interjections.push(PendingInterjection {
                 text: "first steer".to_string(),
                 attachments: vec![],
+                source: PendingInterjectionSource::User,
             });
             actor.pending_interjections.push(PendingInterjection {
                 text: "second steer".to_string(),
                 attachments: vec![],
+                source: PendingInterjectionSource::User,
             });
 
             assert!(actor.flush_stranded_interjections().await);
@@ -436,6 +443,47 @@ async fn fallback_prompt_respects_active_plan_mode() {
                 front.prompt_mode,
                 crate::session::plan_mode::PromptMode::Plan,
                 "fallback turn must stay inside plan mode"
+            );
+        })
+        .await;
+}
+
+/// T4: an agent-authored interjection that misses the turn's final drain is
+/// converted into an `agent-message-fallback-` prompt turn (front of queue)
+/// with the agent frame preserved — never the human interjection wording.
+#[tokio::test]
+async fn flush_stranded_agent_message_converts_to_agent_fallback() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (actor, _rx) = build_actor().await;
+            actor.pending_interjections.push(PendingInterjection {
+                text: "请补测试".to_string(),
+                attachments: vec![],
+                source: PendingInterjectionSource::AgentMessage {
+                    sender_name: "main".to_string(),
+                },
+            });
+
+            assert!(actor.flush_stranded_interjections().await);
+            let state = actor.state.lock().await;
+            let front = state.pending_inputs.front().expect("fallback queued");
+            assert!(
+                front.prompt_id.starts_with("agent-message-fallback-"),
+                "got {}",
+                front.prompt_id
+            );
+            assert_eq!(front.origin, crate::session::PromptOrigin::AgentMessage);
+            let text = match front.prompt_blocks.first() {
+                Some(acp::ContentBlock::Text(t)) => t.text.clone(),
+                other => panic!("expected text block, got {other:?}"),
+            };
+            assert!(text.starts_with("Agent main sent a message:\n"), "got: {text}");
+            assert!(text.contains("请补测试"), "got: {text}");
+            assert!(!text.contains("The user sent a message while you were working:"));
+            assert!(
+                !text.contains("<user_query>"),
+                "fallback must leave envelope wrapping to the prompt parser: {text}"
             );
         })
         .await;

@@ -686,6 +686,7 @@ fn should_auto_wake_subagent_requires_open_parent_channel() {
 fn auto_wake_test_request(id: &str) -> SubagentRequest {
     let (result_tx, _result_rx) = oneshot::channel();
     SubagentRequest {
+        name: None,
         id: id.into(),
         prompt: String::new(),
         description: "explore".into(),
@@ -1994,6 +1995,7 @@ fn fork_context_normalized_only_for_summarized() {
 fn bootstrap_test_request(fork_context: bool) -> SubagentRequest {
     let (result_tx, _) = oneshot::channel();
     SubagentRequest {
+        name: None,
         id: "bootstrap-test".into(),
         prompt: "plan".into(),
         description: "d".into(),
@@ -3653,3 +3655,530 @@ fn spawn_test_parent_chat_state(model_slug: &str) -> cf_chat_state::ChatStateHan
     )
 }
 mod rest;
+
+/// T4: running targets get a real `SessionCommand::Interject` on their child
+/// command channel (no cancel/shutdown); finished/pending/unknown targets map
+/// to the documented `SubagentMessageOutcome`; `list_for_parent` reports all
+/// tracked states sorted by id and scoped to the parent session.
+#[tokio::test]
+async fn t4_send_message_steers_running_and_lists_all_states() {
+    use cf_tools::implementations::qidi_build::task::types::{
+        SubagentMessageOutcome, SubagentResult,
+    };
+    let mut coordinator = SubagentCoordinator::new();
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut running = dummy_tracker("sub-run", "session-A", "explore", "run task");
+    running.child_handle.cmd_tx = tx;
+    coordinator.insert(running);
+
+    let outcome = coordinator.send_message_to("session-A", "sub-run", "请先补测试");
+    match &outcome {
+        SubagentMessageOutcome::Delivered {
+            subagent_id,
+            status,
+            message_id,
+        } => {
+            assert_eq!(subagent_id, "sub-run");
+            assert_eq!(status, "running");
+            assert!(!message_id.is_empty(), "message_id must be populated");
+        }
+        other => panic!("expected Delivered, got {other:?}"),
+    }
+    match rx.try_recv().expect("agent message command must be queued") {
+        crate::session::SessionCommand::AgentMessage {
+            sender_name,
+            text,
+            message_id,
+        } => {
+            assert_eq!(sender_name, "main");
+            assert_eq!(text, "请先补测试");
+            assert!(!message_id.is_empty(), "message_id must be populated");
+        }
+        _ => panic!("expected SessionCommand::AgentMessage"),
+    }
+    assert!(
+        rx.try_recv().is_err(),
+        "steer must not enqueue cancel/shutdown/other commands"
+    );
+
+    // Completed (success) target: NotRunning(completed), no command sent.
+    let (tx_done, mut rx_done) = tokio::sync::mpsc::unbounded_channel();
+    let mut done = dummy_tracker("sub-done", "session-A", "general-purpose", "done task");
+    done.child_handle.cmd_tx = tx_done;
+    coordinator.insert(done);
+    coordinator.move_to_completed(
+        "sub-done",
+        "done task".into(),
+        "general-purpose".into(),
+        SubagentResult {
+            success: true,
+            output: std::sync::Arc::from("ok"),
+            subagent_id: "sub-done".into(),
+            child_session_id: "sub-done".into(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        coordinator.send_message_to("session-A", "sub-done", "x"),
+        SubagentMessageOutcome::NotRunning {
+            subagent_id: "sub-done".into(),
+            status: "completed".into(),
+        }
+    );
+    assert!(rx_done.try_recv().is_err());
+
+    // Failed + cancelled terminal statuses.
+    coordinator.insert(dummy_tracker("sub-fail", "session-A", "explore", "fail task"));
+    coordinator.move_to_completed(
+        "sub-fail",
+        "fail task".into(),
+        "explore".into(),
+        SubagentResult {
+            success: false,
+            output: std::sync::Arc::from(""),
+            error: Some("boom".into()),
+            subagent_id: "sub-fail".into(),
+            child_session_id: "sub-fail".into(),
+            ..Default::default()
+        },
+    );
+    coordinator.insert(dummy_tracker(
+        "sub-cancel",
+        "session-A",
+        "explore",
+        "cancel task",
+    ));
+    coordinator.move_to_completed(
+        "sub-cancel",
+        "cancel task".into(),
+        "explore".into(),
+        SubagentResult {
+            success: false,
+            cancelled: true,
+            output: std::sync::Arc::from(""),
+            subagent_id: "sub-cancel".into(),
+            child_session_id: "sub-cancel".into(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        coordinator.send_message_to("session-A", "sub-fail", "x"),
+        SubagentMessageOutcome::NotRunning {
+            subagent_id: "sub-fail".into(),
+            status: "failed".into(),
+        }
+    );
+    assert_eq!(
+        coordinator.send_message_to("session-A", "sub-cancel", "x"),
+        SubagentMessageOutcome::NotRunning {
+            subagent_id: "sub-cancel".into(),
+            status: "cancelled".into(),
+        }
+    );
+
+    // Pending (initializing) and unknown.
+    coordinator.insert_pending(PendingSubagent {
+        subagent_id: "sub-init".into(),
+        subagent_type: "plan".into(),
+        description: "init task".into(),
+        persona: None,
+        parent_prompt_id: None,
+        parent_session_id: "session-A".into(),
+        started_at: std::time::Instant::now(),
+        run_in_background: true,
+        surface_completion: true,
+        color: None,
+        cancel_token: CancellationToken::new(),
+    });
+    assert_eq!(
+        coordinator.send_message_to("session-A", "sub-init", "x"),
+        SubagentMessageOutcome::NotRunning {
+            subagent_id: "sub-init".into(),
+            status: "initializing".into(),
+        }
+    );
+    assert_eq!(
+        coordinator.send_message_to("session-A", "nope", "x"),
+        SubagentMessageOutcome::NotFound
+    );
+
+    // Another parent's active tracker must not leak into session-A's list.
+    coordinator.insert(dummy_tracker("sub-other", "session-B", "explore", "other"));
+    // Stage 1 naming: reserve names, send by name, duplicate/invalid/forbidden errors.
+    let runner_name = coordinator.reserve_name("session-A", Some("runner"), "sub-run").unwrap();
+    assert_eq!(runner_name, "runner");
+    assert_eq!(coordinator.reserve_name("session-A", Some("runner"), "someone-else"), Err("subagent_name_duplicate"));
+    assert_eq!(coordinator.reserve_name("session-A", Some("main"), "x1"), Err("subagent_name_invalid"));
+    assert_eq!(coordinator.reserve_name("session-A", Some("lead"), "x2"), Err("subagent_name_invalid"));
+    assert_eq!(coordinator.reserve_name("session-A", Some("Bad Name"), "x3"), Err("subagent_name_invalid"));
+    let auto = coordinator.reserve_name("session-A", None, "auto-1").unwrap();
+    assert_eq!(auto, "agent-1");
+    coordinator.release_name("auto-1");
+    // Released name can be reused.
+    assert_eq!(coordinator.reserve_name("session-A", Some("agent-1"), "auto-2").unwrap(), "agent-1");
+    coordinator.release_name("auto-2");
+    // Send by name resolves to the running subagent id and delivers a real command.
+    let outcome_by_name = coordinator.send_message_to("session-A", "runner", "按名字发送");
+    assert!(matches!(
+        outcome_by_name,
+        SubagentMessageOutcome::Delivered { ref subagent_id, .. } if subagent_id == "sub-run"
+    ));
+    match rx.try_recv().expect("name-addressed AgentMessage must arrive") {
+        crate::session::SessionCommand::AgentMessage { text, .. } => {
+            assert_eq!(text, "按名字发送");
+        }
+        _ => panic!("expected AgentMessage via name resolution"),
+    }
+
+    let listing = coordinator.list_for_parent("session-A");
+    assert_eq!(listing.running, 2, "session-A owns 1 active (sub-run) + 1 pending (sub-init)");
+    assert_eq!(listing.limit, coordinator.max_concurrent_for_tests());
+    let rows = &listing.subagents;
+    let ids: Vec<&str> = rows.iter().map(|r| r.subagent_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["sub-cancel", "sub-done", "sub-fail", "sub-init", "sub-run"],
+        "list_for_parent must be sorted by id and parent-scoped"
+    );
+    let status_of = |id: &str| {
+        rows.iter()
+            .find(|r| r.subagent_id == id)
+            .map(|r| r.status.as_str())
+            .unwrap()
+    };
+    assert_eq!(status_of("sub-run"), "running");
+    assert_eq!(status_of("sub-init"), "initializing");
+    assert_eq!(status_of("sub-done"), "completed");
+    assert_eq!(status_of("sub-fail"), "failed");
+    assert_eq!(status_of("sub-cancel"), "cancelled");
+    let run_row = rows.iter().find(|r| r.subagent_id == "sub-run").unwrap();
+    assert_eq!(run_row.name.as_deref(), Some("runner"));
+    assert!(coordinator.list_for_parent("session-B").subagents.iter().any(|r| r.subagent_id == "sub-other"));
+    assert!(coordinator.list_for_parent("session-C").subagents.is_empty());
+    // Session-B active only counts for session-B.
+    assert_eq!(coordinator.list_for_parent("session-B").running, 1);
+
+    // Stage 1 disk fallback: after TTL eviction the meta.json rows still list.
+    let tmp = tempfile::TempDir::new().unwrap();
+    let sub_root = tmp.path().join("subagents");
+    for (id, status, name) in [
+        ("disk-1", "completed", Some("archivist")),
+        ("disk-2", "failed", None),
+        // same id as in-memory completed -> must dedupe (memory wins)
+        ("sub-done", "completed", Some("dup")),
+    ] {
+        let dir = sub_root.join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let meta = serde_json::json!({
+            "subagent_id": id,
+            "name": name,
+            "parent_session_id": "session-A",
+            "child_session_id": id,
+            "subagent_type": "explore",
+            "description": format!("disk {id}"),
+            "prompt": "p",
+            "status": status,
+            "started_at": "2026-12-22T00:00:00Z"
+        });
+        std::fs::write(dir.join("meta.json"), meta.to_string()).unwrap();
+    }
+    // corrupt meta skipped with warning (no panic)
+    std::fs::create_dir_all(sub_root.join("bad")).unwrap();
+    std::fs::write(sub_root.join("bad").join("meta.json"), "not-json").unwrap();
+    // other parent's meta skipped
+    std::fs::create_dir_all(sub_root.join("other-parent")).unwrap();
+    std::fs::write(
+        sub_root.join("other-parent").join("meta.json"),
+        serde_json::json!({
+            "subagent_id": "other-parent",
+            "parent_session_id": "session-Z",
+            "child_session_id": "other-parent",
+            "subagent_type": "explore",
+            "description": "z",
+            "prompt": "p",
+            "status": "completed",
+            "started_at": "2026-12-22T00:00:00Z"
+        }).to_string(),
+    ).unwrap();
+    let disk_listing = coordinator.list_for_parent_in_dir("session-A", Some(tmp.path()));
+    let disk_ids: Vec<&str> = disk_listing.subagents.iter().map(|r| r.subagent_id.as_str()).collect();
+    assert_eq!(
+        disk_ids,
+        vec!["disk-1", "disk-2", "sub-cancel", "sub-done", "sub-fail", "sub-init", "sub-run"],
+        "disk fallback must add only matching-parent, non-duplicate terminal rows in stable order"
+    );
+    let disk1 = disk_listing.subagents.iter().find(|r| r.subagent_id == "disk-1").unwrap();
+    assert_eq!(disk1.name.as_deref(), Some("archivist"));
+    assert_eq!(disk1.status, "completed");
+    assert_eq!(disk1.description, "disk disk-1");
+    let dup = disk_listing.subagents.iter().filter(|r| r.subagent_id == "sub-done").count();
+    assert_eq!(dup, 1, "in-memory sub-done must win over disk duplicate");
+    assert_eq!(disk_listing.running, 2, "disk rows do not change running capacity");
+}
+
+/// Stage 2: interrupt sends InterruptTurn and marks the target; idle residency
+/// parks/wakes/evicts; completed targets produce serialized restore requests
+/// with name rebinding; wait helper yields Input on bump and TimedOut.
+#[tokio::test]
+async fn stage2_interrupt_idle_evict_restore_and_wait() {
+    use cf_tools::implementations::qidi_build::task::types::{
+        SubagentInterruptOutcome, SubagentMessageOutcome, SubagentResult,
+        SubagentWaitInputOutcome,
+    };
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let mut coordinator = SubagentCoordinator::new();
+            let (tx_i, mut rx_i) = tokio::sync::mpsc::unbounded_channel();
+            let mut t = dummy_tracker("sub-i", "session-A", "explore", "park task");
+            t.child_handle.cmd_tx = tx_i;
+            t.child_session_id = acp::SessionId::new("child-i");
+            coordinator.insert(t);
+            assert_eq!(
+                coordinator.interrupt_target("session-A", "sub-i"),
+                SubagentInterruptOutcome::Accepted { subagent_id: "sub-i".into() }
+            );
+            match rx_i.try_recv().expect("InterruptTurn command sent") {
+                crate::session::SessionCommand::InterruptTurn { trigger } => {
+                    assert_eq!(trigger.as_deref(), Some("interrupt_turn"));
+                }
+                _ => panic!("expected InterruptTurn"),
+            }
+            let (wake_tx, mut wake_rx) = tokio::sync::mpsc::unbounded_channel();
+            coordinator.park_idle("sub-i", wake_tx);
+            assert!(coordinator.is_idle_resident("sub-i"));
+            assert_eq!(
+                coordinator.interrupt_target("session-A", "sub-i"),
+                SubagentInterruptOutcome::Noop { subagent_id: "sub-i".into() }
+            );
+            match coordinator.send_message_to("session-A", "sub-i", "wake up") {
+                SubagentMessageOutcome::Delivered { subagent_id, status, .. } => {
+                    assert_eq!(subagent_id, "sub-i");
+                    assert_eq!(status, "idle");
+                }
+                other => panic!("expected idle delivery, got {other:?}"),
+            }
+            assert_eq!(wake_rx.recv().await.as_deref(), Some("wake up"));
+            assert!(!coordinator.is_idle_resident("sub-i"));
+
+            // Idle TTL eviction closes the child and moves it to cancelled completed.
+            let (tx_e, mut rx_e) = tokio::sync::mpsc::unbounded_channel();
+            let mut te = dummy_tracker("sub-e", "session-A", "explore", "evict task");
+            te.child_handle.cmd_tx = tx_e;
+            coordinator.insert(te);
+            let (wake_e, _) = tokio::sync::mpsc::unbounded_channel();
+            coordinator.park_idle("sub-e", wake_e);
+            let evicted = coordinator.evict_stale_idle(
+                std::time::Instant::now() + std::time::Duration::from_secs(1000),
+                std::time::Duration::from_secs(900),
+            );
+            assert!(evicted.contains(&"sub-e".to_string()));
+            assert!(!coordinator.is_idle_resident("sub-e"));
+            match rx_e.try_recv().expect("cancel on eviction") {
+                crate::session::SessionCommand::Cancel { trigger, .. } => {
+                    assert_eq!(trigger.as_deref(), Some("idle_ttl"));
+                }
+                _ => panic!("expected Cancel on idle eviction"),
+            }
+            let listing = coordinator.list_for_parent("session-A");
+            let ev = listing.subagents.iter().find(|r| r.subagent_id == "sub-e").unwrap();
+            assert_eq!(ev.status, "cancelled");
+
+            // Completed target auto-restore request + restoring dedupe + name rebind.
+            let mut done = dummy_tracker("sub-done2", "session-A", "general-purpose", "done task");
+            done.child_session_id = acp::SessionId::new("child-done2");
+            coordinator.insert(done);
+            coordinator.move_to_completed(
+                "sub-done2",
+                "done task".into(),
+                "general-purpose".into(),
+                SubagentResult {
+                    success: true,
+                    output: std::sync::Arc::from("ok"),
+                    subagent_id: "sub-done2".into(),
+                    child_session_id: "child-done2".into(),
+                    ..Default::default()
+                },
+            );
+            coordinator
+                .reserve_name("session-A", Some("archivist"), "sub-done2")
+                .unwrap();
+            let (req, new_id) = coordinator
+                .begin_restore("session-A", "sub-done2", "continue please")
+                .expect("restore plan");
+            assert_eq!(req.resume_from.as_deref(), Some("sub-done2"));
+            assert_eq!(req.prompt, "continue please");
+            assert_eq!(req.parent_session_id, "session-A");
+            assert_eq!(req.name.as_deref(), Some("archivist"));
+            assert_eq!(req.subagent_type, "general-purpose");
+            assert!(req.run_in_background);
+            assert_eq!(coordinator.name_of(&new_id).as_deref(), Some("archivist"));
+            // The restored subagent goes through the normal spawn admission
+            // path, which re-reserves the rebound name for the new id.
+            assert_eq!(
+                coordinator.reserve_name("session-A", Some("archivist"), &new_id),
+                Ok("archivist".to_string())
+            );
+            // Once the restored subagent is admitted, the reborn name resolves to it.
+            let restored = dummy_tracker(&new_id, "session-A", "general-purpose", "resumed");
+            coordinator.insert(restored);
+            assert_eq!(
+                coordinator.resolve_target("session-A", "archivist"),
+                Some(new_id.clone())
+            );
+            assert_eq!(
+                coordinator
+                    .begin_restore("session-A", "sub-done2", "again")
+                    .err(),
+                Some("restoring")
+            );
+            coordinator.clear_restoring("sub-done2");
+
+            // Failed restore releases the new name and keeps the old target
+            // addressable by its original name for a retry.
+            let mut done3 = dummy_tracker("sub-done3", "session-A", "general-purpose", "done3");
+            done3.child_session_id = acp::SessionId::new("child-done3");
+            coordinator.insert(done3);
+            coordinator.move_to_completed(
+                "sub-done3",
+                "done3".into(),
+                "general-purpose".into(),
+                SubagentResult {
+                    success: true,
+                    output: std::sync::Arc::from("ok"),
+                    subagent_id: "sub-done3".into(),
+                    child_session_id: "child-done3".into(),
+                    ..Default::default()
+                },
+            );
+            coordinator
+                .reserve_name("session-A", Some("scribe"), "sub-done3")
+                .unwrap();
+            let (_req3, new_id3) = coordinator
+                .begin_restore("session-A", "sub-done3", "retry")
+                .expect("restore plan 3");
+            let mut failed_tracker =
+                dummy_tracker(&new_id3, "session-A", "general-purpose", "failed restore");
+            failed_tracker.child_session_id = acp::SessionId::new("child-done3b");
+            coordinator.insert(failed_tracker);
+            coordinator.move_to_completed(
+                &new_id3,
+                "failed restore".into(),
+                "general-purpose".into(),
+                SubagentResult {
+                    success: false,
+                    error: Some("boom".into()),
+                    subagent_id: new_id3.clone(),
+                    child_session_id: "child-done3b".into(),
+                    ..Default::default()
+                },
+            );
+            coordinator.finish_restore("session-A", "sub-done3", &new_id3);
+            assert_eq!(coordinator.name_of("sub-done3").as_deref(), Some("scribe"));
+            assert_eq!(coordinator.name_of(&new_id3), None);
+            assert_eq!(
+                coordinator.resolve_target("session-A", "scribe"),
+                Some("sub-done3".to_string())
+            );
+
+            // wait helper: hit on sequence bump, timeout without bump.
+            let (seq, _notify) = coordinator.inbox_handle();
+            let seq_bump = seq.clone();
+            let bumper = tokio::task::spawn_local(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                seq_bump.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            });
+            let hit =
+                SubagentCoordinator::wait_for_inbox_sequence(seq.clone(), 1000).await;
+            bumper.await.unwrap();
+            assert!(
+                matches!(hit, SubagentWaitInputOutcome::Input { .. }),
+                "bump must wake wait: {hit:?}"
+            );
+            let timed =
+                SubagentCoordinator::wait_for_inbox_sequence(seq, 60).await;
+            assert!(
+                matches!(timed, SubagentWaitInputOutcome::TimedOut { .. }),
+                "no bump must time out: {timed:?}"
+            );
+        })
+        .await;
+}
+
+/// Stage 3 authorization: same-root sibling/root delivery, self-send and
+/// cross-tree rejection, and id-or-name resolution for child senders.
+#[tokio::test]
+async fn stage3_bidirectional_authorization_and_root_routing() {
+    use cf_tools::implementations::qidi_build::task::types::SubagentMessageOutcome;
+    let mut coordinator = SubagentCoordinator::new();
+    let (tx_a, mut rx_a) = tokio::sync::mpsc::unbounded_channel();
+    let mut a = dummy_tracker("sub-a", "session-A", "explore", "a");
+    a.child_handle.cmd_tx = tx_a;
+    a.child_session_id = acp::SessionId::new("child-a");
+    coordinator.insert(a);
+    coordinator.reserve_name("session-A", Some("alpha"), "sub-a").unwrap();
+    let (tx_b, mut rx_b) = tokio::sync::mpsc::unbounded_channel();
+    let mut b = dummy_tracker("sub-b", "session-A", "explore", "b");
+    b.child_handle.cmd_tx = tx_b;
+    b.child_session_id = acp::SessionId::new("child-b");
+    coordinator.insert(b);
+    let (tx_x, _rx_x) = tokio::sync::mpsc::unbounded_channel();
+    let mut x = dummy_tracker("sub-x", "session-B", "explore", "x");
+    x.child_handle.cmd_tx = tx_x;
+    x.child_session_id = acp::SessionId::new("child-x");
+    coordinator.insert(x);
+
+    // Child A -> sibling B by id: sender attribution uses A's name.
+    let out = coordinator.send_message_to("child-a", "sub-b", "hi b");
+    assert!(matches!(out, SubagentMessageOutcome::Delivered { ref subagent_id, .. } if subagent_id == "sub-b"));
+    match rx_b.try_recv().unwrap() {
+        crate::session::SessionCommand::AgentMessage { sender_name, text, .. } => {
+            assert_eq!(sender_name, "alpha");
+            assert_eq!(text, "hi b");
+        }
+        _ => panic!("expected AgentMessage to sibling"),
+    }
+    // Self-send rejected by id and by name.
+    assert!(matches!(
+        coordinator.send_message_to("child-a", "sub-a", "loop"),
+        SubagentMessageOutcome::SelfSendForbidden { .. }
+    ));
+    assert!(matches!(
+        coordinator.send_message_to("child-a", "alpha", "loop"),
+        SubagentMessageOutcome::SelfSendForbidden { .. }
+    ));
+    // Cross-tree rejected (no leak).
+    assert_eq!(
+        coordinator.send_message_to("child-a", "sub-x", "cross"),
+        SubagentMessageOutcome::NotFound
+    );
+    assert_eq!(
+        coordinator.send_message_to("session-A", "sub-x", "cross-root"),
+        SubagentMessageOutcome::NotFound
+    );
+    // Child A -> root main routes to root.
+    match coordinator.send_message_to("child-a", "main", "to root") {
+        SubagentMessageOutcome::RouteToRoot { root_session_id, sender_name, text, .. } => {
+            assert_eq!(root_session_id, "session-A");
+            assert_eq!(sender_name, "alpha");
+            assert_eq!(text, "to root");
+        }
+        other => panic!("expected RouteToRoot, got {other:?}"),
+    }
+    // Root -> child by name.
+    let out = coordinator.send_message_to("session-A", "alpha", "from root");
+    assert!(matches!(out, SubagentMessageOutcome::Delivered { ref subagent_id, .. } if subagent_id == "sub-a"));
+    match rx_a.try_recv().unwrap() {
+        crate::session::SessionCommand::AgentMessage { sender_name, text, .. } => {
+            assert_eq!(sender_name, "main");
+            assert_eq!(text, "from root");
+        }
+        _ => panic!("expected AgentMessage to child"),
+    }
+    // Subagent-scope listing maps to the root scope.
+    let listing = coordinator.list_for_parent("child-a");
+    assert!(listing.subagents.iter().any(|r| r.subagent_id == "sub-a"));
+    assert!(listing.subagents.iter().any(|r| r.subagent_id == "sub-b"));
+    assert!(!listing.subagents.iter().any(|r| r.subagent_id == "sub-x"));
+}

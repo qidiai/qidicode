@@ -1,4 +1,4 @@
-﻿//! The session actor's main loop (`run_session`): command dispatch, idle
+//! The session actor's main loop (`run_session`): command dispatch, idle
 //! arms, and the free helpers only the loop consumes.
 #![allow(clippy::items_after_test_module)]
 use super::*;
@@ -217,12 +217,14 @@ pub(super) async fn run_session(
             result); session.handle_completion(prompt_id, result). await; session
             .drain_monitor_buffer_to_pending(). await; if let Some(message) =
             infra_pause_message { session.apply_infra_pause_after_turn_err(message).
-            await; } session.handle_turn_end(turn_succeeded). await; if session
+            await; } session.handle_turn_end(turn_succeeded). await; let parked =
+            session.tool_context.parked_after_interrupt.load(
+            std::sync::atomic::Ordering::Relaxed); if !parked { if session
             .flush_stranded_interjections(). await {
             tracing::info!("Flushed stranded interjection(s) into prompt turns"); }
             SessionActor::maybe_start_running_task(session.clone(), completion_tx
             .clone()). await; SessionActor::maybe_drain_notifications(session.clone(),
-            completion_tx.clone()). await; session.emit_session_idle_if_idle(). await; {
+            completion_tx.clone()). await; } session.emit_session_idle_if_idle(). await; {
             let s = session.clone(); tokio::task::spawn_local(async move { s
             .maybe_fire_laziness_check(). await; }); } } maybe_cmd = cmd_rx.recv() => {
             let Some(cmd) = maybe_cmd else { let envelope = session
@@ -287,7 +289,8 @@ pub(super) async fn run_session(
             SessionCommand::Prompt { prompt_id, prompt_blocks, prompt_mode,
             artifact_upload_ctx, client_identifier, screen_mode, verbatim, traceparent,
             json_schema, send_now, respond_to, persist_ack, parsed_prompt_tx } => {
-            session.ensure_prefix_ready(). await; let origin =
+            session.tool_context.parked_after_interrupt.store(false,
+            std::sync::atomic::Ordering::Relaxed); session.ensure_prefix_ready(). await; let origin =
             super::PromptOrigin::from_prompt_id(& prompt_id); if ! origin.is_synthetic()
             { let mut state = session.state.lock(). await; state.notifications_suppressed
             = false; session.user_input_generation.fetch_add(1,
@@ -436,7 +439,11 @@ pub(super) async fn run_session(
             expected_version, owner.as_deref(), new_text.as_deref()). await; if
             cancel_for_send_now { session.cancel_turn_for_send_now(& mut replay_buffer).
             await; } SessionActor::maybe_start_running_task(session.clone(),
-            completion_tx.clone()). await; } SessionCommand::Cancel { cancel_subagents,
+            completion_tx.clone()). await; } SessionCommand::InterruptTurn { trigger } => {
+            session.tool_context.parked_after_interrupt.store(true,
+            std::sync::atomic::Ordering::Relaxed); session.cancel_running_task(false,
+            false, false, trigger,). await; }
+            SessionCommand::Cancel { cancel_subagents,
             kill_background_tasks, rewind_if_pristine, trigger, } => { if let
             Some(notification) = replay_buffer.flush() { session
             .emit_buffered(notification). await; } session.pending_interjections.clear();
@@ -756,9 +763,19 @@ pub(super) async fn run_session(
             u32, redirect_kind : crate ::session::events::RedirectKind::Interjection, });
             let turn_running = session.current_prompt_id.lock().ok().and_then(| g | g
             .clone()).is_some(); if turn_running { session.pending_interjections
-            .push(PendingInterjection { text, attachments : images, });
+            .push(PendingInterjection { text, attachments : images, source :
+            PendingInterjectionSource::User, });
             tracing::info!("Queued mid-turn interjection"); } else { session
             .queue_interjection_fallback_prompt(text, images, true). await;
+            SessionActor::maybe_start_running_task(session.clone(), completion_tx
+            .clone(),). await; } } SessionCommand::AgentMessage { sender_name, text, message_id } => {
+            tracing::info!(message_id = % message_id, sender = % sender_name,
+            "Session received agent message"); let turn_running = session
+            .current_prompt_id.lock().ok().and_then(| g | g.clone()).is_some(); if
+            turn_running { session.pending_interjections.push(PendingInterjection {
+            text, attachments : vec![], source : PendingInterjectionSource::AgentMessage {
+            sender_name }, }); tracing::info!("Queued mid-turn agent message"); } else {
+            session.queue_agent_message_fallback_prompt(sender_name, text, true). await;
             SessionActor::maybe_start_running_task(session.clone(), completion_tx
             .clone(),). await; } } SessionCommand::GoalSummaryTurn { prompt_text } => {
             let prompt_id = format!("goal-summary-{}", uuid::Uuid::now_v7()); let

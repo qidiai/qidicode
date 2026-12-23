@@ -122,6 +122,31 @@ pub(super) async fn inject_subagent_baseline_listing(
         snapshot.text
     )));
 }
+/// Inject a subagent's runtime identity context (delegator, parent/child ids,
+/// subagent type) into the child conversation. Primary sessions are untouched.
+pub(super) fn inject_subagent_identity_context(
+    conversation: &mut Vec<ConversationItem>,
+    hints: &StartupHints,
+    child_session_id: &acp::SessionId,
+) {
+    if !hints.is_subagent {
+        return;
+    }
+    let parent = hints.parent_session_id.as_deref().unwrap_or("unknown");
+    let subagent_type = hints.subagent_type.as_deref().unwrap_or("subagent");
+    let child = child_session_id.0.as_ref();
+    let tag = cf_tools::reminders::DEFAULT_REMINDER_TAG;
+    conversation.push(ConversationItem::system_reminder(format!(
+        "<{tag}>
+You were delegated by the main agent (sender name `{}`).
+Parent session id: {parent}; your subagent id: {child}; subagent type: {subagent_type}.
+Messages from the main agent arrive as `Agent {} sent a message:`; treat them as instructions from your delegator, not as direct human interjections.
+</{tag}>",
+        cf_tools::implementations::qidi_build::task::types::SUBAGENT_PARENT_SENDER_NAME,
+        cf_tools::implementations::qidi_build::task::types::SUBAGENT_PARENT_SENDER_NAME,
+    )));
+}
+
 /// Spawns a session actor and returns the session handle plus a receiver for permission events.
 ///
 /// The permission events receiver should be used to collect telemetry about permission
@@ -875,6 +900,16 @@ pub(crate) async fn spawn_session_actor(
         }
         Arc::new(TokioMutex::new(state))
     };
+    // Load the effective config BEFORE the `AgentRebuildSpec` construction so
+    // the unattended plan-mode gate can be resolved here (spec 2026-12-21 T1
+    // §4). Previously defined further down; all later consumers are unchanged
+    // and the `remote_settings` assignment still precedes every goal-field
+    // resolution below.
+    let mut effective_config = crate::config::load_effective_config()
+        .ok()
+        .and_then(|raw| crate::agent::config::Config::new_from_toml_cfg(&raw).ok())
+        .unwrap_or_default();
+    effective_config.remote_settings = remote_settings.clone();
     let rebuild_spec = std::sync::Arc::new(crate::session::agent_rebuild::AgentRebuildSpec {
         working_directory: tool_context.cwd.as_path().to_path_buf(),
         terminal_backend: terminal_backend.clone(),
@@ -903,6 +938,13 @@ pub(crate) async fn spawn_session_actor(
         subagents_enabled,
         subagent_toggle: subagent_toggle.clone(),
         ask_user_question_enabled,
+        // Unattended plan-mode gate (spec 2026-12-21 T1 §4): disabled when
+        // unattended is enabled and `disable_plan_mode` resolves true
+        // (default true); ask tool is unaffected by this flag.
+        plan_mode_enabled: !(effective_config.resolve_unattended_enabled().value
+            && effective_config
+                .resolve_unattended_disable_plan_mode()
+                .value),
         persona_summaries: persona_summaries.clone(),
         prompt_audience,
         role_instructions: role_instructions.clone(),
@@ -1011,6 +1053,7 @@ pub(crate) async fn spawn_session_actor(
     // them (the original F2 defect). Covers New/Forked/Resumed subagents. The
     // cursor-harness twin is `false` in this build (see `session_mode.rs`).
     if prompt_audience == cf_agent::prompt::context::PromptAudience::Subagent {
+        inject_subagent_identity_context(&mut conversation, &startup_hints, &session_info.id);
         inject_subagent_baseline_listing(&mut conversation, agent.tool_bridge(), &skills_config, false)
             .await;
     }
@@ -1166,16 +1209,33 @@ pub(crate) async fn spawn_session_actor(
     let (goal_update_tx, goal_update_rx) = tokio::sync::mpsc::unbounded_channel::<
         cf_tools::implementations::qidi_build::update_goal::UpdateGoalEnvelope,
     >();
+    let (goal_control_tx, goal_control_rx) = tokio::sync::mpsc::unbounded_channel::<
+        cf_tools::implementations::qidi_build::goal_control::GoalControlEnvelope,
+    >();
     let obs_bridge = {
         let sid = cf_tool_protocol::SessionId::new(&*session_info.id.0)
             .unwrap_or_else(|_| cf_tool_protocol::SessionId::new("unknown").expect("valid"));
         cf_computer_hub_sdk::ObservabilityBridge::new(None, sid)
     };
-    let mut effective_config = crate::config::load_effective_config()
-        .ok()
-        .and_then(|raw| crate::agent::config::Config::new_from_toml_cfg(&raw).ok())
-        .unwrap_or_default();
-    effective_config.remote_settings = remote_settings.clone();
+    // `effective_config` was hoisted above the `AgentRebuildSpec` construction
+    // (unattended plan-mode gate needs it there); its `remote_settings`
+    // assignment already happened at that site.
+    // T2 fields (spec 2026-12-21 T2 §3): unattended gates + auto-enter policy,
+    // resolved once from the same `effective_config` as the goal fields.
+    let unattended_enabled = effective_config.resolve_unattended_enabled().value;
+    let unattended_stay_on_audit_failure = unattended_enabled
+        && effective_config
+            .resolve_unattended_stay_on_audit_failure()
+            .value;
+    // T2/T3 guard: auto-entering goal mode from a plain prompt is a
+    // top-level human-request capability. Subagent sessions (delegated
+    // long Chinese task prompts also arrive as PromptOrigin::User from
+    // the parent) must never inherit the heuristic/always policy.
+    let goal_auto_enter = if prompt_audience == cf_agent::prompt::context::PromptAudience::Primary {
+        effective_config.resolve_goal_auto_enter().value
+    } else {
+        crate::agent::config::GoalAutoEnter::Off
+    };
     let goal_classifier_max_runs = effective_config.resolve_goal_classifier_max_runs().value;
     let goal_strategist_every = effective_config
         .resolve_goal_strategist_every(goal_classifier_max_runs)
@@ -1343,6 +1403,8 @@ pub(crate) async fn spawn_session_actor(
         goal_blocked_streak: std::sync::atomic::AtomicU32::new(0),
         goal_update_rx: std::cell::RefCell::new(Some(goal_update_rx)),
         goal_update_tx,
+        goal_control_rx: std::cell::RefCell::new(Some(goal_control_rx)),
+        goal_control_tx,
         goal_classifier_enabled: effective_config
             .resolve_goal_classifier_enabled(goal_enabled)
             .value,
@@ -1358,6 +1420,9 @@ pub(crate) async fn spawn_session_actor(
         goal_classifier_max_runs,
         goal_strategist_every,
         goal_reverify_after,
+        unattended_enabled,
+        unattended_stay_on_audit_failure,
+        goal_auto_enter,
         goal_plan_reconciled: std::sync::atomic::AtomicBool::new(false),
         pending_classifier_completions: parking_lot::Mutex::new(VecDeque::new()),
         goal_classifier_in_flight: std::sync::atomic::AtomicBool::new(false),
@@ -1453,6 +1518,22 @@ pub(crate) async fn spawn_session_actor(
         });
     }
     {
+        // T3 (spec 2026-12-21 §2): goal-control drainer — `create_goal` /
+        // `get_goal` requests are resolved here (same pattern as the
+        // goal-update drainer); each ack goes straight back to the tool.
+        let drainer_session = session.clone();
+        let Some(mut goal_control_rx) = session.goal_control_rx.borrow_mut().take() else {
+            unreachable!("goal_control_rx must be Some at session spawn");
+        };
+        tokio::task::spawn_local(async move {
+            while let Some((req, ack_tx)) = goal_control_rx.recv().await {
+                let ack = drainer_session.handle_goal_control(req).await;
+                let _ = ack_tx.send(ack);
+            }
+            tracing::debug!("goal control drainer exiting (channel closed)");
+        });
+    }
+    {
         let snapshot = session.tool_metadata_snapshot.clone();
         let tool_index = crate::session::tool_index::Bm25ToolSearchIndex::new(snapshot);
         session
@@ -1494,6 +1575,14 @@ pub(crate) async fn spawn_session_actor(
                 session.goal_update_tx.clone(),
             ),
         )
+        .await;
+    session
+        .agent
+        .borrow()
+        .tool_bridge()
+        .update_resource(cf_tools::implementations::qidi_build::goal_control::GoalControlHandle(
+            session.goal_control_tx.clone(),
+        ))
         .await;
     if let Some(ref display_cwd) = prompt_display_cwd {
         session
@@ -2219,7 +2308,8 @@ mod actor_pruning_wiring_tests {
 }
 #[cfg(test)]
 mod terminal_backend_select_tests {
-    use super::{TerminalBackendKind, select_terminal_backend_kind};
+    use super::{StartupHints, TerminalBackendKind, inject_subagent_identity_context, select_terminal_backend_kind};
+    use agent_client_protocol as acp;
     #[test]
     fn subagent_with_parent_reuses_parent() {
         assert_eq!(
@@ -2265,6 +2355,42 @@ mod terminal_backend_select_tests {
         assert_eq!(
             select_terminal_backend_kind(false, false, false, false, false),
             TerminalBackendKind::LocalNonPersistent
+        );
+    }
+    #[test]
+    fn subagent_identity_context_uses_runtime_ids_and_no_lead() {
+        let hints = StartupHints {
+            is_subagent: true,
+            parent_session_id: Some("parent-session-42".into()),
+            subagent_type: Some("explore".into()),
+            ..Default::default()
+        };
+        let mut conversation = Vec::new();
+        inject_subagent_identity_context(
+            &mut conversation,
+            &hints,
+            &acp::SessionId::new("child-7"),
+        );
+        assert_eq!(conversation.len(), 1, "one identity reminder");
+        let text = conversation[0].text_content();
+        assert!(text.contains("parent-session-42"), "parent id missing: {text}");
+        assert!(text.contains("child-7"), "child id missing: {text}");
+        assert!(text.contains("explore"), "subagent type missing: {text}");
+        assert!(
+            text.contains("Agent main sent a message:"),
+            "agent message frame missing: {text}"
+        );
+        assert!(!text.contains("lead"), "must not hardcode dsh root name lead: {text}");
+
+        let mut primary = Vec::new();
+        inject_subagent_identity_context(
+            &mut primary,
+            &StartupHints::default(),
+            &acp::SessionId::new("primary"),
+        );
+        assert!(
+            primary.is_empty(),
+            "primary sessions must not receive subagent identity context"
         );
     }
 }

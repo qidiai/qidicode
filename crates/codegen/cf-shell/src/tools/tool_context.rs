@@ -115,6 +115,11 @@ pub struct ToolContext {
     /// Shared `Arc` written at one chokepoint — see
     /// `SessionActor::set_goal_loop_active_resource` for the rationale.
     pub goal_loop_active_gate: Arc<std::sync::atomic::AtomicBool>,
+    /// Stage 2 park gate: set by `SessionCommand::InterruptTurn` so the turn-end
+    /// completion branch skips flushing pending interjections / auto-starting a
+    /// new turn while the parent parks this subagent idle. Cleared by the next
+    /// `SessionCommand::Prompt`.
+    pub parked_after_interrupt: Arc<std::sync::atomic::AtomicBool>,
     /// Count of interruptible blocking waits the running turn is parked in (via
     /// [`BlockingWaitGuard`]). `queue_input` reads it: a prompt arriving while
     /// non-zero takes the send-now path.
@@ -167,6 +172,7 @@ impl ToolContext {
                 cf_tools::reminders::task_completion::DEFAULT_TASK_OUTPUT_TOOL.to_string(),
             auto_wake_enabled: true,
             goal_loop_active_gate: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            parked_after_interrupt: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             blocking_wait_depth: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             progress_tracker: Arc::new(ProgressTracker::new()),
         }
@@ -205,6 +211,7 @@ impl ToolContext {
                 cf_tools::reminders::task_completion::DEFAULT_TASK_OUTPUT_TOOL.to_string(),
             auto_wake_enabled: true,
             goal_loop_active_gate: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            parked_after_interrupt: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             blocking_wait_depth: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             progress_tracker: Arc::new(ProgressTracker::new()),
         }
@@ -264,6 +271,7 @@ mod tests {
                     cf_tools::reminders::task_completion::DEFAULT_TASK_OUTPUT_TOOL.to_string(),
                 auto_wake_enabled: true,
                 goal_loop_active_gate: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            parked_after_interrupt: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 blocking_wait_depth: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                 progress_tracker: Arc::new(ProgressTracker::new()),
             }

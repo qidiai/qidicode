@@ -167,6 +167,20 @@ fn wait_tasks_tool_config() -> ToolConfig {
 fn kill_task_tool_config() -> ToolConfig {
     ToolConfig::from(&qidi_build::KillTaskTool).with_name("kill_command_or_subagent")
 }
+/// T4: steer a running subagent (model-facing name `send_subagent_message`).
+fn send_subagent_message_tool_config() -> ToolConfig {
+    ToolConfig::from(&qidi_build::SendSubagentMessageTool).with_name("send_subagent_message")
+}
+/// T4: list tracked subagents and their status (model-facing name `list_subagents`).
+fn list_subagents_tool_config() -> ToolConfig {
+    ToolConfig::from(&qidi_build::ListSubagentsTool).with_name("list_subagents")
+}
+fn interrupt_subagent_tool_config() -> ToolConfig {
+    ToolConfig::from(&qidi_build::InterruptSubagentTool).with_name("interrupt_subagent")
+}
+fn wait_agent_tool_config() -> ToolConfig {
+    ToolConfig::from(&qidi_build::WaitAgentTool).with_name("wait_agent")
+}
 /// Complete workspace-executable toolset for hub registration.
 ///
 /// Extends `default_qidi_build_toolset()` with tools that are dynamically
@@ -287,6 +301,12 @@ fn default_qidi_build_toolset() -> ToolServerConfig {
             task_output_tool_config(),
             wait_tasks_tool_config(),
             task_tool_config(),
+            // T4: registered AFTER TaskTool so tool_for_kind(Task) stays
+            // `spawn_subagent` (first-write-wins).
+            send_subagent_message_tool_config(),
+            list_subagents_tool_config(),
+            interrupt_subagent_tool_config(),
+            wait_agent_tool_config(),
             (&qidi_build::SchedulerCreateTool).into(),
             (&qidi_build::SchedulerDeleteTool).into(),
             (&qidi_build::SchedulerListTool).into(),
@@ -294,6 +314,11 @@ fn default_qidi_build_toolset() -> ToolServerConfig {
             (&search_tool::SearchTool).into(),
             (&use_tool::UseTool).into(),
             (&qidi_build::UpdateGoalTool).into(),
+            // T3: goal-control entry/read tools. Registered AFTER
+            // UpdateGoalTool so `tool_for_kind(ToolKind::GoalUpdate)` still
+            // resolves to UpdateGoal (FinalizedToolset first-write-wins).
+            (&qidi_build::CreateGoalTool).into(),
+            (&qidi_build::GetGoalTool).into(),
             // Evolution Phase 1 (B2): the sanctioned channel for installing a
             // user skill. `Edit`-class writes into `~/.qidi/skills/**` are
             // gated to `Ask`, so this is the only supported deploy path.
@@ -328,6 +353,10 @@ fn qidi_build_concise_toolset() -> ToolServerConfig {
             (&qidi_build::SchedulerListTool).into(),
             (&qidi_build::MonitorTool).into(),
             (&qidi_build::UpdateGoalTool).into(),
+            // T3: after UpdateGoalTool — kind→name first-write must stay
+            // UpdateGoal for `tool_for_kind(ToolKind::GoalUpdate)`.
+            (&qidi_build::CreateGoalTool).into(),
+            (&qidi_build::GetGoalTool).into(),
         ],
         behavior_preset: None,
     }
@@ -349,6 +378,11 @@ pub fn qidi_build_hashline_toolset(
         task_output_tool_config(),
         wait_tasks_tool_config(),
         task_tool_config(),
+        // T4: after TaskTool — tool_for_kind(Task) stays spawn_subagent.
+        send_subagent_message_tool_config(),
+        list_subagents_tool_config(),
+        interrupt_subagent_tool_config(),
+        wait_agent_tool_config(),
         (&qidi_build::WebSearchTool).into(),
         (&qidi_build::SchedulerCreateTool).into(),
         (&qidi_build::SchedulerDeleteTool).into(),
@@ -357,6 +391,10 @@ pub fn qidi_build_hashline_toolset(
         (&search_tool::SearchTool).into(),
         (&use_tool::UseTool).into(),
         (&qidi_build::UpdateGoalTool).into(),
+        // T3: after UpdateGoalTool — kind→name first-write must stay
+        // UpdateGoal for `tool_for_kind(ToolKind::GoalUpdate)`.
+        (&qidi_build::CreateGoalTool).into(),
+        (&qidi_build::GetGoalTool).into(),
     ]);
     ToolServerConfig {
         tools,
@@ -477,7 +515,15 @@ fn qidi_build_plan_no_subagents_toolset() -> ToolServerConfig {
     // Derive from the plan preset (itself derived from the default toolset),
     // then strip the subagent-spawn tools. Hand-copying is what let this
     // preset drift away from the default toolset in the first place.
-    let subagent_spawn_tool_ids = [task_tool_config().id, wait_tasks_tool_config().id];
+    let subagent_spawn_tool_ids = [
+        task_tool_config().id,
+        wait_tasks_tool_config().id,
+        // T4: subagent control tools only exist alongside spawn_subagent.
+        send_subagent_message_tool_config().id,
+        list_subagents_tool_config().id,
+        interrupt_subagent_tool_config().id,
+        wait_agent_tool_config().id,
+    ];
     let mut tools = qidi_build_plan_toolset().tools;
     tools.retain(|t| !subagent_spawn_tool_ids.contains(&t.id));
     ToolServerConfig {
@@ -1629,6 +1675,41 @@ impl AgentDefinition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// T3 (spec 2026-12-21 §1): the goal-control tools must be registered
+    /// AFTER `UpdateGoalTool` in every preset that contains it, so the
+    /// `FinalizedToolset` kind→name first-write still maps
+    /// `ToolKind::GoalUpdate` to `qidi_build:UpdateGoal` and
+    /// `tool_for_kind(ToolKind::GoalUpdate)` keeps resolving to UpdateGoal.
+    #[test]
+    fn goal_control_tools_follow_update_goal_in_presets() {
+        let update_id = ToolConfig::from(&qidi_build::UpdateGoalTool).id;
+        let create_id = ToolConfig::from(&qidi_build::CreateGoalTool).id;
+        let get_id = ToolConfig::from(&qidi_build::GetGoalTool).id;
+        for (preset, cfg) in [
+            (
+                "cf-tools",
+                toolset_for_preset("cf-tools").expect("cf-tools must resolve"),
+            ),
+            (
+                "cf-tools-concise",
+                toolset_for_preset("cf-tools-concise").expect("concise must resolve"),
+            ),
+            ("hashline", qidi_build_hashline_toolset(vec![])),
+        ] {
+            let pos = |id: &str| {
+                cfg.tools
+                    .iter()
+                    .position(|t| t.id == id)
+                    .unwrap_or_else(|| panic!("preset `{preset}` missing tool {id}"))
+            };
+            let (upd, crt, get) = (pos(&update_id), pos(&create_id), pos(&get_id));
+            assert!(
+                upd < crt && crt < get,
+                "preset `{preset}` must register UpdateGoal → CreateGoal → GetGoal in that \
+                 order (kind→name first-write stays UpdateGoal): positions {upd}/{crt}/{get}"
+            );
+        }
+    }
     /// Native presets only.
     #[test]
     fn toolset_for_preset_resolves_known_names() {
@@ -2340,10 +2421,11 @@ description: Test default tool config
             );
         }
 
-        // Only `spawn_subagent` and `wait_commands_or_subagents` separate the
-        // plan preset from its no-subagents sibling, so the derivation above is
-        // not silently changing which tools the sibling exposes.
-        // (`get_task_output`/`kill_task` must stay: the builder rejects
+        // Only `spawn_subagent`, `wait_commands_or_subagents`, and the T4
+        // subagent-control tools (`send_subagent_message`/`list_subagents`)
+        // separate the plan preset from its no-subagents sibling, so the
+        // derivation above is not silently changing which tools the sibling
+        // exposes. (`get_task_output`/`kill_task` must stay: the builder rejects
         // `run_terminal_command`'s `enabled_background` without them.)
         let plan_ids: Vec<String> = BuiltinAgentName::QidiBuildPlan
             .definition()
@@ -2361,10 +2443,26 @@ description: Test default tool config
             .collect();
         assert_eq!(
             plan_ids.len(),
-            no_subagent_ids.len() + 2,
-            "plan preset should only add `spawn_subagent` + `wait_commands_or_subagents`; \
+            no_subagent_ids.len() + 6,
+            "plan preset should only add `spawn_subagent` + `wait_commands_or_subagents` + \
+             `send_subagent_message` + `list_subagents` + `interrupt_subagent` + `wait_agent`; \
              plan={plan_ids:?} no-subagents={no_subagent_ids:?}"
         );
+        for control in [
+            send_subagent_message_tool_config().id,
+            list_subagents_tool_config().id,
+            interrupt_subagent_tool_config().id,
+            wait_agent_tool_config().id,
+        ] {
+            assert!(
+                plan_ids.contains(&control),
+                "plan preset must ship T4 control tool `{control}`; got: {plan_ids:?}"
+            );
+            assert!(
+                !no_subagent_ids.contains(&control),
+                "no-subagents preset must NOT ship T4 control tool `{control}`; got: {no_subagent_ids:?}"
+            );
+        }
     }
     /// F1: activating a skill through the default toolset's skill tool loads the
     /// skill's `SKILL.md` body into the tool result.

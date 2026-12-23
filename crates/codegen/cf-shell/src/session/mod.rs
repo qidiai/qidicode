@@ -1,7 +1,8 @@
-﻿pub mod acp_types;
+pub mod acp_types;
 pub mod announcement_state;
 pub mod commands;
 pub mod compaction_config;
+pub mod goal_auto_enter;
 pub mod handle;
 pub mod memory_state;
 pub mod merge;
@@ -20,10 +21,10 @@ pub use self::persistence::{
 };
 pub use self::result::{Empty, ExtMethodResult};
 pub use self::share::{ShareSessionRequest, ShareSessionResponse};
+pub use cf_fsnotify::{FsConfig, FsEvent, FsEventKind, FsEventSource, FsNotifyError, GitMetaKind};
 pub use prod_mc_cli_chat_proxy_types::feedback_types::{
     ClientType, FeedbackTerminalInfo, RatingType,
 };
-pub use cf_fsnotify::{FsConfig, FsEvent, FsEventKind, FsEventSource, FsNotifyError, GitMetaKind};
 /// `false` twin: this template is not compiled into this build, so no
 /// template matches. Keeps ungated call sites compiling in both
 /// configurations.
@@ -90,6 +91,9 @@ pub enum PromptOrigin {
     /// and the shell injects the follow-up turn. Synthetic so the user never
     /// typed it — kept out of prompt history — but it still runs a real turn.
     PlanResume,
+    /// Fallback turn for an agent-authored message that arrived while the
+    /// session was idle (prompt_id prefix `agent-message-fallback-`).
+    AgentMessage,
 }
 impl PromptOrigin {
     /// Parse a prompt_id string into a `PromptOrigin`.
@@ -112,6 +116,8 @@ impl PromptOrigin {
             Self::SchedulerFired
         } else if prompt_id.starts_with("plan-resume-") {
             Self::PlanResume
+        } else if prompt_id.starts_with("agent-message-fallback-") {
+            Self::AgentMessage
         } else {
             Self::User
         }
@@ -133,7 +139,8 @@ impl PromptOrigin {
             | Self::SubagentCompleted { .. }
             | Self::NotificationDrain
             | Self::GoalSummary
-            | Self::GoalClassifierNudge => true,
+            | Self::GoalClassifierNudge
+            | Self::AgentMessage => true,
         }
     }
     /// If this is an auto-wake prompt, returns the inner completion ID
@@ -147,7 +154,8 @@ impl PromptOrigin {
             | Self::GoalSummary
             | Self::GoalClassifierNudge
             | Self::SchedulerFired
-            | Self::PlanResume => None,
+            | Self::PlanResume
+            | Self::AgentMessage => None,
         }
     }
 }
@@ -185,6 +193,14 @@ mod tests {
         );
         assert!(origin.is_synthetic());
         assert_eq!(origin.completion_id(), Some("xyz-789"));
+    }
+    #[test]
+    fn from_prompt_id_agent_message_fallback() {
+        let origin = PromptOrigin::from_prompt_id("agent-message-fallback-019e2d3e");
+        assert_eq!(origin, PromptOrigin::AgentMessage);
+        assert!(origin.is_synthetic());
+        assert!(origin.hide_user_echo_from_scrollback());
+        assert_eq!(origin.completion_id(), None);
     }
     #[test]
     fn from_prompt_id_notification_drain() {
@@ -333,6 +349,7 @@ pub use cf_shared::placeholder_images;
 pub mod plan_mode;
 pub mod prompt_history;
 pub mod prompt_parser;
+pub mod session_reference;
 pub(crate) mod prompt_timing;
 pub mod reasoning_summarizer;
 pub(crate) mod replay_events;

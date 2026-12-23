@@ -23,14 +23,26 @@ use cf_token_estimation::estimate_tokens;
 use cf_tools::computer::local::LocalTerminalBackend;
 use cf_tools::notification::ToolNotificationHandle;
 
-/// Measured 2026-11-28 on the fixture below (`-- --nocapture`):
-/// `prompt = 1044 tokens`, `schemas = 6563 tokens`, `total = 7607 tokens`,
-/// 29 projected tools, 1 task-catalog normalization hit; measurements are
-/// identical across repeated renders/serializations in the same build.
+/// Measured 2026-12-22 on the fixture below (`-- --nocapture`):
+/// `prompt = 1044 tokens`, `schemas = 7233 tokens`, `total = 8277 tokens`,
+/// 35 projected tools (T3 added `create_goal`/`get_goal`; T4 added
+/// `send_subagent_message`/`list_subagents`; Stage 1-4 added
+/// `interrupt_subagent`/`wait_agent`, `spawn_subagent.name`,
+/// `spawn_subagent.fork_context`), 1 task-catalog normalization hit;
+/// measurements are identical across repeated renders/serializations in the
+/// same build.
+///
+/// Stage 1-4 schema-budget decision (2026-12-22, recorded per plan acceptance):
+/// measured schema grew 6994 → 7233 (+239) from the two lifecycle tools and
+/// the name/fork parameters. SCHEMA_BUDGET_TOKENS is raised 7000 → 7300
+/// (67 tokens headroom); the total-prefix hard gate remains 8500
+/// (measured 8277). Golden (`defs_signature.json`), ledger and the bundled
+/// tool manual are synced in the same change.
 ///
 /// Diet history (schema / total): T0 8464 / 9508, T1 7764 / 8808,
-/// T2a 7084 / 8128, T2b 6563 / 7607. T2's final measured schema / total
-/// remains 6563 / 7607; the final hard gates are 7000 / 8500.
+/// T2a 7084 / 8128, T2b 6563 / 7607, T3 6813 / 7857, T4 6994 / 8038.
+/// T2's original gates were 7000 / 8500; Stage 1-4 moved the schema gate to
+/// 7300 with the recorded decision above while total remains under 8500.
 ///
 /// `run_terminal_command` branches its kill/`&` guidance on the selected
 /// shell. The current fixture render measures 439 for that tool; an earlier
@@ -39,11 +51,10 @@ use cf_tools::notification::ToolNotificationHandle;
 /// cases, and each remains below both aggregate gates.
 const PREFIX_BUDGET_TOKENS: u64 = 8500;
 
-/// Final hard gate for Tool schema diet step 2 (T2 final). T2a measured 7084
-/// schema tokens; deduping the remaining descriptions and moving their long
-/// form into the bundled user guide lands 6563. The final schema ceiling is
-/// 7000, paired with the unchanged 8500 total-prefix gate.
-const SCHEMA_BUDGET_TOKENS: u64 = 7000;
+/// Schema ceiling. T2 final was 7000; Stage 1-4 raised it to 7300 with a
+/// recorded decision (measured 7233 after adding interrupt_subagent /
+/// wait_agent and the name/fork parameters; total-prefix gate stays 8500).
+const SCHEMA_BUDGET_TOKENS: u64 = 7300;
 
 /// Anti-degenerate floor for the projected tool set. The measured projection
 /// (2026-11-26) exposes 29 builtin tools; 20 leaves headroom for legitimate
@@ -71,7 +82,7 @@ const REQUIRED_TOOLS: [&str; 4] = [
 /// The aggregate is measured separately (`SCHEMA_BUDGET_TOKENS`); this table
 /// is the "per-tool account" the T1 spec asks for, and it is the audit trail
 /// for the staged schema savings.
-const PER_TOOL_TOKEN_CEILING: [(&str, u64); 29] = [
+const PER_TOOL_TOKEN_CEILING: [(&str, u64); 35] = [
     ("ask_user_question", 307),              // 385 → 351 → 279
     ("browser_click", 143),                  // 150 → 130
     ("browser_navigate", 226),               // 225 → 205
@@ -83,9 +94,13 @@ const PER_TOOL_TOKEN_CEILING: [(&str, u64); 29] = [
     ("exit_plan_mode", 185),                 // 188 → 168
     ("get_command_or_subagent_output", 280), // 350 → 316 → 254
     ("grep", 402),                           // 526 → 506 → 365
+    ("interrupt_subagent", 80),              // Stage 2: 72 measured
     ("kill_command_or_subagent", 175),       // 179 → 159
     ("list_dir", 220), // 173 → 188 (desc hint) → 209 (view input) → 219 (usage hint)
+    ("list_subagents", 77), // T4: 70 measured
     ("monitor", 252),  // 352 → 334 → 229
+    ("qidi_build:CreateGoal", 132), // T3: 120 measured
+    ("qidi_build:GetGoal", 91), // T3: 82 measured
     ("qidi_build:SchedulerCreate", 318), // 310 → 289
     ("qidi_build:UpdateGoal", 278), // 272 → 252
     ("read_file", 294), // 400 → 381 → 267
@@ -94,11 +109,13 @@ const PER_TOOL_TOKEN_CEILING: [(&str, u64); 29] = [
     ("scheduler_list", 61), // 75 → 55
     ("search_replace", 253), // 303 → 270 → 230
     ("search_tool", 158), // 195 → 163 → 143
+    ("send_subagent_message", 121), // T4: 110 measured
     ("skill", 260),    // 268 → 236
-    ("spawn_subagent", 874), // 999 → 980 → 794
+    ("spawn_subagent", 954), // 999 → 980 → 794 → 867 (name+fork params)
     ("think", 168),    // 255 → 226 → 152
     ("todo_write", 313), // 303 → 284
     ("use_tool", 157), // 219 → 185 → 142
+    ("wait_agent", 103), // Stage 2: 93 measured
     ("wait_commands_or_subagents", 283), // 278 → 257
     ("write", 129),    // 147 → 117
 ];

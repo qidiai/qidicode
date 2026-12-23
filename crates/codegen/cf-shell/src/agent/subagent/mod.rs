@@ -611,6 +611,21 @@ pub(crate) struct SubagentCoordinator {
     /// marks ledgers by itself (a true apply-miss marks them at fold time).
     /// Cleared on freeze/cancel. See AGENTS.md rule 3 for the completeness model.
     subagent_usage_not_applied_prompts: std::collections::HashSet<String>,
+    /// Stage 1 naming registry: (parent_session_id, name) -> subagent_id.
+    name_owners: HashMap<(String, String), String>,
+    /// Stage 1 naming registry: subagent_id -> name.
+    name_by_id: HashMap<String, String>,
+    /// Stage 2: ids marked for interrupt park between turn end and park loop.
+    interrupted_ids: std::collections::HashSet<String>,
+    /// Stage 2: idle-resident subagents (parked after interrupt).
+    idle_since: HashMap<String, std::time::Instant>,
+    /// Stage 2: wake sender registered while a subagent is parked idle.
+    idle_wake: HashMap<String, tokio::sync::mpsc::UnboundedSender<String>>,
+    /// Stage 2: old subagent ids with an auto-restore in flight.
+    restoring: std::collections::HashSet<String>,
+    /// Stage 2: inbox event sequence + notify for wait_agent.
+    inbox_seq: Arc<std::sync::atomic::AtomicU64>,
+    inbox_notify: Arc<Notify>,
 }
 fn tracker_to_summary(t: &SubagentTracker) -> ActiveSubagentSummary {
     ActiveSubagentSummary {
@@ -2506,6 +2521,9 @@ mod progress_publisher_tests {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SubagentMeta {
     pub subagent_id: String,
+    /// Optional stable subagent name (Stage 1 naming).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub parent_session_id: String,
     pub child_session_id: String,
     pub subagent_type: String,

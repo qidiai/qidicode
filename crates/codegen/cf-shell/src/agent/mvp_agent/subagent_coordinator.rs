@@ -18,6 +18,7 @@ impl MvpAgent {
         use crate::agent::subagent::{BlockWaitSlot, is_running, resolve_snapshot};
         use cf_tools::implementations::qidi_build::task::types::{
             SubagentCancelOutcome, SubagentCancelTarget, SubagentEvent,
+            SubagentMessageOutcome, SubagentWaitInputOutcome,
         };
         tokio::task::spawn_local({
             let agent_ref = agent_ref.clone();
@@ -161,6 +162,181 @@ impl MvpAgent {
                                 .borrow()
                                 .active_summaries_for(&request.parent_session_id);
                             let _ = request.respond_to.send(summaries);
+                        }
+                        SubagentEvent::SendMessage(request) => {
+                            let this = agent_ref.get();
+                            let outcome = this
+                                .subagent_coordinator
+                                .borrow_mut()
+                                .send_message_to(
+                                    &request.parent_session_id,
+                                    &request.subagent_id,
+                                    &request.message,
+                                );
+                            let outcome = match outcome {
+                                SubagentMessageOutcome::RouteToRoot {
+                                    root_session_id,
+                                    sender_name,
+                                    text,
+                                    message_id,
+                                } => {
+                                    let sent = this
+                                        .sessions
+                                        .borrow()
+                                        .get(&acp::SessionId::new(root_session_id.as_str()))
+                                        .map(|h| {
+                                            h.cmd_tx
+                                                .send(crate::session::SessionCommand::AgentMessage {
+                                                    sender_name,
+                                                    text,
+                                                    message_id: message_id.clone(),
+                                                })
+                                                .is_ok()
+                                        })
+                                        .unwrap_or(false);
+                                    if sent {
+                                        this.subagent_coordinator.borrow().bump_inbox();
+                                        SubagentMessageOutcome::Delivered {
+                                            subagent_id: root_session_id,
+                                            status: "idle".to_string(),
+                                            message_id,
+                                        }
+                                    } else {
+                                        SubagentMessageOutcome::NotFound
+                                    }
+                                }
+                                other => other,
+                            };
+                            match outcome {
+                                SubagentMessageOutcome::NotRunning { subagent_id, status }
+                                    if matches!(
+                                        status.as_str(),
+                                        "completed" | "failed" | "cancelled" | "closed"
+                                    ) =>
+                                {
+                                    let plan = this
+                                        .subagent_coordinator
+                                        .borrow_mut()
+                                        .begin_restore(
+                                            &request.parent_session_id,
+                                            &subagent_id,
+                                            &request.message,
+                                        );
+                                    match plan {
+                                        Ok((restore_req, new_id)) => {
+                                            let message_id = uuid::Uuid::now_v7().to_string();
+                                            let _ = request.respond_to.send(
+                                                SubagentMessageOutcome::Delivered {
+                                                    subagent_id: new_id.clone(),
+                                                    status: "restoring".to_string(),
+                                                    message_id,
+                                                },
+                                            );
+                                            let agent_ref = agent_ref.clone();
+                                            let old_id = subagent_id.clone();
+                                            let restored_id = new_id.clone();
+                                            let parent_sid = request.parent_session_id.clone();
+                                            tokio::task::spawn_local(async move {
+                                                let this = agent_ref.get();
+                                                let mut ctx = this
+                                                    .build_subagent_spawn_context(&parent_sid);
+                                                if let Some(handle) = this
+                                                    .sessions
+                                                    .borrow()
+                                                    .get(&acp::SessionId::new(parent_sid.as_str()))
+                                                    .cloned()
+                                                {
+                                                    ctx.parent_mcp_pool =
+                                                        handle.snapshot_mcp_pool().await;
+                                                    ctx.client_hooks =
+                                                        handle.snapshot_client_hooks().await;
+                                                    let parent_tools =
+                                                        handle.snapshot_tool_definitions().await;
+                                                    ctx.parent_tool_snapshot = (!parent_tools
+                                                        .is_empty())
+                                                    .then_some(parent_tools);
+                                                }
+                                                crate::agent::subagent::handle_subagent_request(
+                                                    restore_req,
+                                                    ctx,
+                                                    &this.subagent_coordinator,
+                                                    &this.gateway,
+                                                )
+                                                .await;
+                                                this.subagent_coordinator
+                                                    .borrow_mut()
+                                                    .finish_restore(&parent_sid, &old_id, &restored_id);
+                                            });
+                                        }
+                                        Err("restoring") => {
+                                            let _ = request.respond_to.send(
+                                                SubagentMessageOutcome::NotRunning {
+                                                    subagent_id,
+                                                    status: "restoring".to_string(),
+                                                },
+                                            );
+                                        }
+                                        Err(_) => {
+                                            let _ = request.respond_to.send(
+                                                SubagentMessageOutcome::NotRunning {
+                                                    subagent_id,
+                                                    status,
+                                                },
+                                            );
+                                        }
+                                    }
+                                }
+                                other => {
+                                    let _ = request.respond_to.send(other);
+                                }
+                            }
+                        }
+                        SubagentEvent::Interrupt(request) => {
+                            let this = agent_ref.get();
+                            let outcome = this
+                                .subagent_coordinator
+                                .borrow_mut()
+                                .interrupt_target(
+                                    &request.parent_session_id,
+                                    &request.subagent_id,
+                                );
+                            let _ = request.respond_to.send(outcome);
+                        }
+                        SubagentEvent::WaitInput(request) => {
+                            let this = agent_ref.get();
+                            let (seq, _notify) =
+                                this.subagent_coordinator.borrow().inbox_handle();
+                            let timeout_ms = request.timeout_ms;
+                            let respond_to = request.respond_to;
+                            tokio::task::spawn_local(async move {
+                                let outcome =
+                                    crate::agent::subagent::SubagentCoordinator::wait_for_inbox_sequence(seq, timeout_ms)
+                                        .await;
+                                let _ = respond_to.send(outcome);
+                            });
+                        }
+                        SubagentEvent::ListSubagents(request) => {
+                            let this = agent_ref.get();
+                            let parent_dir = request
+                                .parent_session_dir
+                                .as_deref()
+                                .map(std::path::PathBuf::from)
+                                .or_else(|| {
+                                    let sid = acp::SessionId::new(
+                                        request.parent_session_id.as_str(),
+                                    );
+                                    this.sessions.borrow().get(&sid).map(|h| {
+                                        crate::session::persistence::session_dir(&h.info)
+                                    })
+                                });
+                            let rows = this
+                                .subagent_coordinator
+                                .borrow()
+                                .list_for_parent_in_dir(
+                                    &request.parent_session_id,
+                                    parent_dir.as_deref(),
+                                );
+                            let _ = request.respond_to.send(rows);
                         }
                         SubagentEvent::Completions(request) => {
                             let this = agent_ref.get();

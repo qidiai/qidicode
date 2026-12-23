@@ -25,6 +25,30 @@ use cf_tools::implementations::qidi_build::task::types::*;
 use cf_workspace::file_system::AsyncFileSystem;
 use cf_hunk_tracker::HunkTrackerHandle;
 use super::*;
+
+pub(super) enum IdleParkOutcome {
+    Message(String),
+    Cancelled,
+}
+
+/// Wait while an interrupted subagent is parked idle: a wake message resumes
+/// it, while parent cancellation or the idle-resident TTL ends the wait.
+async fn await_idle_park(
+    wake_rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+    cancel_token: &CancellationToken,
+    ttl: std::time::Duration,
+) -> IdleParkOutcome {
+    tokio::select! {
+        biased;
+        _ = cancel_token.cancelled() => IdleParkOutcome::Cancelled,
+        _ = tokio::time::sleep(ttl) => IdleParkOutcome::Cancelled,
+        message = wake_rx.recv() => match message {
+            Some(text) => IdleParkOutcome::Message(text),
+            None => IdleParkOutcome::Cancelled,
+        },
+    }
+}
+
 pub(super) fn task_model_override_error(
     requested: Option<&str>,
     provenance: ModelOverrideProvenance,
@@ -63,6 +87,40 @@ fn fail_post_pending(
     pending_guard.set_error(msg.clone());
     send_failure(request, &msg);
 }
+/// Frame the parent agent's initial task prompt for a child subagent with the
+/// canonical `Agent <sender> sent a message:` header (T4).
+pub(super) fn frame_initial_subagent_prompt(task_prompt: &str) -> String {
+    format!(
+        "{}{}",
+        cf_interjection_core::agent_message_header(
+            cf_tools::implementations::qidi_build::task::types::SUBAGENT_PARENT_SENDER_NAME
+        ),
+        task_prompt
+    )
+}
+/// Filter the parent tool snapshot through the child's allowed tool whitelist
+/// (Stage 4): parent-only control tools never leak into a fork child.
+pub(super) fn filter_parent_tool_snapshot(
+    snapshot: &[cf_sampling_types::ToolSpec],
+    child_tools: &[cf_tools::registry::types::ToolConfig],
+) -> Vec<cf_sampling_types::ToolSpec> {
+    let mut allowed: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for tc in child_tools {
+        if let Some(name) = &tc.name_override {
+            allowed.insert(name.clone());
+        }
+        if let Some((_, rest)) = tc.id.split_once(':') {
+            allowed.insert(rest.to_string());
+        }
+        allowed.insert(tc.id.clone());
+    }
+    snapshot
+        .iter()
+        .filter(|t| allowed.contains(&t.name))
+        .cloned()
+        .collect()
+}
+
 /// This is a free async function, NOT a method on MvpAgent. It receives
 /// a `SubagentSpawnContext` with everything it needs, and a mutable
 /// reference to the coordinator for tracking.
@@ -125,6 +183,20 @@ pub(crate) async fn handle_subagent_request(
         return;
     }
 
+    // Stage 1 naming: validate/reserve a unique name under this parent.
+    let reserved_name = match coordinator.borrow_mut().reserve_name(
+        &ctx.parent_session_id,
+        request.name.as_deref(),
+        &request.id,
+    ) {
+        Ok(name) => name,
+        Err(code) => {
+            let msg = format!("{code}: subagent name '{}' is invalid or already in use", request.name.as_deref().unwrap_or(""));
+            tracing::warn!("subagent spawn rejected: {msg}");
+            send_pre_spawn_failure(request, &msg, coordinator, &ctx, gateway);
+            return;
+        }
+    };
     coordinator
         .borrow_mut()
         .insert_pending(PendingSubagent {
@@ -447,16 +519,17 @@ pub(crate) async fn handle_subagent_request(
         );
     }
     {
-        use cf_tools::implementations::qidi_build::task::MAX_SUBAGENT_DEPTH;
+        use cf_tools::implementations::qidi_build::task::max_subagent_depth;
         use cf_tools::types::tool::ToolKind;
         let child_depth = ctx.parent_depth + 1;
-        if child_depth >= MAX_SUBAGENT_DEPTH {
+        let max_depth = max_subagent_depth();
+        if child_depth >= max_depth {
             let before = definition.tool_config.tools.len();
             definition.tool_config.tools.retain(|tc| tc.kind != Some(ToolKind::Task));
             if definition.tool_config.tools.len() < before {
                 tracing::info!(
                     subagent_id = % request.id, child_depth, max_depth =
-                    MAX_SUBAGENT_DEPTH, "Stripped task tool from child at max depth"
+                    max_depth, "Stripped task tool from child at max depth"
                 );
             }
             prune_orphaned_background_task_tools(&mut definition.tool_config);
@@ -614,6 +687,7 @@ pub(crate) async fn handle_subagent_request(
     };
     let subagent_meta = SubagentMeta {
         subagent_id: subagent_id.clone(),
+        name: Some(reserved_name.clone()),
         parent_session_id: ctx.parent_session_id.clone(),
         child_session_id: child_session_id.0.to_string(),
         subagent_type: request.subagent_type.clone(),
@@ -1111,7 +1185,10 @@ pub(crate) async fn handle_subagent_request(
             reasoning_effort: Some(effective_sampling_config.reasoning_effort),
         });
     let forked_tool_override = if verbatim_mirror_fork {
-        ctx.parent_tool_snapshot.clone()
+        ctx.parent_tool_snapshot
+            .as_ref()
+            .map(|snap| filter_parent_tool_snapshot(snap, &definition.tool_config.tools))
+            .filter(|v| !v.is_empty())
     } else {
         None
     };
@@ -1337,7 +1414,7 @@ pub(crate) async fn handle_subagent_request(
             respond_to: before_copy_tx,
         });
     let (prompt_tx, prompt_rx) = oneshot::channel();
-    let prompt_text = task_prompt_text;
+    let prompt_text = frame_initial_subagent_prompt(&task_prompt_text);
     let child_prompt_id = uuid::Uuid::now_v7().to_string();
     let turn_started_at = chrono::Utc::now().to_rfc3339();
     let _ = child_handle
@@ -1455,6 +1532,66 @@ pub(crate) async fn handle_subagent_request(
     };
     let duration_ms = start.elapsed().as_millis() as u64;
     let mut turn_token_totals: Option<(u64, u64, u64)> = None;
+    // Stage 2 park loop: an interrupt stops only the current turn; the subagent
+    // becomes idle-resident until the parent sends a wake message, then a new
+    // prompt turn is supervised here (no premature terminal/SuagentFinished).
+    let mut wait_outcome = wait_outcome;
+    loop {
+        let interrupted = coordinator.borrow_mut().take_interrupted(&request.id);
+        let is_cancelled = match &wait_outcome {
+            SubagentWaitOutcome::Cancelled => true,
+            SubagentWaitOutcome::TurnResult(r) => matches!(
+                &**r,
+                Ok(Ok(crate::session::commands::PromptTurnOk {
+                    completion_kind: crate::session::commands::PromptCompletionKind::Cancelled { .. },
+                    ..
+                }))
+            ),
+        };
+        if !(interrupted && is_cancelled) {
+            coordinator.borrow_mut().clear_idle(&request.id);
+            break;
+        }
+        let (wake_tx, mut wake_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        coordinator.borrow_mut().park_idle(&request.id, wake_tx);
+        let wake_text = match await_idle_park(
+            &mut wake_rx,
+            &cancel_token,
+            super::coordinator_query::IDLE_RESIDENT_TTL,
+        )
+        .await
+        {
+            IdleParkOutcome::Message(text) => text,
+            IdleParkOutcome::Cancelled => {
+                coordinator.borrow_mut().clear_idle(&request.id);
+                wait_outcome = SubagentWaitOutcome::Cancelled;
+                break;
+            }
+        };
+        coordinator.borrow_mut().unpark_idle(&request.id);
+        let (next_tx, next_rx) = oneshot::channel();
+        let next_prompt_id = uuid::Uuid::now_v7().to_string();
+        let framed = cf_interjection_core::format_agent_message(
+            cf_tools::implementations::qidi_build::task::types::SUBAGENT_PARENT_SENDER_NAME,
+            wake_text,
+        );
+        let _ = child_handle.cmd_tx.send(SessionCommand::Prompt {
+            prompt_id: next_prompt_id,
+            prompt_blocks: vec![acp::ContentBlock::Text(acp::TextContent::new(framed))],
+            prompt_mode: crate::session::plan_mode::PromptMode::Agent,
+            artifact_upload_ctx: None,
+            client_identifier: None,
+            screen_mode: None,
+            verbatim: true,
+            traceparent: cf_file_utils::trace_context::current_traceparent(),
+            json_schema: None,
+            send_now: false,
+            respond_to: next_tx,
+            persist_ack: None,
+            parsed_prompt_tx: None,
+        });
+        wait_outcome = await_subagent_turn_or_cancellation(next_rx, cancel_token.clone()).await;
+    }
     let mut result = match wait_outcome {
         SubagentWaitOutcome::Cancelled => {
             let (tool_calls, turns) = signals_snapshot_counts(&child_handle).await;
@@ -2094,5 +2231,124 @@ pub(crate) async fn handle_subagent_request(
     }
     if let Some(tx) = result_tx.take() {
         let _ = tx.send(result);
+    }
+}
+
+
+#[cfg(test)]
+mod initial_prompt_frame_tests {
+    use super::frame_initial_subagent_prompt;
+
+    #[test]
+    fn initial_subagent_prompt_uses_agent_sender_header_and_keeps_task_verbatim() {
+        let framed = frame_initial_subagent_prompt("请检查登录模块并补齐测试");
+        assert!(
+            framed.starts_with("Agent main sent a message:
+"),
+            "got: {framed}"
+        );
+        assert!(framed.ends_with("请检查登录模块并补齐测试"), "got: {framed}");
+        assert!(
+            !framed.contains("The user sent a message"),
+            "parent task must not be framed as a human interjection: {framed}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod fork_snapshot_filter_tests {
+    use super::filter_parent_tool_snapshot;
+    use cf_tools::registry::types::ToolConfig;
+
+    fn spec(name: &str) -> cf_sampling_types::ToolSpec {
+        cf_sampling_types::ToolSpec {
+            name: name.to_string(),
+            description: None,
+            parameters: serde_json::json!({"type": "object"}),
+        }
+    }
+
+    #[test]
+    fn filtered_fork_snapshot_excludes_parent_only_control_tools() {
+        let snapshot = vec![
+            spec("spawn_subagent"),
+            spec("wait_commands_or_subagents"),
+            spec("send_subagent_message"),
+            spec("list_subagents"),
+            spec("interrupt_subagent"),
+            spec("wait_agent"),
+            spec("qidi_build:CreateGoal"),
+            spec("qidi_build:GetGoal"),
+            spec("read_file"),
+            spec("run_terminal_command"),
+        ];
+        let mut terminal_tc =
+            ToolConfig::from(&cf_tools::implementations::qidi_build::BashTool);
+        terminal_tc.name_override = Some("run_terminal_command".to_string());
+        let child_tools = vec![
+            ToolConfig::from(&cf_tools::implementations::qidi_build::ReadFileTool),
+            terminal_tc,
+        ];
+        let filtered = filter_parent_tool_snapshot(&snapshot, &child_tools);
+        let names: Vec<&str> = filtered.iter().map(|t| t.name.as_str()).collect();
+        for banned in [
+            "spawn_subagent",
+            "wait_commands_or_subagents",
+            "send_subagent_message",
+            "list_subagents",
+            "interrupt_subagent",
+            "wait_agent",
+            "qidi_build:CreateGoal",
+            "qidi_build:GetGoal",
+        ] {
+            assert!(!names.contains(&banned), "parent-only tool leaked: {banned} in {names:?}");
+        }
+        assert!(names.contains(&"read_file"), "allowed tool kept: {names:?}");
+        assert!(
+            names.contains(&"run_terminal_command"),
+            "allowed tool kept: {names:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod idle_park_tests {
+    use super::{await_idle_park, IdleParkOutcome};
+    use tokio_util::sync::CancellationToken;
+
+    #[tokio::test]
+    async fn idle_park_wakes_on_message_cancel_and_ttl() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send("hello".to_string()).unwrap();
+        let token = CancellationToken::new();
+        match await_idle_park(&mut rx, &token, std::time::Duration::from_secs(5)).await {
+            IdleParkOutcome::Message(text) => assert_eq!(text, "hello"),
+            IdleParkOutcome::Cancelled => panic!("expected wake message"),
+        }
+
+        let local = tokio::task::LocalSet::new();
+        let outcome = local
+            .run_until(async {
+                let (_tx2, mut rx2) = tokio::sync::mpsc::unbounded_channel::<String>();
+                let token2 = CancellationToken::new();
+                let cancelled = token2.clone();
+                tokio::task::spawn_local(async move {
+                    tokio::task::yield_now().await;
+                    cancelled.cancel();
+                });
+                await_idle_park(&mut rx2, &token2, std::time::Duration::from_secs(5)).await
+            })
+            .await;
+        assert!(matches!(outcome, IdleParkOutcome::Cancelled));
+
+        let (_tx3, mut rx3) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let token3 = CancellationToken::new();
+        let outcome = await_idle_park(
+            &mut rx3,
+            &token3,
+            std::time::Duration::from_millis(10),
+        )
+        .await;
+        assert!(matches!(outcome, IdleParkOutcome::Cancelled));
     }
 }

@@ -14,6 +14,7 @@ pub mod bash;
 pub mod deploy_app;
 pub mod enter_plan_mode;
 pub mod exit_plan_mode;
+pub mod goal_control;
 pub mod grep;
 pub mod image_edit;
 pub mod image_gen;
@@ -24,8 +25,9 @@ pub mod monitor;
 pub mod read_file;
 pub mod scheduler;
 pub mod search_replace;
-pub mod symbols;
 pub(crate) mod storage;
+pub mod subagent_control;
+pub mod symbols;
 pub mod task;
 pub mod task_output;
 pub mod todo;
@@ -38,6 +40,11 @@ pub use bash::BashTool;
 pub use deploy_app::{AppBuilderDeployerConfig, DEPLOY_APP_TOOL_NAME};
 pub use enter_plan_mode::EnterPlanModeTool;
 pub use exit_plan_mode::ExitPlanModeTool;
+pub use goal_control::{
+    CREATE_GOAL_TOOL_NAME, CreateGoalInput, CreateGoalOutput, CreateGoalTool, GoalControlAck,
+    GoalControlEnvelope, GoalControlHandle, GoalControlRequest, GoalSnapshot, GET_GOAL_TOOL_NAME,
+    GetGoalInput, GetGoalOutput, GetGoalTool,
+};
 pub use grep::GrepTool;
 pub use image_edit::{IMAGE_EDIT_TOOL_NAME, ImageEditTool};
 pub use image_gen::{
@@ -57,6 +64,13 @@ pub use scheduler::list::SchedulerListTool;
 pub use search_replace::SearchReplaceTool;
 pub use symbols::{
     SymbolFindTool, SymbolImplementationsTool, SymbolOutlineTool, SymbolReferencesTool,
+};
+pub use subagent_control::{
+    INTERRUPT_SUBAGENT_TOOL_NAME, InterruptSubagentInput, InterruptSubagentOutput,
+    InterruptSubagentTool, LIST_SUBAGENTS_TOOL_NAME, ListSubagentsInput, ListSubagentsOutput,
+    ListSubagentsTool, SEND_SUBAGENT_MESSAGE_TOOL_NAME, SendSubagentMessageInput,
+    SendSubagentMessageOutput, SendSubagentMessageTool, WAIT_AGENT_TOOL_NAME, WaitAgentInput,
+    WaitAgentOutput, WaitAgentTool,
 };
 pub use task::TaskTool;
 pub use task_output::{GetTerminalCommandOutputTool, TaskOutputTool, WaitTasksTool};

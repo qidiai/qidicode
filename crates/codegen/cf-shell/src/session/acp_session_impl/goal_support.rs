@@ -9,6 +9,38 @@ use super::*;
 /// Compile-time constant for v1; remote tunability is a deferred follow-up.
 pub(super) const GOAL_CONTINUATION_BACKOFF_THRESHOLD: u32 = 3;
 
+/// Stable snake_case wire string for a goal status (T3 output contract:
+/// `"active"` / `"user_paused"` / `"complete"` …). Matches the
+/// `GoalStatus` serde `rename_all = "snake_case"` form.
+pub(super) fn goal_status_wire_str(
+    status: crate::session::goal_tracker::GoalStatus,
+) -> &'static str {
+    use crate::session::goal_tracker::GoalStatus;
+    match status {
+        GoalStatus::Active => "active",
+        GoalStatus::UserPaused => "user_paused",
+        GoalStatus::BackOffPaused => "back_off_paused",
+        GoalStatus::NoProgressPaused => "no_progress_paused",
+        GoalStatus::InfraPaused => "infra_paused",
+        GoalStatus::Blocked => "blocked",
+        GoalStatus::BudgetLimited => "budget_limited",
+        GoalStatus::Complete => "complete",
+    }
+}
+
+/// Stable lowercase wire string for a goal phase (T3 output contract:
+/// `"idle"` / `"planning"` / `"executing"`).
+pub(super) fn goal_phase_wire_str(
+    phase: crate::session::goal_tracker::GoalPhase,
+) -> &'static str {
+    use crate::session::goal_tracker::GoalPhase;
+    match phase {
+        GoalPhase::Idle => "idle",
+        GoalPhase::Planning => "planning",
+        GoalPhase::Executing => "executing",
+    }
+}
+
 impl DrainSource {
     /// Consume the source, returning `(input, Option<ack_tx>)`.
     /// `None` means the ack was already resolved.
@@ -888,6 +920,107 @@ impl SessionActor {
         self.sync_goal_harness_from_tools(&tool_names);
     }
 
+    /// Auto-enter-gate for plain user prompts (spec 2026-12-21 T2 §3): when
+    /// no goal is active (or the last one completed) and the resolved
+    /// [`crate::agent::config::GoalAutoEnter`] policy fires on the prompt
+    /// text, create the goal via [`Self::setup_goal`], surface the visible
+    /// "已自动进入目标模式" notice, and return `[reminder, objective]`
+    /// followed by the original non-Text blocks. The turn continues to
+    /// normal inference (the reminder replaces the plain text content, same
+    /// shape as the `/goal` builtin arm). Non-matching inputs return
+    /// `blocks` untouched.
+    pub(super) async fn maybe_auto_enter_goal_from_prompt(
+        &self,
+        prompt_id: &str,
+        blocks: Vec<acp::ContentBlock>,
+    ) -> Vec<acp::ContentBlock> {
+        use crate::agent::config::GoalAutoEnter;
+        // 1) Only a real user prompt — every synthetic origin (auto-wake,
+        //    notification drain, goal orchestrator, scheduler, plan-resume)
+        //    must never auto-create a goal.
+        if super::super::PromptOrigin::from_prompt_id(prompt_id) != super::super::PromptOrigin::User
+        {
+            return blocks;
+        }
+        // Subagent sessions never auto-enter goal mode: delegated task
+        // prompts arrive as PromptOrigin::User from the parent and would
+        // otherwise be hijacked by the unattended heuristic/always policy.
+        if self.agent.borrow().prompt_audience()
+            != cf_agent::prompt::context::PromptAudience::Primary
+        {
+            return blocks;
+        }
+        // 2) Goal mode master switch.
+        if !self.goal_enabled {
+            return blocks;
+        }
+        // 3) Harness gate — refresh from the live toolset, then check.
+        let tool_names = self.registered_tool_names().await;
+        self.sync_goal_harness_from_tools(&tool_names);
+        if !self.goal_harness_enabled() {
+            return blocks;
+        }
+        // 4) No active goal: only `None` or a `Complete` goal leaves room.
+        //    Active/Paused/Blocked/BackOffPaused are never overwritten.
+        {
+            let status = self.goal_tracker.lock().status();
+            if !matches!(
+                status,
+                None | Some(crate::session::goal_tracker::GoalStatus::Complete)
+            ) {
+                return blocks;
+            }
+        }
+        // 5) Policy gate.
+        if self.goal_auto_enter == GoalAutoEnter::Off {
+            return blocks;
+        }
+        // 6) Text extraction (non-text blocks are ignored for detection
+        //    but preserved on the trigger path).
+        let text = blocks.iter().fold(String::new(), |mut acc, b| {
+            if let acp::ContentBlock::Text(t) = b {
+                acc.push_str(&t.text);
+            }
+            acc
+        });
+        let objective = match self.goal_auto_enter {
+            GoalAutoEnter::Heuristic => super::super::goal_auto_enter::detect_goal_objective(&text),
+            GoalAutoEnter::Always => (!text.trim().is_empty()).then(|| text.trim().to_string()),
+            // T3: `Model` fires no deterministic hook — the model infers
+            // the objective at runtime via the `create_goal` tool.
+            GoalAutoEnter::Off | GoalAutoEnter::Model => None,
+        };
+        let Some(objective) = objective else {
+            return blocks;
+        };
+        tracing::info!(
+            session_id = %self.session_id_string(),
+            objective_len = objective.chars().count(),
+            mode = ?self.goal_auto_enter,
+            "auto-entering goal mode from plain user prompt"
+        );
+        let session_id = self.session_id_string();
+        cf_telemetry::unified_log::info(
+            "goal.auto_enter",
+            Some(&session_id),
+            Some(serde_json::json!(
+                { "prompt_id" : prompt_id, "mode" : format!("{:?}", self.goal_auto_enter), }
+            )),
+        );
+        let reminder = self.setup_goal(&objective, None).await;
+        self.send_slash_command_output(&format!("已自动进入目标模式：{objective}"))
+            .await;
+        let text_block = |text: String| acp::ContentBlock::Text(acp::TextContent::new(text));
+        let mut out = vec![text_block(reminder), text_block(objective.clone())];
+        // Keep any non-text blocks (e.g. images) from the original prompt.
+        out.extend(
+            blocks
+                .into_iter()
+                .filter(|b| !matches!(b, acp::ContentBlock::Text(_))),
+        );
+        out
+    }
+
     pub(super) async fn maybe_reconcile_active_goal_without_harness(&self) {
         if self
             .goal_harness_availability_reconciled
@@ -946,6 +1079,150 @@ impl SessionActor {
                 planner_failure_pause_message(),
             )
             .await;
+    }
+
+    // -----------------------------------------------------------------------
+    // Goal-control channel (T3, spec 2026-12-21 §2) — `create_goal` /
+    // `get_goal` requests posted by the tool drainer task.
+    // -----------------------------------------------------------------------
+
+    /// Serialize the current goal orchestration into the channel's
+    /// model-facing snapshot (stable snake/lowercase wire strings).
+    fn goal_control_snapshot(&self) -> Option<cf_tools::implementations::qidi_build::goal_control::GoalSnapshot> {
+        use cf_tools::implementations::qidi_build::goal_control::GoalSnapshot;
+        let tracker = self.goal_tracker.lock();
+        tracker.snapshot().map(|o| GoalSnapshot {
+            id: o.goal_id.clone(),
+            objective: o.objective.clone(),
+            status: goal_status_wire_str(o.status).to_string(),
+            phase: goal_phase_wire_str(o.phase).to_string(),
+            total_worker_rounds: o.total_worker_rounds,
+            total_verify_rounds: o.total_verify_rounds,
+        })
+    }
+
+    /// Resolve one goal-control request from the `create_goal` /
+    /// `get_goal` tools. Runs on the dedicated drainer task (never
+    /// inside the turn's tool-call future), so awaiting `setup_goal`
+    /// here cannot deadlock the single-task actor; `setup_goal` emits
+    /// GoalUpdated etc. exactly like the `/goal` builtin path.
+    pub(super) async fn handle_goal_control(
+        &self,
+        req: cf_tools::implementations::qidi_build::goal_control::GoalControlRequest,
+    ) -> cf_tools::implementations::qidi_build::goal_control::GoalControlAck {
+        use cf_tools::implementations::qidi_build::goal_control::GoalControlAck;
+        match req {
+            cf_tools::implementations::qidi_build::goal_control::GoalControlRequest::Create {
+                objective,
+            } => {
+                // 1) Harness gate: goal mode enabled AND the goal tools are
+                //    live in this session's toolset.
+                if !self.goal_enabled || !self.goal_harness_enabled() {
+                    return GoalControlAck::Rejected {
+                        kind: "goal_control_harness_disabled",
+                        detail: "Goal mode is not available for this session; create_goal has \
+                         no effect."
+                            .to_string(),
+                    };
+                }
+                // 1b) Only the top-level (Primary) agent may create goals;
+                //     subagent-created goals would hijack delegated work.
+                if self.agent.borrow().prompt_audience()
+                    != cf_agent::prompt::context::PromptAudience::Primary
+                {
+                    return GoalControlAck::Rejected {
+                        kind: "goal_create_not_primary_agent",
+                        detail: "create_goal is only available to the top-level session"
+                            .to_string(),
+                    };
+                }
+                // 2) Direct human turn only — every synthetic origin
+                //    (auto-wake, notification drain, goal orchestrator,
+                //    scheduler, plan-resume, classifier nudge) is refused;
+                //    `current_prompt_id == None` (no turn in flight) is too.
+                let human_turn = self
+                    .current_prompt_id
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.clone())
+                    .map(|pid| super::super::PromptOrigin::from_prompt_id(&pid) == super::super::PromptOrigin::User)
+                    .unwrap_or(false);
+                if !human_turn {
+                    return GoalControlAck::Rejected {
+                        kind: "goal_create_not_human_turn",
+                        detail: "create_goal requires a direct user turn".to_string(),
+                    };
+                }
+                // 3) Defensive objective re-validation (the tool already
+                //    validated before the channel hop).
+                if objective.trim().is_empty()
+                    || objective.trim().chars().count()
+                        > cf_tools::implementations::qidi_build::goal_control::GOAL_OBJECTIVE_MAX_CHARS
+                {
+                    return GoalControlAck::Rejected {
+                        kind: "goal_create_invalid_objective",
+                        detail: "objective is empty or too long".to_string(),
+                    };
+                }
+                // 4) No clobber: only `None` or a completed goal leaves room.
+                //    Any unfinished goal (Active / paused family / Blocked /
+                //    BudgetLimited) rejects without overwriting.
+                {
+                    let status = self.goal_tracker.lock().status();
+                    if !matches!(
+                        status,
+                        None | Some(crate::session::goal_tracker::GoalStatus::Complete)
+                    ) {
+                        let (status_str, existing_objective) = {
+                            let tracker = self.goal_tracker.lock();
+                            match tracker.snapshot() {
+                                Some(o) => (
+                                    goal_status_wire_str(o.status).to_string(),
+                                    o.objective.clone(),
+                                ),
+                                None => (
+                                    goal_status_wire_str(
+                                        status.unwrap_or(crate::session::goal_tracker::GoalStatus::Complete),
+                                    )
+                                    .to_string(),
+                                    String::new(),
+                                ),
+                            }
+                        };
+                        return GoalControlAck::Rejected {
+                            kind: "goal_create_already_exists",
+                            detail: format!(
+                                "A goal is already in progress (status={status_str}); existing \
+                                 objective: {existing_objective}. Finish or clear it first."
+                            ),
+                        };
+                    }
+                }
+                // 5) Create. The reminder returned by `setup_goal` is NOT
+                //    injected into the current prompt — the goal stays
+                //    Active past this tool result and the existing turn-end
+                //    continuation path (`run_goal_round_end` /
+                //    `maybe_queue_goal_continuation`) takes over at end of
+                //    turn (spec 语义定稿). The model-facing hint lives in
+                //    the tool's JSON `hint` field, not here.
+                let objective = objective.trim().to_string();
+                let _reminder = self.setup_goal(&objective, None).await;
+                self.send_slash_command_output(&format!("已进入目标模式：{objective}"))
+                    .await;
+                match self.goal_control_snapshot() {
+                    Some(snapshot) => GoalControlAck::Created(snapshot),
+                    None => GoalControlAck::Rejected {
+                        kind: "goal_control_no_ack",
+                        detail: "create_goal resolved but no goal snapshot exists (harness bug)"
+                            .to_string(),
+                    },
+                }
+            }
+            cf_tools::implementations::qidi_build::goal_control::GoalControlRequest::Get => {
+                // Read-only peek — no permission/harness restrictions.
+                GoalControlAck::Snapshot(self.goal_control_snapshot())
+            }
+        }
     }
 
     /// Run the planner subagent for a goal that has no plan yet.

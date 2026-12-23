@@ -26,6 +26,7 @@ pub(crate) mod session_metrics;
 pub mod session_registry_client;
 pub(crate) mod subagent;
 pub(crate) mod subscription_check;
+pub mod unattended;
 pub(crate) mod update_chunk_merge;
 pub mod ws_adapter;
 

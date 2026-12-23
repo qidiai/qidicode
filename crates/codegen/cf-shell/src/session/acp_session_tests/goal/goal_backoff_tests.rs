@@ -880,7 +880,7 @@ fn agent_message_text_from_notification(n: &acp::SessionNotification) -> Option<
     }
 }
 
-fn spawn_gateway_notification_capture(
+pub(crate) fn spawn_gateway_notification_capture(
     mut gateway_rx: tokio::sync::mpsc::UnboundedReceiver<cf_acp_lib::AcpClientMessage>,
 ) -> std::sync::Arc<tokio::sync::Mutex<Vec<acp::SessionNotification>>> {
     let sent = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
@@ -896,7 +896,7 @@ fn spawn_gateway_notification_capture(
     sent
 }
 
-fn spawn_replay_event_drainer(
+pub(crate) fn spawn_replay_event_drainer(
     actor: std::sync::Arc<SessionActor>,
     mut event_rx: tokio::sync::mpsc::UnboundedReceiver<SessionEvent>,
 ) {

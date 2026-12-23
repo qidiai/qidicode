@@ -617,7 +617,16 @@ pub fn acp_tool_update(
                     .raw_output(raw_output_json(output, rewriter)),
             ))
         }
+        // T3: CreateGoal/GetGoal sit in this arm deliberately — without it
+        // they would fall through to the `_ => None` wildcard and silently
+        // produce no Completed tool-call update.
         ToolOutput::UpdateGoal(_)
+        | ToolOutput::CreateGoal(_)
+        | ToolOutput::GetGoal(_)
+        | ToolOutput::SendSubagentMessage(_)
+        | ToolOutput::ListSubagents(_)
+        | ToolOutput::InterruptSubagent(_)
+        | ToolOutput::WaitAgent(_)
         | ToolOutput::Monitor(_)
         | ToolOutput::SchedulerCreate(_)
         | ToolOutput::SchedulerDelete(_)

@@ -237,6 +237,17 @@
         }
       }
     },
+    "interrupt_subagent": {
+      "type": "object",
+      "required": [
+        "subagent_id"
+      ],
+      "properties": {
+        "subagent_id": {
+          "type": "string"
+        }
+      }
+    },
     "kill_command_or_subagent": {
       "type": "object",
       "required": [
@@ -264,6 +275,11 @@
           ]
         }
       }
+    },
+    "list_subagents": {
+      "type": "object",
+      "required": [],
+      "properties": {}
     },
     "monitor": {
       "type": "object",
@@ -293,6 +309,22 @@
           "default": null
         }
       }
+    },
+    "qidi_build:CreateGoal": {
+      "type": "object",
+      "required": [
+        "objective"
+      ],
+      "properties": {
+        "objective": {
+          "type": "string"
+        }
+      }
+    },
+    "qidi_build:GetGoal": {
+      "type": "object",
+      "required": [],
+      "properties": {}
     },
     "qidi_build:SchedulerCreate": {
       "type": "object",
@@ -471,6 +503,21 @@
         }
       }
     },
+    "send_subagent_message": {
+      "type": "object",
+      "required": [
+        "message",
+        "subagent_id"
+      ],
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "subagent_id": {
+          "type": "string"
+        }
+      }
+    },
     "skill": {
       "type": "object",
       "required": [
@@ -516,6 +563,12 @@
         "description": {
           "type": "string"
         },
+        "fork_context": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "isolation": {
           "type": [
             "string",
@@ -528,6 +581,12 @@
           ]
         },
         "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
           "type": [
             "string",
             "null"
@@ -616,6 +675,18 @@
         },
         "tool_name": {
           "type": "string"
+        }
+      }
+    },
+    "wait_agent": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "timeout_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       }
     },

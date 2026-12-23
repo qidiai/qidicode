@@ -38,6 +38,14 @@ impl SubagentCoordinator {
             running_gauge: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             block_wait_slots: HashMap::new(),
             subagent_usage_not_applied_prompts: std::collections::HashSet::new(),
+            name_owners: HashMap::new(),
+            name_by_id: HashMap::new(),
+            interrupted_ids: std::collections::HashSet::new(),
+            idle_since: HashMap::new(),
+            idle_wake: HashMap::new(),
+            restoring: std::collections::HashSet::new(),
+            inbox_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            inbox_notify: Arc::new(Notify::new()),
             max_concurrent: std::env::var("QIDI_MAX_CONCURRENT_SUBAGENTS")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -87,12 +95,14 @@ impl SubagentCoordinator {
     }
     /// Recompute the gauge from `pending` + `active` after every mutation of
     /// either map — recomputing (rather than incrementing) prevents drift.
-    fn sync_running_gauge(&self) {
+    pub(crate) fn sync_running_gauge(&self) {
+        let active_running = self
+            .active
+            .keys()
+            .filter(|id| !self.idle_since.contains_key(*id))
+            .count();
         self.running_gauge
-            .store(
-                self.pending.len() + self.active.len(),
-                std::sync::atomic::Ordering::Relaxed,
-            );
+            .store(self.pending.len() + active_running, std::sync::atomic::Ordering::Relaxed);
     }
     /// Returns a handle to the completion [`Notify`].
     #[cfg_attr(
@@ -300,6 +310,7 @@ impl SubagentCoordinator {
     fn record_failure_completion(&mut self, c: FailureCompletion<'_>) {
         self.pending.remove(&c.subagent_id);
         self.sync_running_gauge();
+        self.bump_inbox();
         let FailureCompletion {
             subagent_id,
             subagent_type,
@@ -373,7 +384,11 @@ impl SubagentCoordinator {
         result: SubagentResult,
     ) -> Option<SubagentTracker> {
         let tracker = self.active.remove(id);
+        self.idle_since.remove(id);
+        self.idle_wake.remove(id);
+        self.interrupted_ids.remove(id);
         self.sync_running_gauge();
+        self.bump_inbox();
         let started_at = tracker
             .as_ref()
             .map(|t| t.started_at)

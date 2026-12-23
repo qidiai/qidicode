@@ -160,6 +160,7 @@ pub(crate) fn make_request(
 ) -> (SubagentRequest, oneshot::Receiver<SubagentResult>) {
     let (tx, rx) = oneshot::channel();
     let req = SubagentRequest {
+        name: None,
         id: uuid::Uuid::now_v7().to_string(),
         prompt: "do something".into(),
         description: "test task".into(),

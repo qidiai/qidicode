@@ -18,15 +18,15 @@
 use super::support::*;
 use super::*;
 use crate::session::PromptOrigin;
+use cf_tools::implementations::qidi_build::task::types::{
+    SubagentCancelOutcome, SubagentEvent, SubagentResult,
+};
+use cf_tools::implementations::qidi_build::update_goal::{RejectReason, UpdateGoalInput};
 use serial_test::serial;
 use std::collections::VecDeque;
 use std::sync::Arc as StdArc;
 use std::sync::atomic::{AtomicUsize, Ordering as SeqOrd};
 use tokio::sync::Notify;
-use cf_tools::implementations::qidi_build::task::types::{
-    SubagentCancelOutcome, SubagentEvent, SubagentResult,
-};
-use cf_tools::implementations::qidi_build::update_goal::{RejectReason, UpdateGoalInput};
 const ENV_FLAG: &str = "QIDI_GOAL_CLASSIFIER";
 /// Canned subagent response for a single verifier-skeptic spawn.
 /// Constructors mirror the verification-stage contract: each
@@ -822,6 +822,201 @@ async fn goal_classifier_stall_early_exit_pauses_with_no_progress() {
         .await;
     unsafe { std::env::remove_var(ENV_FLAG) };
 }
+// ── unattended stall-continue (spec 2026-12-21 T2 §4) ──────────────
+
+/// Unattended + stay_on_audit_failure: the same-gap stall must NOT
+/// pause — the goal stays Active, the ack is ClassifierNotAchieved,
+/// the stall streak is reset, and the persisted gaps remain so the
+/// next round's continuation directive carries them.
+#[tokio::test(flavor = "current_thread")]
+#[serial]
+async fn goal_classifier_stall_continues_under_unattended() {
+    unsafe { std::env::set_var(ENV_FLAG, "1") };
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            use cf_tools::implementations::qidi_build::update_goal::UpdateGoalAck;
+            // Two identical NotAchieved rejections: attempt 2 trips the
+            // stall fingerprint check.
+            let coord = MockCoordinator::spawn(VecDeque::from([
+                Response::not_achieved(),
+                Response::not_achieved(),
+            ]));
+            let (actor, tmp) = make_actor(Some(coord.tx.clone()), true).await;
+            let mut actor = StdArc::try_unwrap(actor).ok().expect("actor must be unique before config");
+            actor.unattended_enabled = true;
+            actor.unattended_stay_on_audit_failure = true;
+            let mut acks = Vec::new();
+            for _ in 0..2 {
+                let mut rxs = seed_channel_with_acks(&actor, vec![make_completed()]);
+                let rx = rxs.pop().unwrap();
+                actor.drain_goal_updates(0, DrainPurpose::TurnEnd).await;
+                acks.push(rx.await.expect("ack delivered"));
+            }
+            assert!(
+                matches!(acks[0], UpdateGoalAck::ClassifierNotAchieved { attempt: 1, .. }),
+                "first rejection acks NotAchieved; got {:?}",
+                acks[0],
+            );
+            assert!(
+                matches!(
+                    acks[1],
+                    UpdateGoalAck::ClassifierNotAchieved { attempt: 2, .. }
+                ),
+                "stalled rejection under unattended must continue as ClassifierNotAchieved, NOT Stalled; got {:?}",
+                acks[1],
+            );
+            let snap = actor.goal_tracker.lock().snapshot().cloned().unwrap();
+            assert_eq!(
+                snap.status,
+                crate::session::goal_tracker::GoalStatus::Active,
+                "unattended stall must NOT pause the goal",
+            );
+            assert_eq!(
+                snap.classifier_stall_count, 0,
+                "unattended stall must reset the fingerprint streak",
+            );
+            assert!(
+                snap.last_classifier_gaps.as_deref().is_some_and(|g| !g.is_empty()),
+                "persisted gaps must survive for the next continuation directive",
+            );
+            let log = events_log(&tmp);
+            assert!(
+                lines_with_type(&log, "goal_auto_paused").is_empty(),
+                "unattended stall must not emit goal_auto_paused; log={log}",
+            );
+        })
+        .await;
+    unsafe { std::env::remove_var(ENV_FLAG) };
+}
+
+/// Non-unattended: identical inputs still take the existing stall
+/// early-exit (NoProgressPaused + ClassifierStalled) — regression pin.
+#[tokio::test(flavor = "current_thread")]
+#[serial]
+async fn goal_classifier_stall_continues_unattended_disabled_flags_irrelevant() {
+    unsafe { std::env::set_var(ENV_FLAG, "1") };
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            use cf_tools::implementations::qidi_build::update_goal::UpdateGoalAck;
+            let coord = MockCoordinator::spawn(VecDeque::from([
+                Response::not_achieved(),
+                Response::not_achieved(),
+            ]));
+            // Even with stay=true, unattended_enabled=false must pause.
+            let (actor, _tmp) = make_actor(Some(coord.tx.clone()), true).await;
+            let mut actor = StdArc::try_unwrap(actor)
+                .ok()
+                .expect("actor must be unique before config");
+            actor.unattended_enabled = false;
+            actor.unattended_stay_on_audit_failure = true;
+            let mut acks = Vec::new();
+            for _ in 0..2 {
+                let mut rxs = seed_channel_with_acks(&actor, vec![make_completed()]);
+                let rx = rxs.pop().unwrap();
+                actor.drain_goal_updates(0, DrainPurpose::TurnEnd).await;
+                acks.push(rx.await.expect("ack delivered"));
+            }
+            assert!(
+                matches!(acks[1], UpdateGoalAck::ClassifierStalled { attempt: 2, .. }),
+                "non-unattended stall must keep the existing pause ack; got {:?}",
+                acks[1],
+            );
+            assert_eq!(
+                actor.goal_tracker.lock().snapshot().unwrap().status,
+                crate::session::goal_tracker::GoalStatus::NoProgressPaused,
+                "non-unattended stall must pause as NoProgressPaused",
+            );
+        })
+        .await;
+    unsafe { std::env::remove_var(ENV_FLAG) };
+}
+
+/// Unattended does not change the cap: at `max_runs` the identical
+/// rejection still acks CapReached and pauses via BackOff.
+#[tokio::test(flavor = "current_thread")]
+#[serial]
+async fn goal_classifier_cap_still_pauses_under_unattended() {
+    unsafe { std::env::set_var(ENV_FLAG, "1") };
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            use cf_tools::implementations::qidi_build::update_goal::UpdateGoalAck;
+            let coord = MockCoordinator::spawn(VecDeque::from([
+                Response::not_achieved(),
+                Response::not_achieved(),
+            ]));
+            let (actor, _tmp) = make_actor_with_cap(Some(coord.tx.clone()), true, 2).await;
+            let mut actor = StdArc::try_unwrap(actor)
+                .ok()
+                .expect("actor must be unique before config");
+            actor.unattended_enabled = true;
+            actor.unattended_stay_on_audit_failure = true;
+            let mut acks = Vec::new();
+            for _ in 0..2 {
+                let mut rxs = seed_channel_with_acks(&actor, vec![make_completed()]);
+                let rx = rxs.pop().unwrap();
+                actor.drain_goal_updates(0, DrainPurpose::TurnEnd).await;
+                acks.push(rx.await.expect("ack delivered"));
+            }
+            assert!(
+                matches!(
+                    acks[1],
+                    UpdateGoalAck::ClassifierCapReached { attempt: 2, .. }
+                ),
+                "cap must stay a hard stop under unattended; got {:?}",
+                acks[1],
+            );
+            assert_eq!(
+                actor.goal_tracker.lock().snapshot().unwrap().status,
+                crate::session::goal_tracker::GoalStatus::BackOffPaused,
+                "cap must pause via BackOff under unattended",
+            );
+        })
+        .await;
+    unsafe { std::env::remove_var(ENV_FLAG) };
+}
+
+/// Unattended does not change Blocked: an all-blocking rejection
+/// still pauses for the user.
+#[tokio::test(flavor = "current_thread")]
+#[serial]
+async fn goal_classifier_blocked_still_pauses_under_unattended() {
+    unsafe { std::env::set_var(ENV_FLAG, "1") };
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            use cf_tools::implementations::qidi_build::update_goal::UpdateGoalAck;
+            let coord = MockCoordinator::spawn(VecDeque::from([Response::blocked("unverifiable")]));
+            let (actor, _tmp) = make_actor(Some(coord.tx.clone()), true).await;
+            let mut actor = StdArc::try_unwrap(actor)
+                .ok()
+                .expect("actor must be unique before config");
+            actor.unattended_enabled = true;
+            actor.unattended_stay_on_audit_failure = true;
+            let rxs = seed_channel_with_acks(&actor, vec![make_completed()]);
+            actor.drain_goal_updates(0, DrainPurpose::TurnEnd).await;
+            let ack = rxs
+                .into_iter()
+                .next()
+                .unwrap()
+                .await
+                .expect("ack delivered");
+            assert!(
+                matches!(ack, UpdateGoalAck::ClassifierBlocked { .. }),
+                "Blocked must pause even under unattended; got {:?}",
+                ack,
+            );
+            assert_eq!(
+                actor.goal_tracker.lock().snapshot().unwrap().status,
+                crate::session::goal_tracker::GoalStatus::Blocked,
+            );
+        })
+        .await;
+    unsafe { std::env::remove_var(ENV_FLAG) };
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[serial]
 async fn goal_classifier_blocked_outcome_pauses_for_user_and_consolidates_queue() {
@@ -2265,18 +2460,14 @@ async fn update_goal_tool_returns_immediately_for_blocked_reason() {
     local
         .run_until(async {
             let (actor, _tmp) = make_actor(None, true).await;
-            let mut rxs = seed_channel_with_acks(
-                &actor,
-                vec![make_blocked("transient")],
-            );
+            let mut rxs = seed_channel_with_acks(&actor, vec![make_blocked("transient")]);
             let ack_rx = rxs.pop().expect("one ack");
             actor.drain_goal_updates(0, DrainPurpose::TurnEnd).await;
             let ack = ack_rx.await.expect("ack delivered");
-            assert!(
-                matches!(ack,
-                cf_tools::implementations::qidi_build::update_goal::UpdateGoalAck::Accepted
-                { .. },)
-            );
+            assert!(matches!(
+                ack,
+                cf_tools::implementations::qidi_build::update_goal::UpdateGoalAck::Accepted { .. },
+            ));
         })
         .await;
 }
@@ -2910,10 +3101,9 @@ async fn resolve_role_override_toolset_incapable_fails_open() {
                     can_read: true,
                     ..Default::default()
                 };
-            summary.tool_names.insert(
-                cf_tools::types::tool::ToolKind::Read,
-                "read_file".into(),
-            );
+            summary
+                .tool_names
+                .insert(cf_tools::types::tool::ToolKind::Read, "read_file".into());
             let (ov, log) = run_resolve(
                 &role_pair("good-model", "general-purpose"),
                 RoleCapability::Skeptic,

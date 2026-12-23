@@ -1316,6 +1316,9 @@ pub struct Config {
     /// `[goal]` section: canonical `/goal` configuration. See [`GoalConfig`].
     #[serde(default)]
     pub goal: GoalConfig,
+    /// `[unattended]` section: unattended policy profile. See [`UnattendedConfig`].
+    #[serde(default)]
+    pub unattended: UnattendedConfig,
     /// `[doom_loop_recovery]` section: the shared settings struct — ONE type
     /// serves this TOML table and the remote remote settings `doom_loop_recovery`
     /// object. See [`crate::util::config::DoomLoopRecoverySettings`].
@@ -1758,6 +1761,7 @@ impl Default for Config {
         let mut cfg = Self {
             features: Features::default(),
             goal: GoalConfig::default(),
+            unattended: UnattendedConfig::default(),
             doom_loop_recovery: crate::util::config::DoomLoopRecoverySettings::default(),
             auto_mode: AutoModeConfig::default(),
             config_models: IndexMap::new(),
@@ -2335,12 +2339,73 @@ impl Config {
             .remote_settings
             .as_ref()
             .and_then(|s| s.ask_user_question_enabled);
-        BoolFlag::env("QIDI_ASK_USER_QUESTION")
+        let r = BoolFlag::env("QIDI_ASK_USER_QUESTION")
             .requirement(self.requirements.ask_user_question.pinned())
             .config(self.features.ask_user_question)
             .feature_flag(ff)
             .default(true)
+            .resolve();
+        // Unattended override (spec 2026-12-21 T1 §1): env `QIDI_ASK_USER_QUESTION`
+        // and managed requirement pins still outrank it; unattended
+        // (enabled && strip) outranks `[features]` / remote kill-switch / default.
+        if self.resolve_unattended_enabled().value
+            && self.resolve_unattended_strip_ask_user_question().value
+            && !matches!(r.source, ConfigSource::Env | ConfigSource::Requirement)
+        {
+            return Resolved::new(false, ConfigSource::Config);
+        }
+        r
+    }
+    /// Unattended master gate (spec 2026-12-21 T1 §1). Precedence: env
+    /// `QIDI_UNATTENDED` (`1/true/yes/on/enabled` vs `0/false/no/off/disabled`)
+    /// > `[unattended] enabled` > default `false`.
+    pub fn resolve_unattended_enabled(&self) -> Resolved<bool> {
+        BoolFlag::env("QIDI_UNATTENDED")
+            .config(self.unattended.enabled)
+            .default(false)
             .resolve()
+    }
+    /// Whether unattended mode strips the `ask_user_question` tool.
+    /// `[unattended] strip_ask_user_question` > default `true`.
+    pub fn resolve_unattended_strip_ask_user_question(&self) -> Resolved<bool> {
+        match self.unattended.strip_ask_user_question {
+            Some(v) => Resolved::new(v, ConfigSource::Config),
+            None => Resolved::new(true, ConfigSource::Default),
+        }
+    }
+    /// Whether unattended mode disables the plan-mode tools.
+    /// `[unattended] disable_plan_mode` > default `true`.
+    pub fn resolve_unattended_disable_plan_mode(&self) -> Resolved<bool> {
+        match self.unattended.disable_plan_mode {
+            Some(v) => Resolved::new(v, ConfigSource::Config),
+            None => Resolved::new(true, ConfigSource::Default),
+        }
+    }
+    /// Whether unattended mode warns at startup when the permission mode is not
+    /// always-approve. `[unattended] require_always_approve` > default `true`.
+    pub fn resolve_unattended_require_always_approve(&self) -> Resolved<bool> {
+        match self.unattended.require_always_approve {
+            Some(v) => Resolved::new(v, ConfigSource::Config),
+            None => Resolved::new(true, ConfigSource::Default),
+        }
+    }
+    /// Whether unattended mode keeps running after a goal-audit stall.
+    /// `[unattended] stay_on_audit_failure` > default `true`. Consumed by T2.
+    pub fn resolve_unattended_stay_on_audit_failure(&self) -> Resolved<bool> {
+        match self.unattended.stay_on_audit_failure {
+            Some(v) => Resolved::new(v, ConfigSource::Config),
+            None => Resolved::new(true, ConfigSource::Default),
+        }
+    }
+    /// Decisions log path for the unattended rules prompt. Trimmed non-empty
+    /// `[unattended] decisions_log` wins; otherwise the default
+    /// `.qidi/unattended-decisions.md`. No `~` expansion — relative paths are
+    /// resolved against the session cwd by the caller.
+    pub fn resolve_unattended_decisions_log(&self) -> String {
+        match self.unattended.decisions_log.as_deref() {
+            Some(v) if !v.trim().is_empty() => v.trim().to_string(),
+            _ => crate::agent::unattended::DEFAULT_DECISIONS_LOG.to_string(),
+        }
     }
     /// Session recap gate (the `/recap` command + automatic return-from-away
     /// recap). Default ON — disable via remote settings `session_recap`, the
@@ -2411,6 +2476,39 @@ impl Config {
             .feature_flag(ff)
             .default(true)
             .resolve()
+    }
+    /// Auto-enter-gate for plain user prompts (spec 2026-12-21 T2 §1). The
+    /// goal master switch off ⇒ Off (no auto goal when `/goal` itself is
+    /// disabled). Otherwise env `QIDI_GOAL_AUTO_ENTER` > `[goal] auto_enter`
+    /// > default (Heuristic when unattended is enabled, else Off).
+    ///
+    /// Env parsing mirrors [`Self::resolve_goal_u32`]: an unparseable env
+    /// value falls through to the next source (it must not clobber an
+    /// explicit config value with Off). A config value that is present but
+    /// unrecognized warns and resolves to Off.
+    pub fn resolve_goal_auto_enter(&self) -> Resolved<GoalAutoEnter> {
+        if !self.resolve_goal().value {
+            return Resolved::new(GoalAutoEnter::Off, ConfigSource::Default);
+        }
+        // Env only wins when it parses to a *recognized* value (off is a
+        // recognized value, so an explicit env "off" still overrides config).
+        if let Some(raw) = env_string("QIDI_GOAL_AUTO_ENTER")
+            && !raw.trim().is_empty()
+            && is_recognized_goal_auto_enter(&raw)
+        {
+            return Resolved::new(parse_goal_auto_enter(&raw), ConfigSource::Env);
+        }
+        if let Some(raw) = self.goal.auto_enter.as_deref()
+            && !raw.trim().is_empty()
+        {
+            return Resolved::new(parse_goal_auto_enter(raw), ConfigSource::Config);
+        }
+        let default = if self.resolve_unattended_enabled().value {
+            GoalAutoEnter::Heuristic
+        } else {
+            GoalAutoEnter::Off
+        };
+        Resolved::new(default, ConfigSource::Default)
     }
     /// Classifier, planner, and summary all default to goal mode itself: when
     /// `/goal` is on they are on unless config/env/remote says otherwise.
@@ -2494,13 +2592,22 @@ impl Config {
         use crate::session::goal_classifier::{
             GOAL_CLASSIFIER_MAX_RUNS_DEFAULT, GOAL_CLASSIFIER_MAX_RUNS_MIN,
         };
+        // Unattended raises the default cap (spec 2026-12-21 T2 §4): an
+        // overnight run should keep fixing after audits, not pause at 10.
+        // Explicit env/config/remote values still outrank this default and
+        // the floor clamp is unchanged.
+        let default = if self.resolve_unattended_enabled().value {
+            30
+        } else {
+            GOAL_CLASSIFIER_MAX_RUNS_DEFAULT
+        };
         Self::resolve_goal_u32(
             "QIDI_GOAL_CLASSIFIER_MAX",
             self.goal.classifier_max_runs,
             self.remote_settings
                 .as_ref()
                 .and_then(|s| s.goal_classifier_max_runs),
-            GOAL_CLASSIFIER_MAX_RUNS_DEFAULT,
+            default,
             |v| v.max(GOAL_CLASSIFIER_MAX_RUNS_MIN),
         )
     }
@@ -4306,6 +4413,60 @@ where
         _ => Vec::new(),
     })
 }
+/// How an ordinary user prompt may auto-create a goal when none is active
+/// (spec 2026-12-21 T2 §1). Resolved by [`Config::resolve_goal_auto_enter`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GoalAutoEnter {
+    /// Never auto-enter from plain prompts (`/goal …` still works).
+    Off,
+    /// Deterministic Chinese heuristic ([`crate::session::goal_auto_enter::detect_goal_objective`]).
+    Heuristic,
+    /// Model-inferred objective (spec 2026-12-21 T3): the session exposes
+    /// `create_goal` and the model decides when the user's request is a
+    /// multi-step goal. No deterministic hook fires — `Model` behaves like
+    /// [`Off`] inside `maybe_auto_enter_goal_from_prompt`.
+    Model,
+    /// Any non-empty trimmed user prompt becomes the objective.
+    Always,
+}
+
+/// Parse a `auto_enter` value (config / env). Trimmed + case-insensitive:
+/// `off` → Off, `heuristic` → Heuristic, `always` → Always, `model` →
+/// Model (T3's `create_goal` tool lets the model infer the objective),
+/// anything else → Off (warn once).
+pub fn parse_goal_auto_enter(raw: &str) -> GoalAutoEnter {
+    match recognize_goal_auto_enter(raw) {
+        Some(v) => v,
+        None => {
+            tracing::warn!(
+                value = raw.trim(),
+                "[goal] auto_enter: unrecognized value; falling back to Off \
+                 (expected off/heuristic/always/model)"
+            );
+            GoalAutoEnter::Off
+        }
+    }
+}
+
+/// `true` iff `raw` is a recognized `auto_enter` value (any case, trimmed),
+/// including the `model` alias. Used by the resolver so an unrecognized env
+/// value falls through to the next source instead of clobbering it with Off.
+fn is_recognized_goal_auto_enter(raw: &str) -> bool {
+    recognize_goal_auto_enter(raw).is_some()
+}
+
+fn recognize_goal_auto_enter(raw: &str) -> Option<GoalAutoEnter> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "off" => Some(GoalAutoEnter::Off),
+        "heuristic" => Some(GoalAutoEnter::Heuristic),
+        "always" => Some(GoalAutoEnter::Always),
+        // T3: `model` now resolves to its own variant — the `create_goal`
+        // tool exposes model inference at runtime; no deterministic hook.
+        "model" => Some(GoalAutoEnter::Model),
+        _ => None,
+    }
+}
+
 /// `[goal]` section: the canonical home for `/goal` configuration. Field names
 /// mirror the remote `goal_*` keys with the prefix dropped, so config and remote
 /// stay 1:1. Per-key precedence is env > this config > remote > default.
@@ -4314,6 +4475,11 @@ where
 pub struct GoalConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// 无 active goal 时普通用户消息自动进入目标模式：`off`/`heuristic`/`always`
+    /// (case-insensitive; `model` maps to Heuristic until T3). Default:
+    /// Heuristic when unattended is enabled, otherwise Off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_enter: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub classifier_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4348,6 +4514,37 @@ pub struct GoalConfig {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub skeptic_models: Vec<crate::util::config::GoalRoleModel>,
+}
+/// `[unattended]` section: unattended (unattended / overnight) policy profile.
+/// Spec: `docs/fix-plans/2026-12-21-p1-unattended-impl-spec.md` T1. Default is
+/// fully off — every field `None` means "today's behavior"; callers gate on
+/// [`Config::resolve_unattended_enabled`] before consulting the other resolvers.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UnattendedConfig {
+    /// Master gate. Precedence: env `QIDI_UNATTENDED` > this config > `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Strip the `ask_user_question` tool when unattended is enabled. Default `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip_ask_user_question: Option<bool>,
+    /// Disable plan mode tools (`enter_plan_mode`/`exit_plan_mode`) when
+    /// unattended is enabled. Default `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disable_plan_mode: Option<bool>,
+    /// Relative (or absolute) path of the autonomous-decision log written by
+    /// the unattended rules prompt. Default `.qidi/unattended-decisions.md`;
+    /// relative paths resolve against the session cwd at the call site.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decisions_log: Option<String>,
+    /// Startup warning when unattended is enabled but the permission mode is
+    /// not `always-approve`. Default `true`. (T1: warning + continue only.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_always_approve: Option<bool>,
+    /// Keep running after a goal-audit stall in unattended mode instead of
+    /// auto-pausing. Consumed by T2; defined + resolved here. Default `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stay_on_audit_failure: Option<bool>,
 }
 /// `[auto_mode]` section: server-side configuration for Auto permission mode.
 /// ONE struct serves both the local `[auto_mode]` TOML table and the remote
@@ -8849,6 +9046,185 @@ reasoning_effort = "low"
         assert!(with_list(vec!["image_to_video"]).resolve_image_edit().value);
         assert!(Config::default().resolve_image_edit().value);
     }
+    /// Clear every env var the unattended resolvers read so tests start from a
+    /// known baseline regardless of run order (spec 2026-12-21 T1 约束).
+    fn clear_unattended_envs() {
+        unsafe {
+            std::env::remove_var("QIDI_UNATTENDED");
+        }
+    }
+
+    // ── unattended resolvers (spec 2026-12-21 T1 §1) ─────────────────
+
+    fn cfg_with_unattended(enabled: Option<bool>) -> Config {
+        Config {
+            unattended: UnattendedConfig {
+                enabled,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_unattended_disabled_by_default() {
+        clear_unattended_envs();
+        let r = Config::default().resolve_unattended_enabled();
+        assert!(!r.value);
+        assert_eq!(r.source, ConfigSource::Default);
+        clear_unattended_envs();
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_unattended_config_enables() {
+        clear_unattended_envs();
+        let r = cfg_with_unattended(Some(true)).resolve_unattended_enabled();
+        assert!(r.value);
+        assert_eq!(r.source, ConfigSource::Config);
+        clear_unattended_envs();
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_unattended_env_overrides_config() {
+        clear_unattended_envs();
+        unsafe { std::env::set_var("QIDI_UNATTENDED", "1") };
+        let r = cfg_with_unattended(Some(false)).resolve_unattended_enabled();
+        assert!(r.value, "env QIDI_UNATTENDED=1 must win over config false");
+        assert_eq!(r.source, ConfigSource::Env);
+        unsafe { std::env::set_var("QIDI_UNATTENDED", "0") };
+        let r = cfg_with_unattended(Some(true)).resolve_unattended_enabled();
+        assert!(!r.value, "env QIDI_UNATTENDED=0 must win over config true");
+        assert_eq!(r.source, ConfigSource::Env);
+        clear_unattended_envs();
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_unattended_sub_flags_default_true_and_config_override() {
+        clear_unattended_envs();
+        let cfg = cfg_with_unattended(Some(true));
+        let r = cfg.resolve_unattended_strip_ask_user_question();
+        assert!(r.value);
+        assert_eq!(r.source, ConfigSource::Default);
+        assert!(cfg.resolve_unattended_disable_plan_mode().value);
+        assert!(cfg.resolve_unattended_require_always_approve().value);
+        assert!(cfg.resolve_unattended_stay_on_audit_failure().value);
+        let cfg = Config {
+            unattended: UnattendedConfig {
+                enabled: Some(true),
+                strip_ask_user_question: Some(false),
+                disable_plan_mode: Some(false),
+                require_always_approve: Some(false),
+                stay_on_audit_failure: Some(false),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(!cfg.resolve_unattended_strip_ask_user_question().value);
+        assert!(!cfg.resolve_unattended_disable_plan_mode().value);
+        assert!(!cfg.resolve_unattended_require_always_approve().value);
+        assert!(!cfg.resolve_unattended_stay_on_audit_failure().value);
+        clear_unattended_envs();
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_unattended_decisions_log_trim_or_default() {
+        clear_unattended_envs();
+        assert_eq!(
+            Config::default().resolve_unattended_decisions_log(),
+            ".qidi/unattended-decisions.md"
+        );
+        let blank = Config {
+            unattended: UnattendedConfig {
+                decisions_log: Some("   ".to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            blank.resolve_unattended_decisions_log(),
+            ".qidi/unattended-decisions.md"
+        );
+        let custom = Config {
+            unattended: UnattendedConfig {
+                decisions_log: Some("  logs/decisions.md  ".to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            custom.resolve_unattended_decisions_log(),
+            "logs/decisions.md"
+        );
+        clear_unattended_envs();
+    }
+
+    #[test]
+    #[serial]
+    fn unattended_strip_outranks_features_and_remote_but_not_env_or_requirement() {
+        clear_unattended_envs();
+        unsafe { std::env::remove_var("QIDI_ASK_USER_QUESTION") };
+        // unattended enabled + strip(default true) strips remote kill-switch
+        // value `true` (would otherwise stay on via Remote).
+        let cfg = Config {
+            unattended: UnattendedConfig {
+                enabled: Some(true),
+                ..Default::default()
+            },
+            remote_settings: Some(crate::util::config::RemoteSettings {
+                ask_user_question_enabled: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let r = cfg.resolve_ask_user_question();
+        assert!(!r.value, "unattended enabled must strip ask_user_question");
+        assert_eq!(r.source, ConfigSource::Config);
+        // unattended enabled + strip=false keeps the remote value.
+        let cfg = Config {
+            unattended: UnattendedConfig {
+                enabled: Some(true),
+                strip_ask_user_question: Some(false),
+                ..Default::default()
+            },
+            remote_settings: Some(crate::util::config::RemoteSettings {
+                ask_user_question_enabled: Some(false),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let r = cfg.resolve_ask_user_question();
+        assert!(!r.value);
+        assert_eq!(r.source, ConfigSource::Remote);
+        // unattended enabled + strip=true but explicit env `1` still wins.
+        unsafe { std::env::set_var("QIDI_ASK_USER_QUESTION", "1") };
+        let cfg = cfg_with_unattended(Some(true));
+        let r = cfg.resolve_ask_user_question();
+        assert!(
+            r.value,
+            "env QIDI_ASK_USER_QUESTION=1 must outrank unattended strip"
+        );
+        assert_eq!(r.source, ConfigSource::Env);
+        unsafe { std::env::remove_var("QIDI_ASK_USER_QUESTION") };
+        // unattended disabled keeps today's behavior even with strip=true.
+        let cfg = Config {
+            unattended: UnattendedConfig {
+                enabled: Some(false),
+                strip_ask_user_question: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let r = cfg.resolve_ask_user_question();
+        assert!(r.value);
+        assert_eq!(r.source, ConfigSource::Default);
+        clear_unattended_envs();
+    }
+
     /// Clear every env var the goal/companion resolvers read so tests
     /// start from a known baseline regardless of run order.
     fn clear_goal_envs() {
@@ -8861,7 +9237,219 @@ reasoning_effort = "low"
             std::env::remove_var("QIDI_GOAL_CLASSIFIER_MAX");
             std::env::remove_var("QIDI_GOAL_STRATEGIST_EVERY");
             std::env::remove_var("QIDI_GOAL_REVERIFY_AFTER");
+            std::env::remove_var("QIDI_GOAL_AUTO_ENTER");
         }
+    }
+
+    // ── goal auto_enter (spec 2026-12-21 T2 §1) ──────────────────────
+
+    fn cfg_with_auto_enter(auto_enter: Option<&str>) -> Config {
+        Config {
+            goal: GoalConfig {
+                auto_enter: auto_enter.map(|s| s.to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn parse_goal_auto_enter_aliases() {
+        // Case-insensitive + trimmed; `model` maps to Model (T3).
+        assert_eq!(parse_goal_auto_enter("OFF"), GoalAutoEnter::Off);
+        assert_eq!(
+            parse_goal_auto_enter("  Heuristic "),
+            GoalAutoEnter::Heuristic
+        );
+        assert_eq!(parse_goal_auto_enter("Always"), GoalAutoEnter::Always);
+        assert_eq!(parse_goal_auto_enter("model"), GoalAutoEnter::Model);
+        assert_eq!(
+            parse_goal_auto_enter("  MODEL "),
+            GoalAutoEnter::Model,
+            "Model alias must be case-insensitive + trimmed"
+        );
+        // Unrecognized → Off.
+        assert_eq!(parse_goal_auto_enter("garbage"), GoalAutoEnter::Off);
+        assert_eq!(parse_goal_auto_enter(""), GoalAutoEnter::Off);
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_goal_auto_enter_default_off() {
+        clear_goal_envs();
+        clear_unattended_envs();
+        let r = Config::default().resolve_goal_auto_enter();
+        assert_eq!(r.value, GoalAutoEnter::Off);
+        assert_eq!(r.source, ConfigSource::Default);
+        clear_goal_envs();
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_goal_auto_enter_unattended_default_heuristic() {
+        clear_goal_envs();
+        clear_unattended_envs();
+        let r = cfg_with_unattended(Some(true)).resolve_goal_auto_enter();
+        assert_eq!(
+            r.value,
+            GoalAutoEnter::Heuristic,
+            "unattended on must default to Heuristic (zero-command entry)"
+        );
+        assert_eq!(r.source, ConfigSource::Default);
+        clear_goal_envs();
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_goal_auto_enter_config_overrides_default() {
+        clear_goal_envs();
+        clear_unattended_envs();
+        let r = cfg_with_auto_enter(Some("always")).resolve_goal_auto_enter();
+        assert_eq!(r.value, GoalAutoEnter::Always);
+        assert_eq!(r.source, ConfigSource::Config);
+        // config `model` maps to Model (T3; Config source, not Env/Default).
+        let r = cfg_with_auto_enter(Some("model")).resolve_goal_auto_enter();
+        assert_eq!(r.value, GoalAutoEnter::Model);
+        assert_eq!(r.source, ConfigSource::Config);
+        clear_goal_envs();
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_goal_auto_enter_env_overrides_config() {
+        clear_goal_envs();
+        clear_unattended_envs();
+        unsafe { std::env::set_var("QIDI_GOAL_AUTO_ENTER", "always") };
+        let r = cfg_with_auto_enter(Some("off")).resolve_goal_auto_enter();
+        assert_eq!(r.value, GoalAutoEnter::Always, "env must win over config");
+        assert_eq!(r.source, ConfigSource::Env);
+        clear_goal_envs();
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_goal_auto_enter_invalid_env_falls_through_to_config() {
+        clear_goal_envs();
+        clear_unattended_envs();
+        // Env `garbage` is not a recognized value: it must not clobber the
+        // explicit config `always` (resolve_goal_u32 fall-through semantics).
+        unsafe { std::env::set_var("QIDI_GOAL_AUTO_ENTER", "garbage") };
+        let r = cfg_with_auto_enter(Some("always")).resolve_goal_auto_enter();
+        assert_eq!(
+            r.value,
+            GoalAutoEnter::Always,
+            "invalid env value must fall through to config"
+        );
+        assert_eq!(r.source, ConfigSource::Config);
+        clear_goal_envs();
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_goal_auto_enter_invalid_config_without_env_is_off() {
+        clear_goal_envs();
+        clear_unattended_envs();
+        let r = cfg_with_auto_enter(Some("garbage")).resolve_goal_auto_enter();
+        assert_eq!(r.value, GoalAutoEnter::Off);
+        assert_eq!(r.source, ConfigSource::Config);
+        clear_goal_envs();
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_goal_auto_enter_goal_disabled_is_off() {
+        clear_goal_envs();
+        clear_unattended_envs();
+        // Goal master switch off ⇒ Off even with unattended on.
+        let cfg = Config {
+            goal: GoalConfig {
+                enabled: Some(false),
+                auto_enter: Some("always".to_string()),
+                ..Default::default()
+            },
+            unattended: UnattendedConfig {
+                enabled: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let r = cfg.resolve_goal_auto_enter();
+        assert_eq!(r.value, GoalAutoEnter::Off);
+        assert_eq!(r.source, ConfigSource::Default);
+        clear_goal_envs();
+    }
+
+    // ── goal classifier max runs default (spec 2026-12-21 T2 §4) ─────
+
+    #[test]
+    #[serial]
+    fn resolve_goal_classifier_max_runs_default_10_off() {
+        clear_goal_envs();
+        clear_unattended_envs();
+        let r = Config::default().resolve_goal_classifier_max_runs();
+        assert_eq!(r.value, 10);
+        assert_eq!(r.source, ConfigSource::Default);
+        clear_goal_envs();
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_goal_classifier_max_runs_default_30_unattended() {
+        clear_goal_envs();
+        clear_unattended_envs();
+        let r = cfg_with_unattended(Some(true)).resolve_goal_classifier_max_runs();
+        assert_eq!(r.value, 30, "unattended must raise the default cap to 30");
+        assert_eq!(r.source, ConfigSource::Default);
+        clear_goal_envs();
+    }
+
+    #[test]
+    #[serial]
+    fn resolve_goal_classifier_max_runs_explicit_sources_still_win() {
+        clear_goal_envs();
+        clear_unattended_envs();
+        let cfg = Config {
+            goal: GoalConfig {
+                classifier_max_runs: Some(5),
+                ..Default::default()
+            },
+            unattended: UnattendedConfig {
+                enabled: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            cfg.resolve_goal_classifier_max_runs().value,
+            5,
+            "config wins"
+        );
+        // env beats config
+        unsafe { std::env::set_var("QIDI_GOAL_CLASSIFIER_MAX", "7") };
+        let r = cfg.resolve_goal_classifier_max_runs();
+        assert_eq!(r.value, 7, "env must win over config");
+        assert_eq!(r.source, ConfigSource::Env);
+        // remote used when no env/config value
+        unsafe { std::env::remove_var("QIDI_GOAL_CLASSIFIER_MAX") };
+        let cfg = Config {
+            goal: GoalConfig {
+                classifier_max_runs: None,
+                ..Default::default()
+            },
+            remote_settings: Some(crate::util::config::RemoteSettings {
+                goal_classifier_max_runs: Some(8),
+                ..Default::default()
+            }),
+            unattended: UnattendedConfig {
+                enabled: Some(true),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let r = cfg.resolve_goal_classifier_max_runs();
+        assert_eq!(r.value, 8, "remote must win over the unattended default");
+        assert_eq!(r.source, ConfigSource::Remote);
+        clear_goal_envs();
     }
     fn cfg_with_goal(goal: bool) -> Config {
         Config {

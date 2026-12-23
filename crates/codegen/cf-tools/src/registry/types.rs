@@ -803,10 +803,18 @@ impl ToolRegistryBuilder {
         b.register::<qidi_build::KillTerminalCommandTool>();
         b.register::<qidi_build::TodoWriteTool>();
         b.register::<qidi_build::UpdateGoalTool>();
+        b.register::<qidi_build::CreateGoalTool>();
+        b.register::<qidi_build::GetGoalTool>();
         b.register::<qidi_build::TaskOutputTool>();
         b.register::<qidi_build::GetTerminalCommandOutputTool>();
         b.register::<qidi_build::WaitTasksTool>();
         b.register::<qidi_build::TaskTool>();
+        // T4: registered AFTER TaskTool so `tool_for_kind(ToolKind::Task)`
+        // still resolves to `spawn_subagent` (first-write-wins).
+        b.register::<qidi_build::SendSubagentMessageTool>();
+        b.register::<qidi_build::ListSubagentsTool>();
+        b.register::<qidi_build::InterruptSubagentTool>();
+        b.register::<qidi_build::WaitAgentTool>();
         b.register::<qidi_build::WebSearchTool>();
         b.register_with_params::<qidi_build::WebFetchTool, qidi_build::web_fetch::WebFetchParams>();
         b.register::<qidi_build::LspTool>();

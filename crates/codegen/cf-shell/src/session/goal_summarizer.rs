@@ -161,6 +161,7 @@ impl ChannelSpawner {
         use cf_tool_types::SubagentCapabilityMode;
         let (result_tx, result_rx) = tokio::sync::oneshot::channel();
         let request = SubagentRequest {
+            name: None,
             id: id.to_string(),
             prompt,
             description: GOAL_SUMMARIZER_SUBAGENT_DESCRIPTION.to_string(),

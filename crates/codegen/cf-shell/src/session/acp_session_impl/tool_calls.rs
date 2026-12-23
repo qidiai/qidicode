@@ -3135,7 +3135,7 @@ mod wait_interrupt_tests {
     #[tokio::test(start_paused = true)]
     async fn pending_interjection_aborts_in_flight_wait() {
         use super::InterjectionBuffer;
-        use cf_interjection_core::PendingInterjection;
+        use cf_interjection_core::{PendingInterjection, PendingInterjectionSource};
         let buf: InterjectionBuffer<agent_client_protocol::ImageContent> =
             InterjectionBuffer::default();
         let out = tokio::select! {
@@ -3146,6 +3146,7 @@ mod wait_interrupt_tests {
         buf.push(PendingInterjection {
             text: "user message".into(),
             attachments: Vec::new(),
+            source: PendingInterjectionSource::User,
         });
         let out = tokio::select! {
             biased; r = async { tokio::time::sleep(std::time::Duration::from_secs(3600)).

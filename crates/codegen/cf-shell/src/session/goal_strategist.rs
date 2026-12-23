@@ -186,6 +186,7 @@ impl ChannelSpawner {
         };
         let (result_tx, result_rx) = tokio::sync::oneshot::channel();
         let request = SubagentRequest {
+            name: None,
             id: id.to_string(),
             prompt,
             description: GOAL_STRATEGIST_SUBAGENT_DESCRIPTION.to_string(),

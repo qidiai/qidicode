@@ -839,6 +839,22 @@ pub(crate) struct SessionActor {
     pub(crate) goal_update_tx: tokio::sync::mpsc::UnboundedSender<
         cf_tools::implementations::qidi_build::update_goal::UpdateGoalEnvelope,
     >,
+    /// Receiver for goal-control envelopes (`create_goal` / `get_goal`,
+    /// spec 2026-12-21 T3). Same `Option` + `take()`-at-spawn pattern as
+    /// `goal_update_rx`.
+    pub(crate) goal_control_rx: std::cell::RefCell<
+        Option<
+            tokio::sync::mpsc::UnboundedReceiver<
+                cf_tools::implementations::qidi_build::goal_control::GoalControlEnvelope,
+            >,
+        >,
+    >,
+    /// Sender half of the goal-control channel, retained so a mid-session
+    /// harness rebuild can re-register the `GoalControlHandle` on the
+    /// fresh, empty ToolBridge (mirrors `goal_update_tx`).
+    pub(crate) goal_control_tx: tokio::sync::mpsc::UnboundedSender<
+        cf_tools::implementations::qidi_build::goal_control::GoalControlEnvelope,
+    >,
     /// Resolved master kill-switch for the verification stage (the
     /// adversarial skeptic panel). `false` short-circuits
     /// `drain_goal_updates` to plain `tracker.complete()` + ack
@@ -1131,6 +1147,16 @@ pub(crate) struct SessionActor {
     /// session spawn; concurrent appends rely on `O_APPEND`'s atomic
     /// guarantee for writes under `PIPE_BUF` (JSONL lines fit).
     pub(crate) laziness_debug_log: Option<std::sync::Arc<std::path::Path>>,
+    /// Unattended master gate resolved at spawn (`Config::resolve_unattended_enabled`);
+    /// spec 2026-12-21 T1. Frozen for the session's lifetime.
+    pub(crate) unattended_enabled: bool,
+    /// Unattended + `[unattended] stay_on_audit_failure`: keep running after
+    /// a goal-audit stall instead of auto-pausing (spec 2026-12-21 T2 §4).
+    /// Already `&&`-gated on `unattended_enabled` at spawn.
+    pub(crate) unattended_stay_on_audit_failure: bool,
+    /// Auto-enter policy for plain user prompts (spec 2026-12-21 T2 §1):
+    /// whether/how an ordinary prompt creates a goal when none is active.
+    pub(crate) goal_auto_enter: crate::agent::config::GoalAutoEnter,
 }
 /// Template for building trace configs on synthetic auto-wake turns.
 ///
@@ -2138,11 +2164,17 @@ mod managed_gateway_tool_tests {
     }
 }
 #[cfg(test)]
+#[path = "acp_session_tests/goal/goal_auto_enter_tests.rs"]
+mod goal_auto_enter_tests;
+#[cfg(test)]
 #[path = "acp_session_tests/goal/goal_backoff_tests.rs"]
 mod goal_backoff_tests;
 #[cfg(test)]
 #[path = "acp_session_tests/goal/goal_classifier_e2e_tests.rs"]
 mod goal_classifier_e2e_tests;
+#[cfg(test)]
+#[path = "acp_session_tests/goal/goal_control_tools_tests.rs"]
+mod goal_control_tools_tests;
 #[cfg(test)]
 #[path = "acp_session_tests/goal/goal_planner_e2e_tests.rs"]
 mod goal_planner_e2e_tests;

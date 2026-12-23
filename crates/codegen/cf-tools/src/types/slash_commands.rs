@@ -4,6 +4,24 @@
 /// The tool name for the UPDATE_GOAL slash command.
 pub const UPDATE_GOAL_TOOL_NAME: &str = "qidi_build:UpdateGoal";
 
+/// The tool name for creating a goal from a direct user request (T3).
+pub const CREATE_GOAL_TOOL_NAME: &str = "qidi_build:CreateGoal";
+
+/// The tool name for reading the current goal state (T3).
+pub const GET_GOAL_TOOL_NAME: &str = "qidi_build:GetGoal";
+
+/// The model-facing tool name for steering a running subagent (T4).
+pub const SEND_SUBAGENT_MESSAGE_TOOL_NAME: &str = "send_subagent_message";
+
+/// The model-facing tool name for listing tracked subagents (T4).
+pub const LIST_SUBAGENTS_TOOL_NAME: &str = "list_subagents";
+
+/// The model-facing tool name for interrupting a running subagent's turn (Stage 2).
+pub const INTERRUPT_SUBAGENT_TOOL_NAME: &str = "interrupt_subagent";
+
+/// The model-facing tool name for waiting on the caller's next inbox event (Stage 2).
+pub const WAIT_AGENT_TOOL_NAME: &str = "wait_agent";
+
 /// The tool name for the CREATE_TASK slash command.
 pub const CREATE_TASK_TOOL_NAME: &str = "qidi_build:CreateTask";
 

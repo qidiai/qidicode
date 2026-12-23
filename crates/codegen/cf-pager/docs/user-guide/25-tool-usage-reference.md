@@ -130,7 +130,7 @@ portable:
 
 ## deploy_skill
 
-Installs a staged skill into `<grok_home>/skills/user-<name>/`. It is the
+Installs a staged skill into `<qidi_home>/skills/user-<name>/`. It is the
 sanctioned channel for installing a user skill: direct `Edit`-class writes into
 the skills tree are separately gated to `Ask`, so this tool is the only
 supported path and the only one that emits a structured deployment audit event.
@@ -156,7 +156,7 @@ If a skill with the same name already exists:
 
 - An identical `SKILL.md` (same SHA-256) makes the call a no-op — no writes.
 - Different content is an error unless `force: true`, in which case the existing
-  directory is first moved to `<grok_home>/evolution/backups/<ts>-<name>/` and
+  directory is first moved to `<qidi_home>/evolution/backups/<ts>-<name>/` and
   then vetted content is installed. The publish step is all-or-nothing, so a
   half-written tree is never observed by a later redeploy.
 
@@ -189,3 +189,104 @@ and delays events by minutes.
 
 Stdout lines stream as events while the process is alive; completion wakes you
 via the task-completed notification, so do not poll or sleep-wait on a monitor.
+## create_goal
+
+Creates a session goal from a direct human request and enters goal mode. Use
+`create_goal` only when the user directly gives a clear multi-step or sustained
+objective in any language (including Chinese) and no goal is currently active;
+do not use it for simple Q&A. Pass the user's objective verbatim in the
+`objective` field — do not translate or paraphrase it.
+
+This tool is only available to the top-level (Primary) session on a direct
+user turn. It refuses synthetic turns, subagent sessions, empty/overlong
+objectives (>4000 chars), and refuses to overwrite an unfinished goal
+(Active/Paused/Blocked/BudgetLimited); only no-goal or a Complete goal may be
+replaced. On success the response is compact JSON:
+`{"ok":true,"goal":{...},"hint":"..."}`; the `hint` reminds the model to keep
+working in this turn and to call `update_goal(completed=true)` only when the
+goal is verified. A visible "已进入目标模式" notice is shown. Goal-mode
+continuation takes over at the end of the turn.
+
+## get_goal
+
+Returns the current session goal snapshot as compact JSON without side effects.
+With no goal, returns `{"goal":null}`. With a goal, returns
+`{"goal":{"id","objective","status","phase","total_worker_rounds","total_verify_rounds"}}`
+(no `hint` field). Available regardless of turn origin and goal mode state.
+
+## send_subagent_message
+
+Sends a steer message to a running subagent. The text is queued on the child
+session's interjection buffer and injected at the next safe point of its
+in-flight turn — the subagent is not restarted and the current turn is not
+cancelled.
+
+- `subagent_id`: an ID returned by `spawn_subagent` or listed by
+  `list_subagents`.
+- `message`: the steer text (non-empty; keep it concise and concrete).
+
+On a running target the result is compact JSON
+`{"ok":true,"subagent_id":"...","status":"running","delivery":"steer","message_id":"..."}`
+(`message_id` is the delivery receipt id and is distinct from human
+interjection ids). The message is delivered to the subagent framed as
+`Agent main sent a message:` — it is not presented as a human interjection. A
+finished (completed/failed/cancelled) target returns the `subagent_not_running`
+error telling you to continue it with `spawn_subagent` and
+`resume_from: "<subagent_id>"`; an initializing target reports
+`status=initializing` (retry shortly); an unknown ID returns
+`subagent_not_found`. Primary-agent only — subagents never see this tool.
+
+## list_subagents
+
+Lists every subagent tracked for the current session with its status
+(`initializing`, `running`, `completed`, `failed`, `cancelled`), description,
+and `subagent_type`, sorted by `subagent_id`. Returns compact JSON
+`{"ok":true,"subagents":[{"subagent_id":"...","status":"...","description":"...","subagent_type":"..."}]}`
+(empty array when none). Use it to find a running ID for
+`send_subagent_message` or a finished ID to continue with
+`spawn_subagent(resume_from=...)`. Status reflects turn activity / terminal
+state, not task success.
+
+## interrupt_subagent
+
+Interrupts only the current turn of a running subagent while preserving its
+pending interjection inbox (unlike cancellation, which clears it). The
+subagent becomes idle-resident and can be woken by `send_subagent_message`
+within the idle TTL. Targets outside the caller's root scope return
+`subagent_not_found`; non-running targets return an accepted no-op
+(`noop: true`). Primary-agent only.
+
+## wait_agent
+
+Waits for the caller's next subagent inbox event (subagent completion or a
+message delivered to the caller) up to `timeout_ms` (range `10000..=3600000`,
+default `30000`). Returns compact JSON
+`{"ok":true,"timed_out":false|true,"waited_ms":N}`. Non-consuming; invalid
+timeouts return `wait_agent_invalid_timeout`. Primary-agent only.
+
+## Subagent naming, collaboration, depth and fork
+
+- `spawn_subagent` accepts an optional `name` (`^[a-z][a-z0-9-]{0,31}$`,
+  unique per parent, `main`/`lead` forbidden; auto `agent-N` when omitted).
+  `send_subagent_message` and `list_subagents` accept an id or a name within
+  the caller's root scope.
+- `list_subagents` reports `root {name:"main",status:"running"}` and
+  `capacity {running, limit, scope:"global"}`; rows may include `name`.
+- Subagents may be explicitly authorized for `send_subagent_message` /
+  `list_subagents` by setting `QIDI_SUBAGENT_MESSAGING=1` (or `true`/`on`;
+  off by default). Authorization applies to the same root tree only;
+  self-send and cross-tree sends are rejected with
+  `subagent_self_send_forbidden` / `subagent_not_found`. Child-to-root
+  messages use target `main`.
+- `spawn_subagent` `fork_context: true` seeds the child with a one-time
+  snapshot of the parent's completed conversation; the parent tool snapshot
+  is filtered through the child's allowed-tool whitelist so parent-only
+  control tools never leak. Subagent depth defaults to 1 and is configurable
+  via `QIDI_MAX_SUBAGENT_DEPTH` (1..=4).
+- User prompts may reference other sessions with `@[label](qidi-session:<id>)`;
+  references are projected as bounded, escaped, untrusted text-only snapshots
+  from the same cwd-derived session storage root only.
+- Not ported from dsh: `list_agents` diagnostic rows
+  (`corrupt`/`unsupported`/`unavailable`) and one-shot/external subagent
+  semantics. Completion notifications remain the existing summary/output
+  reminder (no structured result schema).

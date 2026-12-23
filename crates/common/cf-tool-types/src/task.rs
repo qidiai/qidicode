@@ -75,6 +75,14 @@ pub struct TaskToolInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_from: Option<String>,
 
+    /// Optional stable name for this subagent (unique within the parent).
+    /// Used to address it via `send_subagent_message` / `subagent_id` fields.
+    #[schemars(
+        description = "Optional unique name (lowercase a-z0-9-, 1-32 chars; not main/lead); used to address this subagent later."
+    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+
     /// Explicit working directory for the subagent. When set, the child
     /// session operates in this directory instead of the parent's cwd.
     /// Mutually exclusive with `isolation: "worktree"` (both set the
@@ -87,6 +95,13 @@ pub struct TaskToolInput {
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+
+    /// Fork the parent's completed conversation into the child (one-time snapshot).
+    #[schemars(
+        description = "Fork parent's completed conversation snapshot into the child (default false)."
+    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork_context: Option<bool>,
 
     /// Optional model slug for this subagent.
     #[schemars(
@@ -1117,6 +1132,7 @@ mod tests {
     #[test]
     fn task_tool_input_model_none_skips_serialize() {
         let input = TaskToolInput {
+            name: None,
             prompt: "p".into(),
             description: "d".into(),
             subagent_type: default_subagent_type(),

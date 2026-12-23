@@ -1957,6 +1957,10 @@ async fn async_main() -> Result<()> {
             std::env::set_var(cf_shell::agent::chat_modes::QIDI_CHAT_MODE_ENV, "1");
         }
     }
+    // `--unattended` → QIDI_UNATTENDED=1 (spec 2026-12-21 T1 §5): stamped here
+    // so BOTH the headless branch and `app::run` (TUI) see it via the
+    // env-highest-priority resolver chain.
+    cf_pager::app::cli::stamp_unattended_env(args.unattended);
     if let Some(ref socket) = args.leader_socket {
         unsafe { std::env::set_var(cf_shell::leader::LEADER_SOCKET_ENV, socket) };
     }

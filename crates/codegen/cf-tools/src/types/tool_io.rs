@@ -25,6 +25,10 @@ use crate::implementations::qidi_build::list_dir::ListDirInput;
 use crate::implementations::qidi_build::read_file::ReadFileInput;
 use crate::implementations::qidi_build::search_replace::SearchReplaceInput;
 use crate::implementations::qidi_build::todo::TodoWriteInput;
+use crate::implementations::qidi_build::goal_control::{CreateGoalInput, GetGoalInput};
+use crate::implementations::qidi_build::subagent_control::{
+    InterruptSubagentInput, ListSubagentsInput, SendSubagentMessageInput, WaitAgentInput,
+};
 use crate::implementations::qidi_build::update_goal::UpdateGoalInput;
 use crate::implementations::qidi_build::video_gen::{ImageToVideoInput, ReferenceToVideoInput};
 use crate::implementations::qidi_build::web_fetch::WebFetchInput;
@@ -115,6 +119,12 @@ pub enum ToolInput {
     SchedulerDelete(crate::implementations::qidi_build::scheduler::delete::SchedulerDeleteInput),
     SchedulerList(crate::implementations::qidi_build::scheduler::list::SchedulerListInput),
     UpdateGoal(UpdateGoalInput),
+    CreateGoal(CreateGoalInput),
+    GetGoal(GetGoalInput),
+    SendSubagentMessage(SendSubagentMessageInput),
+    ListSubagents(ListSubagentsInput),
+    InterruptSubagent(InterruptSubagentInput),
+    WaitAgent(WaitAgentInput),
     /// Dynamic input for runtime-registered tools (MCP, etc.)
     Dynamic(serde_json::Value),
 }

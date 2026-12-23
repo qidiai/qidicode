@@ -1,4 +1,4 @@
-﻿//! Mid-turn interjection tests: formatting, broadcast, and the drain path.
+//! Mid-turn interjection tests: formatting, broadcast, and the drain path.
 use super::support::*;
 use super::*;
 
@@ -20,6 +20,7 @@ async fn drain_interjections_pushes_synthetic_user_message_after_tool_result() {
             actor.pending_interjections.push(PendingInterjection {
                 text: "please also add tests".to_string(),
                 attachments: vec![],
+                source: PendingInterjectionSource::User,
             });
 
             assert!(
@@ -87,14 +88,17 @@ async fn drain_multiple_interjections_pushes_one_user_message_each_in_order() {
             actor.pending_interjections.push(PendingInterjection {
                 text: "first steer".to_string(),
                 attachments: vec![],
+                source: PendingInterjectionSource::User,
             });
             actor.pending_interjections.push(PendingInterjection {
                 text: "second steer".to_string(),
                 attachments: vec![],
+                source: PendingInterjectionSource::User,
             });
             actor.pending_interjections.push(PendingInterjection {
                 text: "third steer".to_string(),
                 attachments: vec![],
+                source: PendingInterjectionSource::User,
             });
 
             assert!(actor.drain_pending_interjections().await);
@@ -243,4 +247,384 @@ mod interjection_broadcast_tests {
             })
             .await;
     }
+}
+
+
+/// T4: an agent-authored mid-turn message drains with the `Agent <sender>
+/// sent a message:` frame and never with the human `The user sent...` wording.
+#[tokio::test]
+async fn drain_agent_message_frames_sender_not_user() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (actor, _gateway_rx) = build_actor().await;
+            actor.pending_interjections.push(PendingInterjection {
+                text: "请先补齐测试".to_string(),
+                attachments: vec![],
+                source: PendingInterjectionSource::AgentMessage {
+                    sender_name: "main".to_string(),
+                },
+            });
+
+            assert!(actor.drain_pending_interjections().await);
+            let conversation = actor.chat_state_handle.get_conversation().await;
+            let text = conversation
+                .last()
+                .expect("non-empty conversation")
+                .text_content();
+            assert!(
+                text.contains("Agent main sent a message:"),
+                "agent frame missing: {text}"
+            );
+            assert!(
+                text.contains("请先补齐测试"),
+                "agent text must be preserved: {text}"
+            );
+            assert!(
+                !text.contains("The user sent a message while you were working:"),
+                "agent message must not be framed as a human interjection: {text}"
+            );
+        })
+        .await;
+}
+
+/// T4: idle fallback for an agent message uses the `agent-message-fallback-`
+/// prompt id, `PromptOrigin::AgentMessage`, and the framed agent text.
+#[tokio::test]
+async fn agent_message_fallback_prompt_uses_agent_origin_and_prefix() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (actor, _gateway_rx) = build_actor().await;
+            actor
+                .queue_agent_message_fallback_prompt("main".to_string(), "请补测试".to_string(), true)
+                .await;
+            let state = actor.state.lock().await;
+            let front = state.pending_inputs.front().expect("front item");
+            assert!(
+                front.prompt_id.starts_with("agent-message-fallback-"),
+                "got {}",
+                front.prompt_id
+            );
+            assert_eq!(front.origin, crate::session::PromptOrigin::AgentMessage);
+            let text = match front.prompt_blocks.first() {
+                Some(acp::ContentBlock::Text(t)) => t.text.clone(),
+                other => panic!("expected text block, got {other:?}"),
+            };
+            assert!(text.starts_with("Agent main sent a message:\n"), "got: {text}");
+            assert!(text.contains("请补测试"), "got: {text}");
+            assert!(!text.contains("The user sent a message while you were working:"));
+        })
+        .await;
+}
+
+
+/// T4 real dispatch: `SessionCommand::AgentMessage` sent through the shipped
+/// `run_session` loop while a turn is running must buffer an AgentMessage
+/// source (not User), keep the running turn/state untouched, emit no human
+/// interjection broadcast, and drain as the agent-authored frame.
+#[tokio::test]
+async fn agent_message_command_via_run_session_running_path_buffers_agent_source() {
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, mut gateway_rx) =
+                mpsc::unbounded_channel::<cf_acp_lib::AcpClientMessage>();
+            let (persistence_tx, _persistence_rx) = mpsc::unbounded_channel::<PersistenceMsg>();
+            let (actor, event_rx) =
+                create_test_actor_ex(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            let actor = Arc::new(actor);
+            {
+                let mut state = actor.state.lock().await;
+                state.running_task = Some(running_task_stub("running"));
+                *actor
+                    .current_prompt_id
+                    .lock()
+                    .expect("current_prompt_id mutex poisoned") = Some("running".to_string());
+            }
+            while gateway_rx.try_recv().is_ok() {}
+
+            let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<SessionCommand>();
+            let (_chat_tx, chat_rx) = mpsc::unbounded_channel::<cf_chat_state::ChatStateEvent>();
+            let codebase_indexes = Arc::new(parking_lot::Mutex::new(
+                cf_workspace::file_system::CodebaseIndexManager::new(),
+            ));
+            let run_handle = tokio::task::spawn_local(super::run_session(
+                actor.clone(),
+                cmd_rx,
+                chat_rx,
+                event_rx,
+                None,
+                codebase_indexes,
+                std::path::PathBuf::from("/tmp"),
+                crate::session::fs_watch::FsWatchCapabilities::none(),
+            ));
+            cmd_tx
+                .send(SessionCommand::AgentMessage {
+                    sender_name: "main".to_string(),
+                    text: "请先补测试".to_string(),
+                    message_id: "msg-run-1".to_string(),
+                })
+                .expect("send AgentMessage");
+
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                if !actor.pending_interjections.snapshot().is_empty() {
+                    break;
+                }
+                if tokio::time::Instant::now() > deadline {
+                    panic!("AgentMessage was not buffered through run_session");
+                }
+                tokio::task::yield_now().await;
+            }
+            let entries = actor.pending_interjections.snapshot();
+            assert_eq!(entries.len(), 1, "exactly one buffered agent message");
+            assert_eq!(
+                entries[0].source,
+                PendingInterjectionSource::AgentMessage {
+                    sender_name: "main".to_string()
+                },
+                "dispatch must tag the agent source (not User)"
+            );
+            assert_eq!(entries[0].text, "请先补测试");
+            assert!(
+                actor
+                    .current_prompt_id
+                    .lock()
+                    .expect("current_prompt_id")
+                    .as_deref()
+                    == Some("running"),
+                "steer must not cancel/end the running turn"
+            );
+            assert!(
+                actor.state.lock().await.running_task.is_some(),
+                "running task must stay active"
+            );
+            while let Ok(msg) = gateway_rx.try_recv() {
+                let dbg = format!("{msg:?}");
+                assert!(
+                    !dbg.contains("x.ai/session/interjection"),
+                    "agent message must not emit a human interjection broadcast: {dbg}"
+                );
+                assert!(
+                    !dbg.contains("请先补测试"),
+                    "agent message text must not leak into a broadcast: {dbg}"
+                );
+            }
+
+            assert!(actor.drain_pending_interjections().await);
+            let conversation = actor.chat_state_handle.get_conversation().await;
+            let text = conversation
+                .last()
+                .expect("non-empty conversation")
+                .text_content();
+            assert!(
+                text.contains("Agent main sent a message:"),
+                "drained agent frame missing: {text}"
+            );
+            assert!(
+                !text.contains("The user sent a message while you were working:"),
+                "agent message must not be framed as human interjection: {text}"
+            );
+
+            run_handle.abort();
+        })
+        .await;
+}
+
+/// T4 real dispatch: an idle `SessionCommand::AgentMessage` through the shipped
+/// `run_session` loop must queue an agent-origin fallback prompt, start a new
+/// turn (turn_count increments + persisted user echo with agent frame), and
+/// persist that echo only (no live user broadcast).
+#[tokio::test]
+async fn agent_message_command_via_run_session_idle_path_starts_agent_turn() {
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, mut gateway_rx) =
+                mpsc::unbounded_channel::<cf_acp_lib::AcpClientMessage>();
+            let (persistence_tx, mut persistence_rx) =
+                mpsc::unbounded_channel::<PersistenceMsg>();
+            let (actor, event_rx) =
+                create_test_actor_ex(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            let actor = Arc::new(actor);
+            while gateway_rx.try_recv().is_ok() {}
+
+            let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<SessionCommand>();
+            let (_chat_tx, chat_rx) = mpsc::unbounded_channel::<cf_chat_state::ChatStateEvent>();
+            let codebase_indexes = Arc::new(parking_lot::Mutex::new(
+                cf_workspace::file_system::CodebaseIndexManager::new(),
+            ));
+            let run_handle = tokio::task::spawn_local(super::run_session(
+                actor.clone(),
+                cmd_rx,
+                chat_rx,
+                event_rx,
+                None,
+                codebase_indexes,
+                std::path::PathBuf::from("/tmp"),
+                crate::session::fs_watch::FsWatchCapabilities::none(),
+            ));
+            assert!(
+                actor
+                    .current_prompt_id
+                    .lock()
+                    .expect("current_prompt_id")
+                    .is_none(),
+                "session must start idle"
+            );
+            cmd_tx
+                .send(SessionCommand::AgentMessage {
+                    sender_name: "main".to_string(),
+                    text: "请补测试".to_string(),
+                    message_id: "msg-idle-1".to_string(),
+                })
+                .expect("send AgentMessage");
+
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            let mut found_agent_echo = false;
+            let mut saw_hidden_meta = false;
+            let mut saw_human_broadcast = false;
+            while tokio::time::Instant::now() < deadline {
+                while let Ok(msg) = persistence_rx.try_recv() {
+                    if let PersistenceMsg::Update(crate::session::storage::SessionUpdate::Acp(
+                        notification,
+                    )) = msg
+                        && let acp::SessionUpdate::UserMessageChunk(chunk) = &notification.update
+                        && let acp::ContentBlock::Text(t) = &chunk.content
+                    {
+                        if t.text.contains("Agent main sent a message:")
+                            && t.text.contains("请补测试")
+                        {
+                            found_agent_echo = true;
+                            let value = serde_json::to_value(chunk).expect("chunk json");
+                            saw_hidden_meta = value
+                                .get("_meta")
+                                .and_then(|m| m.get("hideFromScrollback"))
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+                        }
+                        if t.text.contains("The user sent a message while you were working:") {
+                            saw_human_broadcast = true;
+                        }
+                    }
+                }
+                while let Ok(msg) = gateway_rx.try_recv() {
+                    if let cf_acp_lib::AcpClientMessage::SessionNotification(args) = msg
+                        && let acp::SessionUpdate::UserMessageChunk(chunk) = &args.request.update
+                        && let acp::ContentBlock::Text(t) = &chunk.content
+                        && t.text.contains("Agent main sent a message:")
+                    {
+                        saw_human_broadcast = true;
+                    }
+                }
+                if found_agent_echo {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert!(
+                found_agent_echo,
+                "idle AgentMessage must start a turn that persists the agent-framed user echo"
+            );
+            assert!(
+                saw_hidden_meta,
+                "agent-origin fallback echo must carry hideFromScrollback meta"
+            );
+            assert!(
+                !saw_human_broadcast,
+                "agent message must not be echoed/broadcast as a human interjection"
+            );
+            let signals = actor
+                .signals_handle()
+                .snapshot()
+                .await
+                .expect("signals snapshot");
+            assert!(
+                signals.turn_count >= 1,
+                "idle AgentMessage must start a turn (turn_count={})",
+                signals.turn_count
+            );
+            run_handle.abort();
+        })
+        .await;
+}
+
+/// Stage 2: `SessionCommand::InterruptTurn` through the real `run_session`
+/// loop must cancel only the current turn, preserve pending_interjections,
+/// and arm the park gate so the turn-end branch does not auto-start a new turn.
+#[tokio::test]
+async fn interrupt_turn_command_via_run_session_preserves_inbox_and_parks() {
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _gateway_rx) =
+                mpsc::unbounded_channel::<cf_acp_lib::AcpClientMessage>();
+            let (persistence_tx, _persistence_rx) = mpsc::unbounded_channel::<PersistenceMsg>();
+            let (actor, event_rx) =
+                create_test_actor_ex(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            let actor = Arc::new(actor);
+            {
+                let mut state = actor.state.lock().await;
+                state.running_task = Some(running_task_stub("running"));
+                *actor
+                    .current_prompt_id
+                    .lock()
+                    .expect("current_prompt_id") = Some("running".to_string());
+            }
+            actor.pending_interjections.push(PendingInterjection {
+                text: "keep me".to_string(),
+                attachments: vec![],
+                source: PendingInterjectionSource::User,
+            });
+            let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<SessionCommand>();
+            let (_chat_tx, chat_rx) = mpsc::unbounded_channel::<cf_chat_state::ChatStateEvent>();
+            let codebase_indexes = Arc::new(parking_lot::Mutex::new(
+                cf_workspace::file_system::CodebaseIndexManager::new(),
+            ));
+            let run_handle = tokio::task::spawn_local(super::run_session(
+                actor.clone(),
+                cmd_rx,
+                chat_rx,
+                event_rx,
+                None,
+                codebase_indexes,
+                std::path::PathBuf::from("/tmp"),
+                crate::session::fs_watch::FsWatchCapabilities::none(),
+            ));
+            cmd_tx
+                .send(SessionCommand::InterruptTurn {
+                    trigger: Some("interrupt_turn".to_string()),
+                })
+                .expect("send InterruptTurn");
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                if actor
+                    .tool_context
+                    .parked_after_interrupt
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    break;
+                }
+                if tokio::time::Instant::now() > deadline {
+                    panic!("InterruptTurn did not arm park gate through run_session");
+                }
+                tokio::task::yield_now().await;
+            }
+            let entries = actor.pending_interjections.snapshot();
+            assert_eq!(
+                entries.len(),
+                1,
+                "InterruptTurn must preserve pending_interjections (unlike Cancel)"
+            );
+            assert_eq!(entries[0].text, "keep me");
+            run_handle.abort();
+        })
+        .await;
 }

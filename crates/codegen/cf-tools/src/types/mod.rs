@@ -4,50 +4,53 @@
 //! from submodules for convenient access.
 
 // --- Submodule declarations ---
-pub mod claude_alias;
-pub mod config_validation;
-pub mod slash_commands;
-pub mod tool;
-pub mod tool_io;
-pub mod output;
-pub mod requirements;
-pub mod resources;
-pub mod tool_metadata;
-pub mod template_renderer;
-pub mod definition;
-pub mod compat;
-pub mod schema;
-pub mod config_source;
-pub mod memory_backend;
-pub mod tool_index;
-pub mod context;
 pub mod agents_md_tracker;
-pub mod skill_discovery_tracker;
 pub mod api_key_provider;
-pub mod process_manager;
-pub mod session_mode;
+pub mod claude_alias;
+pub mod compat;
+pub mod config_source;
+pub mod config_validation;
+pub mod context;
+pub mod definition;
 pub mod description;
 pub mod error;
+pub mod memory_backend;
+pub mod output;
 pub mod params_validation;
+pub mod process_manager;
+pub mod requirements;
+pub mod resources;
+pub mod schema;
+pub mod session_mode;
+pub mod skill_discovery_tracker;
+pub mod slash_commands;
+pub mod template_renderer;
+pub mod tool;
+pub mod tool_index;
+pub mod tool_io;
+pub mod tool_metadata;
 
 // --- Re-exports from the deleted types.rs ---
+pub use api_key_provider::SharedApiKeyProvider;
 pub use config_validation::{
     ToolConfigEntryError, ToolConfigEntryErrorKind, parse_params_json, validate_name_override,
     validate_wire_name_collisions,
 };
-pub use slash_commands::UPDATE_GOAL_TOOL_NAME;
-pub use tool::{ToolNamespace, ToolKind, claude_names_for, qidi_names_for, kind_for};
-pub use tool_io::ToolInput;
-pub use tool_io::MCPToolInput;
 pub use output::ToolOutput;
-pub use api_key_provider::SharedApiKeyProvider;
-
+pub use slash_commands::{
+    CREATE_GOAL_TOOL_NAME, GET_GOAL_TOOL_NAME, INTERRUPT_SUBAGENT_TOOL_NAME,
+    LIST_SUBAGENTS_TOOL_NAME, SEND_SUBAGENT_MESSAGE_TOOL_NAME, UPDATE_GOAL_TOOL_NAME,
+    WAIT_AGENT_TOOL_NAME,
+};
+pub use tool::{ToolKind, ToolNamespace, claude_names_for, kind_for, qidi_names_for};
+pub use tool_io::MCPToolInput;
+pub use tool_io::ToolInput;
 
 // Additional re-exports for qidi-code compatibility
 pub use crate::computer::types::KillOutcome;
-pub use session_mode::SessionMode;
-pub use compat::{CompatConfig, CompatConfigToml};
 pub use api_key_provider::ApiKeyProvider;
+pub use compat::{CompatConfig, CompatConfigToml};
+pub use session_mode::SessionMode;
 
 /// A single tool configuration entry in the session bind metadata.
 /// This mirrors the wire-format ToolConfigEntry from qidi-code-api.
@@ -118,17 +121,20 @@ impl ToolServerConfig {
         let mut name_overrides = std::collections::HashMap::new();
 
         for (i, entry) in entries.iter().enumerate() {
-            let id = cf_tool_protocol::ToolId::new(&entry.id).map_err(|e| CVE::new(
-                i,
-                entry.id.clone(),
-                ToolConfigEntryErrorKind::NameOverrideInvalid {
-                    name: entry.id.clone(),
-                    error: e.to_string(),
-                },
-            ))?;
+            let id = cf_tool_protocol::ToolId::new(&entry.id).map_err(|e| {
+                CVE::new(
+                    i,
+                    entry.id.clone(),
+                    ToolConfigEntryErrorKind::NameOverrideInvalid {
+                        name: entry.id.clone(),
+                        error: e.to_string(),
+                    },
+                )
+            })?;
 
-            let params = config_validation::parse_params_json(i, &entry.id, entry.params_json.as_deref())
-                .map_err(|e| CVE { ..e })?;
+            let params =
+                config_validation::parse_params_json(i, &entry.id, entry.params_json.as_deref())
+                    .map_err(|e| CVE { ..e })?;
 
             if let Some(ref no) = entry.name_override {
                 name_overrides.insert(id.clone(), no.clone());
@@ -144,7 +150,10 @@ impl ToolServerConfig {
             });
         }
 
-        Ok(Self { tools, name_overrides })
+        Ok(Self {
+            tools,
+            name_overrides,
+        })
     }
 }
 
