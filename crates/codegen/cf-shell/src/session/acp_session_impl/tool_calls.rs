@@ -647,25 +647,7 @@ impl SessionActor {
             self.signals_handle().record_tool_call(&prepared.tool_name);
             let tool_start = self.events.tool_started(prepared.tool_name.clone());
             let mut post_tool_use_result: Option<serde_json::Value> = None;
-            if !prepared.secret_variants.is_empty()
-                && let Ok(tool_result) = &mut result
-            {
-                tool_result.prompt_text = cf_vault::sanitize::redact(
-                    &tool_result.prompt_text,
-                    &prepared.secret_variants,
-                );
-                if let Ok(mut value) = serde_json::to_value(&tool_result.output) {
-                    crate::session::vault_placeholders::redact_json_strings(
-                        &mut value,
-                        &prepared.secret_variants,
-                    );
-                    if let Ok(redacted) =
-                        serde_json::from_value::<cf_tools::types::output::ToolOutput>(value)
-                    {
-                        tool_result.output = redacted;
-                    }
-                }
-            }
+            redact_tool_run_result(&mut result, &prepared.secret_variants);
             if let Some((server, _)) =
                 crate::session::mcp_servers::parse_mcp_tool_name(&prepared.tool_name)
                 && server.starts_with(crate::session::managed_mcp::MANAGED_MCP_PREFIX)
@@ -689,6 +671,9 @@ impl SessionActor {
                         &self.cost_aggregator,
                     )
                     .await;
+                    // Re-dispatch results (managed MCP reauth) must be
+                    // scrubbed with the same placeholder variants.
+                    redact_tool_run_result(&mut result, &prepared.secret_variants);
                 }
             }
             let tool_result_size_bytes = match &result {
@@ -709,8 +694,13 @@ impl SessionActor {
                     post_tool_use_result = self
                         .hook_event_active(cf_hooks::event::HookEventName::PostToolUse)
                         .then(|| {
-                            serde_json::to_value(&tool_result.output)
-                                .unwrap_or(serde_json::Value::Null)
+                            let mut value = serde_json::to_value(&tool_result.output)
+                                .unwrap_or(serde_json::Value::Null);
+                            crate::session::vault_placeholders::redact_json_strings(
+                                &mut value,
+                                &prepared.secret_variants,
+                            );
+                            value
                         });
                     let followups = self
                         .handle_bridge_tool_success(
@@ -3357,6 +3347,34 @@ mod raw_args_log_cap_tests {
                 0,
                 "prefix must end on a char boundary (cap {cap})"
             );
+        }
+    }
+}
+
+
+/// Scrub vault secret variants from a tool run result (prompt text and every
+/// string in the serialized output). Errors are also redacted by the caller.
+fn redact_tool_run_result(
+    result: &mut Result<ToolRunResult, cf_tool_runtime::ToolError>,
+    variants: &[String],
+) {
+    if variants.is_empty() {
+        return;
+    }
+    let Ok(tool_result) = result else {
+        return;
+    };
+    tool_result.prompt_text = cf_vault::sanitize::redact(&tool_result.prompt_text, variants);
+    if let Ok(mut value) = serde_json::to_value(&tool_result.output) {
+        crate::session::vault_placeholders::redact_json_strings(&mut value, variants);
+        match serde_json::from_value::<cf_tools::types::output::ToolOutput>(value) {
+            Ok(redacted) => tool_result.output = redacted,
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "vault redaction: ToolOutput roundtrip failed; prompt_text redacted, hook payload redacted separately"
+                );
+            }
         }
     }
 }

@@ -1463,6 +1463,9 @@ mod support;
 #[path = "acp_session_tests/usage_categories_tests.rs"]
 mod usage_categories_tests;
 #[cfg(test)]
+#[path = "acp_session_tests/vault_slash_tests.rs"]
+mod vault_slash_tests;
+#[cfg(test)]
 mod managed_gateway_descriptor_tests {
     use super::*;
     use cf_tools::types::output::{MCPOutput, ToolOutput};

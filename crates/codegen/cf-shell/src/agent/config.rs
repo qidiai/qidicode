@@ -11458,6 +11458,25 @@ hooks = true
         assert_eq!(cfg.web_search_model, first_ws);
     }
     #[test]
+    fn vault_feature_parses_from_toml_and_defaults_off() {
+        let empty: toml::Value = toml::from_str("").unwrap();
+        let default_cfg = Config::new_from_toml_cfg(&empty).expect("empty config must parse");
+        assert!(!default_cfg.resolve_vault(), "vault must default off");
+        let on: toml::Value = toml::from_str("[features]
+vault = true
+").unwrap();
+        let on_cfg = Config::new_from_toml_cfg(&on).expect("vault config must parse");
+        assert!(on_cfg.resolve_vault(), "vault = true must enable vault");
+        let off: toml::Value = toml::from_str("[features]
+vault = false
+").unwrap();
+        assert!(!Config::new_from_toml_cfg(&off).unwrap().resolve_vault());
+        assert!(
+            toml::from_str::<Features>("vault = \"yes\"").is_err(),
+            "vault must be a boolean"
+        );
+    }
+    #[test]
     fn telemetry_mode_toml_roundtrip() {
         let cfg: Features = toml::from_str("telemetry = true").unwrap();
         assert_eq!(cfg.telemetry, Some(TelemetryMode::Enabled));
