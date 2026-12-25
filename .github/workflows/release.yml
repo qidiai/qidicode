@@ -42,12 +42,20 @@ jobs:
         if: matrix.platform == 'linux-aarch64'
         run: rustup target add aarch64-unknown-linux-musl
 
+      - name: Install Linux system dependencies (linux-x86_64)
+        if: matrix.platform == 'linux-x86_64'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config libdbus-1-dev
+
       - name: Install zig and cargo-zigbuild (linux-aarch64)
         if: matrix.platform == 'linux-aarch64'
         run: |
           set -euo pipefail
+          sudo dpkg --add-architecture arm64
           sudo apt-get update -qq
-          sudo apt-get install -y -qq protobuf-compiler qemu-user-static
+          sudo apt-get install -y -qq protobuf-compiler qemu-user-static pkg-config libdbus-1-dev:arm64
           zig_tar="zig-linux-x86_64-0.13.0.tar.xz"
           curl -fsSL -o "$zig_tar" "https://ziglang.org/download/0.13.0/${zig_tar}"
           echo "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea  ${zig_tar}" | sha256sum -c -
@@ -115,6 +123,8 @@ jobs:
         env:
           CARGO_BUILD_JOBS: "4"
           PROTOC: /usr/bin/protoc
+          PKG_CONFIG_ALLOW_CROSS: "1"
+          PKG_CONFIG_PATH: /usr/lib/aarch64-linux-gnu/pkgconfig
         run: |
           set -euo pipefail
           cargo zigbuild --release --target aarch64-unknown-linux-musl \

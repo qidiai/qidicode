@@ -2347,7 +2347,7 @@ dependencies = [
 
 [[package]]
 name = "cf-pager"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "agent-client-protocol",
  "ansi-to-tui",
@@ -2437,7 +2437,7 @@ dependencies = [
 
 [[package]]
 name = "cf-pager-bin"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "cf-acp-lib",
@@ -3281,7 +3281,7 @@ dependencies = [
 
 [[package]]
 name = "cf-version"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "semver",
 ]
