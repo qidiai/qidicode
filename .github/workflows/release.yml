@@ -10,6 +10,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: "10"
+  CARGO_HTTP_TIMEOUT: "120"
   PROTOC: ${{ github.workspace }}/bin/bin/protoc.exe
 
 jobs:
@@ -68,18 +70,24 @@ jobs:
         with:
           path: ~/.cargo/registry
           key: ${{ runner.os }}-release-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-release-cargo-registry-
 
       - name: Cache cargo index
         uses: actions/cache@v4
         with:
           path: ~/.cargo/git
           key: ${{ runner.os }}-release-cargo-index-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-release-cargo-index-
 
       - name: Cache target
         uses: actions/cache@v4
         with:
           path: target
           key: ${{ runner.os }}-release-cargo-target-${{ matrix.platform }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-release-cargo-target-${{ matrix.platform }}-
 
       - name: Validate tag version matches Cargo manifests
         shell: bash
