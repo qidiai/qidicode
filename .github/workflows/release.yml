@@ -54,6 +54,17 @@ jobs:
         run: |
           set -euo pipefail
           sudo dpkg --add-architecture arm64
+          # Ubuntu 24.04 runner sources only serve amd64; add the arm64 ports
+          # suite for libdbus-1-dev:arm64 (cf-vault keyring dependency).
+          sudo sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources || true
+          sudo tee /etc/apt/sources.list.d/arm64-ports.sources >/dev/null <<'EOF'
+          Types: deb
+          URIs: http://ports.ubuntu.com/ubuntu-ports
+          Suites: noble noble-updates noble-security
+          Components: main universe
+          Architectures: arm64
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
           sudo apt-get update -qq
           sudo apt-get install -y -qq protobuf-compiler qemu-user-static pkg-config libdbus-1-dev:arm64
           zig_tar="zig-linux-x86_64-0.13.0.tar.xz"
