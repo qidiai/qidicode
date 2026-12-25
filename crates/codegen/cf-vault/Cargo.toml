@@ -11,7 +11,6 @@ base64 = { workspace = true }
 cf-dirs = { workspace = true }
 fs2 = { workspace = true }
 hmac = "0.12"
-keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native-sync-persistent", "crypto-rust"] }
 rand = { workspace = true }
 scrypt = { version = "0.11", default-features = false, features = ["std"] }
 serde = { workspace = true }
@@ -23,10 +22,13 @@ tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 zeroize = "1"
 
-# musl targets (linux-aarch64 release) statically vendor libdbus so the
-# cross-compiled binary does not depend on an arm64 glibc libdbus.
+# OS keyring per target: musl (linux-aarch64 release) uses the native
+# keyutils backend so it never pulls libdbus / Secret Service.
+[target.'cfg(not(all(target_os = "linux", target_env = "musl")))'.dependencies]
+keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native-sync-persistent", "crypto-rust"] }
+
 [target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
-keyring = { version = "3", features = ["vendored"] }
+keyring = { version = "3", features = ["linux-native", "crypto-rust"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }
