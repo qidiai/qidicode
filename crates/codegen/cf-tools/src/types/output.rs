@@ -673,6 +673,7 @@ pub enum ToolOutput {
     SchedulerDelete(crate::implementations::qidi_build::scheduler::delete::SchedulerDeleteOutput),
     SchedulerList(crate::implementations::qidi_build::scheduler::list::SchedulerListOutput),
     UpdateGoal(crate::implementations::qidi_build::update_goal::UpdateGoalOutput),
+    Blackboard(crate::implementations::qidi_build::blackboard::tools::BlackboardOutput),
     CreateGoal(crate::implementations::qidi_build::goal_control::CreateGoalOutput),
     GetGoal(crate::implementations::qidi_build::goal_control::GetGoalOutput),
     SendSubagentMessage(
@@ -1035,6 +1036,7 @@ impl ToolOutput {
                 }
             }
             ToolOutput::UpdateGoal(o) => o.summary.clone(),
+            ToolOutput::Blackboard(o) => serde_json::to_string_pretty(&o.0).unwrap_or_default(),
             ToolOutput::CreateGoal(o) => o.summary.clone(),
             ToolOutput::GetGoal(o) => o.summary.clone(),
             ToolOutput::SendSubagentMessage(o) => o.summary.clone(),

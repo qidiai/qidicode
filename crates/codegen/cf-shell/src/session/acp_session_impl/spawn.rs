@@ -615,6 +615,12 @@ pub(crate) async fn spawn_session_actor(
             goal_loop_active: tool_context.goal_loop_active_gate.clone(),
         },
     );
+    if tool_context.blackboard.is_none() {
+        tool_context.blackboard = Some(
+            cf_tools::implementations::qidi_build::blackboard::BlackboardHandle::default(),
+        );
+    }
+    let blackboard_handle_for_resource = tool_context.blackboard.clone();
     let tool_context_for_handle = tool_context.clone();
     let resolve_search_shadows = || {
         let user_cfg = crate::config::load_effective_config().ok();
@@ -1491,6 +1497,7 @@ pub(crate) async fn spawn_session_actor(
         workspace_ops: workspace_ops.clone(),
         trace_config_template: std::cell::RefCell::new(None),
     });
+    session.sync_blackboard_access();
     {
         let drainer_session = session.clone();
         let mut sampler_event_rx = sampler_event_rx;
@@ -1588,6 +1595,14 @@ pub(crate) async fn spawn_session_actor(
             session.goal_control_tx.clone(),
         ))
         .await;
+    if let Some(bb) = blackboard_handle_for_resource {
+        session
+            .agent
+            .borrow()
+            .tool_bridge()
+            .update_resource(bb)
+            .await;
+    }
     if let Some(vault) = session.tool_context.vault.clone() {
         session
             .agent

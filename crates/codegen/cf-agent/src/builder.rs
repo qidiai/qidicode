@@ -926,6 +926,17 @@ impl AgentBuilder {
             tool_config
                 .tools
                 .retain(|tc| tc.id != create_goal_id && tc.id != get_goal_id);
+            // Goal blackboard merge/diff/rollback are main-agent-only: a
+            // subagent may only read/write its own branch.
+            let bb_ns = cf_tools::types::tool::ToolNamespace::QidiBuild;
+            let main_only_bb = [
+                format!("{bb_ns}:{}", cf_tools::implementations::qidi_build::blackboard::BLACKBOARD_MERGE_TOOL_NAME),
+                format!("{bb_ns}:{}", cf_tools::implementations::qidi_build::blackboard::BLACKBOARD_DIFF_TOOL_NAME),
+                format!("{bb_ns}:{}", cf_tools::implementations::qidi_build::blackboard::BLACKBOARD_ROLLBACK_TOOL_NAME),
+            ];
+            tool_config
+                .tools
+                .retain(|tc| !main_only_bb.contains(&tc.id));
             // T4: subagent control tools are a primary-agent capability —
             // subagents (depth 1, no nested spawning) never see them.
             tool_config.tools.retain(|tc| {
@@ -2144,6 +2155,64 @@ mod tests {
                 && !subagent.contains(&"create_goal".to_string())
                 && !subagent.contains(&"get_goal".to_string()),
             "Subagent tool face must exclude create_goal/get_goal; got: {subagent:?}"
+        );
+    }
+    /// Goal blackboard merge/diff/rollback are main-agent-only; subagents keep
+    /// the read/write tools for their own branch.
+    #[tokio::test]
+    async fn subagent_tool_face_excludes_blackboard_main_only_tools() {
+        use cf_tools::computer::local::LocalTerminalBackend;
+        use cf_tools::notification::ToolNotificationHandle;
+
+        let build_names = |audience: crate::prompt::context::PromptAudience| async move {
+            let def = crate::config::AgentDefinition::qidi_build_plan();
+            let agent = AgentBuilder::new(
+                std::env::temp_dir(),
+                Arc::new(LocalTerminalBackend::new()),
+                ToolNotificationHandle::noop(),
+            )
+            .from_definition(def)
+            .with_prompt_audience(audience)
+            .build()
+            .await
+            .unwrap();
+            agent
+                .tool_definitions()
+                .await
+                .iter()
+                .map(|d| d.function.name.clone())
+                .collect::<Vec<String>>()
+        };
+
+        let has = |names: &[String], base: &str| {
+            names
+                .iter()
+                .any(|n| n == base || n.ends_with(&format!(":{base}")))
+        };
+        let primary = build_names(crate::prompt::context::PromptAudience::Primary).await;
+        for name in [
+            "blackboard_write",
+            "blackboard_read",
+            "blackboard_merge",
+            "blackboard_diff",
+            "blackboard_rollback",
+        ] {
+            assert!(
+                has(&primary, name),
+                "Primary must keep {name}; got: {primary:?}"
+            );
+        }
+
+        let subagent = build_names(crate::prompt::context::PromptAudience::Subagent).await;
+        for name in ["blackboard_merge", "blackboard_diff", "blackboard_rollback"] {
+            assert!(
+                !has(&subagent, name),
+                "Subagent must exclude {name}; got: {subagent:?}"
+            );
+        }
+        assert!(
+            has(&subagent, "blackboard_write") && has(&subagent, "blackboard_read"),
+            "Subagent must keep its branch read/write tools; got: {subagent:?}"
         );
     }
     /// T4 (spec 2026-12-22 §1): subagent control tools (`send_subagent_message`

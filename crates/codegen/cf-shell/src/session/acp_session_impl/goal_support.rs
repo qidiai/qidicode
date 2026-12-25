@@ -872,6 +872,109 @@ impl SessionActor {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Sync the goal-private blackboard handle with the tracker's lifecycle:
+    /// create/keep the layout for a non-complete goal, clear it when there is
+    /// no goal or the goal completed (the scratch root is deleted on complete).
+    pub(super) fn sync_blackboard_access(&self) {
+        let Some(handle) = self.tool_context.blackboard.clone() else {
+            return;
+        };
+        // Subagent sessions carry a branch-scoped handle and have no
+        // GoalTracker orchestration; spawn_session_actor calls this for every
+        // session, so never wipe a non-main (branch) handle here.
+        if handle.get().is_some_and(|access| !access.is_main()) {
+            return;
+        }
+        let info = {
+            let tracker = self.goal_tracker.lock();
+            tracker
+                .snapshot()
+                .map(|o| (o.goal_id.clone(), o.verifier_id.clone(), o.status))
+        };
+        match info {
+            Some((goal_id, verifier_id, status))
+                if status != crate::session::goal_tracker::GoalStatus::Complete
+                    && status
+                        != crate::session::goal_tracker::GoalStatus::BudgetLimited =>
+            {
+                let root = crate::session::goal_tracker::goal_scratch_root(&verifier_id)
+                    .join(cf_tools::implementations::qidi_build::blackboard::BLACKBOARD_DIR_NAME);
+                let store = cf_tools::implementations::qidi_build::blackboard::BlackboardStore::new(
+                    &root,
+                );
+                if let Err(e) = store.init() {
+                    tracing::warn!(
+                        error = %e,
+                        root = %root.display(),
+                        "failed to initialize goal blackboard"
+                    );
+                    handle.clear();
+                    return;
+                }
+                let access =
+                    cf_tools::implementations::qidi_build::blackboard::main_access(&root, goal_id);
+                handle.set(access);
+            }
+            _ => handle.clear(),
+        }
+    }
+
+    /// Mirror the goal plan's `## Task checklist` into the session's
+    /// TodoWrite state and emit a Plan update, so the goal panel's Progress
+    /// section (which reads TodoWrite todos) matches the plan.md checkboxes
+    /// the harness treats as the source of truth.
+    pub(super) async fn sync_plan_checklist_to_todos(&self, plan_path: Option<&Path>) {
+        let Some(path) = plan_path else {
+            return;
+        };
+        let items = crate::session::goal_next_step::read_task_checklist_items(path);
+        if items.is_empty() {
+            return;
+        }
+        use cf_tools::implementations::qidi_build::todo::{
+            TodoItem, TodoPriority, TodoState, TodoStatus,
+        };
+        let mut state = TodoState::default();
+        for (idx, (done, text)) in items.iter().enumerate() {
+            state.push(
+                format!("plan-{}", idx + 1),
+                TodoItem {
+                    content: text.clone(),
+                    priority: TodoPriority::Medium,
+                    status: if *done {
+                        TodoStatus::Completed
+                    } else {
+                        TodoStatus::Pending
+                    },
+                    meta: None,
+                },
+            );
+        }
+        let bridge = self.agent.borrow().tool_bridge().clone();
+        bridge
+            .update_resource(cf_tools::types::resources::State(state.clone()))
+            .await;
+        let entries: Vec<acp::PlanEntry> = state
+            .todo_items()
+            .cloned()
+            .map(crate::tools::todo::plan_entry_from_todo_item)
+            .collect();
+        self.send_update(acp::SessionUpdate::Plan(acp::Plan::new(entries)), None)
+            .await;
+    }
+
+    /// Read the current goal's plan path from the tracker and sync its
+    /// checklist into TodoWrite state.
+    pub(super) async fn sync_plan_checklist_from_tracker(&self) {
+        let plan_path = {
+            let tracker = self.goal_tracker.lock();
+            tracker.snapshot().and_then(|o| {
+                goal_reminder_plan_path(self.goal_planner_enabled, &o).map(Path::to_path_buf)
+            })
+        };
+        self.sync_plan_checklist_to_todos(plan_path.as_deref()).await;
+    }
+
     /// True while a `/goal` autonomous run is actively driving the turn
     /// (goal harness enabled and the durable status is `Active`). Used to
     /// tag background tasks spawned during the goal turn as goal-turn-origin.
@@ -1378,6 +1481,10 @@ impl SessionActor {
                     .await;
             }
         }
+
+        // Mirror the freshly-written plan checklist into TodoWrite so the
+        // goal panel Progress is populated from the start.
+        self.sync_plan_checklist_from_tracker().await;
 
         // Reset the latch on every exit path (success, fail-closed,
         // mid-run status change) and emit so the "planning…" badge turns

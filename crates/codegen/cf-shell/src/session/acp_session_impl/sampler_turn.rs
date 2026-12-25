@@ -210,9 +210,14 @@ impl SessionActor {
         // B-12 corrective gate / `search_tool` (Phase B).
         let bridge = self.agent.borrow().tool_bridge().clone();
         let plan_active = self.plan_mode.lock().is_active();
+        let blackboard_active = bridge
+            .read_resource::<cf_tools::implementations::qidi_build::blackboard::BlackboardHandle>()
+            .await
+            .is_some_and(|h| h.is_active());
         if !self.dynamic_tools {
             let defs = bridge.tool_definitions_builtins_only().await;
-            return filter_cursor_tools_by_plan_mode(defs, plan_active);
+            let defs = filter_cursor_tools_by_plan_mode(defs, plan_active);
+            return filter_blackboard_tools(defs, blackboard_active);
         }
 
         use cf_tools::registry::dynamic_tools::{
@@ -272,6 +277,7 @@ impl SessionActor {
 
         let projected =
             filter_cursor_tools_by_plan_mode(partitioned.assemble(&unlocked), plan_active);
+        let projected = filter_blackboard_tools(projected, blackboard_active);
 
         // Publish this turn's defs snapshot for the B-12 corrective gate
         // (C-8a). Written **only** under flag=true — when the snapshot is

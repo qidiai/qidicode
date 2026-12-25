@@ -1,7 +1,7 @@
 use crate::{
     computer::types::{AsyncFileSystem, TerminalBackend},
     implementations::{
-        codex, qidi_build, qidi_build_concise, qidi_build_hashline, opencode,
+        codex, opencode, qidi_build, qidi_build_concise, qidi_build_hashline,
         skills::types::SkillInfo,
     },
     notification::ToolNotificationHandle,
@@ -241,9 +241,7 @@ impl ToolConfig {
             .unwrap_or_else(|| default_id.to_owned())
     }
 }
-impl<T: crate::types::tool_metadata::ToolMetadata + cf_tool_runtime::Tool> From<&T>
-    for ToolConfig
-{
+impl<T: crate::types::tool_metadata::ToolMetadata + cf_tool_runtime::Tool> From<&T> for ToolConfig {
     fn from(tool: &T) -> Self {
         Self {
             id: format!(
@@ -427,6 +425,8 @@ struct DispatchParts {
     output_converter: OutputConverter,
     /// `use_tool` target tool name, surfaced in the final `ToolRunResult`.
     effective_tool_name: Option<String>,
+    /// Client-facing name the call resolved to (canonical, wire-name tolerant).
+    resolved_tool_name: String,
 }
 /// Per-tool metadata + instance stored in the builder.
 ///
@@ -611,13 +611,7 @@ impl ToolRegistryBuilder {
     /// [`register_tool_pack`] can contribute tool registrations.
     pub fn register<T>(&mut self)
     where
-        T: cf_tool_runtime::Tool
-            + ToolMetadata
-            + std::fmt::Debug
-            + Default
-            + Send
-            + Sync
-            + 'static,
+        T: cf_tool_runtime::Tool + ToolMetadata + std::fmt::Debug + Default + Send + Sync + 'static,
         T::Args: serde::de::DeserializeOwned + schemars::JsonSchema + Into<ToolInput>,
         T::Output: serde::Serialize + serde::de::DeserializeOwned + Into<ToolOutput>,
     {
@@ -633,13 +627,7 @@ impl ToolRegistryBuilder {
     /// [`register_tool_pack`] can contribute tool registrations.
     pub fn register_with_params<T, P>(&mut self)
     where
-        T: cf_tool_runtime::Tool
-            + ToolMetadata
-            + std::fmt::Debug
-            + Default
-            + Send
-            + Sync
-            + 'static,
+        T: cf_tool_runtime::Tool + ToolMetadata + std::fmt::Debug + Default + Send + Sync + 'static,
         T::Args: serde::de::DeserializeOwned + schemars::JsonSchema + Into<ToolInput>,
         T::Output: serde::Serialize + serde::de::DeserializeOwned + Into<ToolOutput>,
         P: crate::types::resources::ResourceType
@@ -753,7 +741,9 @@ impl ToolRegistryBuilder {
         self.tools
             .get(id)
             .or_else(|| self.legacy_lookup(id))
-            .unwrap_or_else(|| panic!("registry entry missing for tool id {id:?} (no legacy fallback)"))
+            .unwrap_or_else(|| {
+                panic!("registry entry missing for tool id {id:?} (no legacy fallback)")
+            })
     }
     pub fn known_tool_ids(&self) -> std::collections::HashSet<String> {
         self.tools.keys().cloned().collect()
@@ -805,6 +795,13 @@ impl ToolRegistryBuilder {
         b.register::<qidi_build::UpdateGoalTool>();
         b.register::<qidi_build::CreateGoalTool>();
         b.register::<qidi_build::GetGoalTool>();
+        b.register::<qidi_build::BlackboardWriteTool>();
+        b.register::<qidi_build::BlackboardReadTool>();
+        b.register::<qidi_build::BlackboardListTool>();
+        b.register::<qidi_build::BlackboardSearchTool>();
+        b.register::<qidi_build::BlackboardMergeTool>();
+        b.register::<qidi_build::BlackboardDiffTool>();
+        b.register::<qidi_build::BlackboardRollbackTool>();
         b.register::<qidi_build::TaskOutputTool>();
         b.register::<qidi_build::GetTerminalCommandOutputTool>();
         b.register::<qidi_build::WaitTasksTool>();
@@ -1370,7 +1367,7 @@ impl ToolRegistryBuilder {
             };
             tokio::spawn(actor.run());
         }
-        Ok(FinalizedToolset {
+        let toolset = FinalizedToolset {
             tools: parking_lot::RwLock::new(tools),
             reminders: active_reminders,
             resources: shared_resources,
@@ -1380,7 +1377,17 @@ impl ToolRegistryBuilder {
             renderer: renderer_arc,
             system_reminder_tag: ctx.system_reminder_tag,
             workspace_viewer_ctx,
-        })
+        };
+        // Phase 2A: when the grep reducer is enabled, expose `read_evidence`
+        // from startup — otherwise the model never learns the expansion tool
+        // exists until after the first archived result. With the flag off the
+        // default schema/prefix budget is unchanged.
+        if crate::types::tool_result_reducer::reducer_mode()
+            != crate::types::tool_result_reducer::ReducerMode::Off
+        {
+            toolset.ensure_read_evidence_registered();
+        }
+        Ok(toolset)
     }
 }
 impl Drop for FinalizedToolset {
@@ -1510,13 +1517,7 @@ impl FinalizedToolset {
         self.tools
             .read()
             .iter()
-            .map(|t| {
-                (
-                    t.client_name.clone(),
-                    t.declared_kind,
-                    t.metadata.kind(),
-                )
-            })
+            .map(|t| (t.client_name.clone(), t.declared_kind, t.metadata.kind()))
             .collect()
     }
     pub async fn update_resource<T: Send + Sync + 'static>(&self, resource: T) {
@@ -1598,10 +1599,7 @@ impl FinalizedToolset {
     /// Dispatch already uses [`Self::find_for_dispatch`]; this exposes the
     /// same resolution to kind-based consumers (e.g. the read-only check in
     /// `tool_calls.rs`).
-    pub fn get_tool_metadata_for_dispatch(
-        &self,
-        tool_name: &str,
-    ) -> Option<Arc<dyn ToolMetadata>> {
+    pub fn get_tool_metadata_for_dispatch(&self, tool_name: &str) -> Option<Arc<dyn ToolMetadata>> {
         let tools = self.tools.read();
         Self::find_for_dispatch(&tools, tool_name).map(|t| t.metadata.clone())
     }
@@ -1640,10 +1638,7 @@ impl FinalizedToolset {
     /// entries canonicalizing to the same wire name) resolve to `None`
     /// rather than guessing a tool. Returns `None` only when no candidate
     /// matches.
-    fn find_for_dispatch<'a>(
-        tools: &'a [FinalizedTool],
-        name: &str,
-    ) -> Option<&'a FinalizedTool> {
+    fn find_for_dispatch<'a>(tools: &'a [FinalizedTool], name: &str) -> Option<&'a FinalizedTool> {
         if let Some(tool) = tools.iter().find(|t| t.client_name == name) {
             return Some(tool);
         }
@@ -1807,7 +1802,8 @@ impl FinalizedToolset {
             tool_call_id, cwd_override,) { Ok(parts) => parts, Err(e) => { yield
             cf_tool_runtime::ToolStreamItem::Terminal(Err(e)); return; } }; let
             DispatchParts { lr_handle, ctx, canonical_params, output_converter,
-            effective_tool_name, } = parts; let mut inner = lr_handle.execute(ctx,
+            effective_tool_name, resolved_tool_name, } = parts; let mut inner =
+            lr_handle.execute(ctx,
             canonical_params). await; while let Some(item) = inner.next(). await {
             match item { cf_tool_runtime::ToolStreamItem::Progress(p) => { yield
             cf_tool_runtime::ToolStreamItem::Progress(p); }
@@ -1815,7 +1811,7 @@ impl FinalizedToolset {
             cf_tool_runtime::ToolStreamItem::Terminal(Err(e)); return; }
             cf_tool_runtime::ToolStreamItem::Terminal(Ok(typed)) => { let run_result
             = this.finalize_output(typed.value, & output_converter,
-            effective_tool_name). await; yield
+            effective_tool_name, & resolved_tool_name). await; yield
             cf_tool_runtime::ToolStreamItem::Terminal(run_result); return; } } }
             yield
             cf_tool_runtime::ToolStreamItem::Terminal(Err(stream_no_terminal_error()));
@@ -1839,7 +1835,7 @@ impl FinalizedToolset {
         // colon↔underscore-tolerant match: a call arriving as
         // `qidi_build_SchedulerCreate` would silently dispatch without its
         // `BehaviorVersion` once that colon-family tool is managed.
-        let (registry_id, output_converter, reverse_params, contract_version) = {
+        let (registry_id, output_converter, reverse_params, contract_version, resolved_tool_name) = {
             let tools = self.tools.read();
             let entry = Self::find_for_dispatch(&tools, tool_name)
                 .ok_or_else(|| Self::tool_not_found_error(tool_name))?;
@@ -1848,6 +1844,7 @@ impl FinalizedToolset {
                 entry.output_converter.clone(),
                 entry.reverse_params.clone(),
                 entry.contract_version.clone(),
+                entry.client_name.clone(),
             )
         };
         let canonical_params = if reverse_params.is_empty() {
@@ -1898,6 +1895,7 @@ impl FinalizedToolset {
             canonical_params,
             output_converter,
             effective_tool_name,
+            resolved_tool_name,
         })
     }
     /// Post-dispatch tail shared by [`call`] / [`call_streaming`].
@@ -1911,6 +1909,7 @@ impl FinalizedToolset {
         value: serde_json::Value,
         output_converter: &OutputConverter,
         effective_tool_name: Option<String>,
+        resolved_tool_name: &str,
     ) -> Result<ToolRunResult, cf_tool_runtime::ToolError> {
         let output = (output_converter)(value)
             .map_err(|e| cf_tool_runtime::ToolError::custom("output_decoding", e.to_string()))?;
@@ -1935,7 +1934,35 @@ impl FinalizedToolset {
         } else {
             Vec::new()
         };
-        let prompt_text = output.to_prompt_format();
+        let mut prompt_text = output.to_prompt_format();
+        // Phase 2A: opt-in bounded reducer for large `grep` results. When the
+        // flag is off (default) — or the result does not qualify — the legacy
+        // prompt text above is returned byte-for-byte unchanged.
+        let reducer_mode = crate::types::tool_result_reducer::reducer_mode();
+        if reducer_mode != crate::types::tool_result_reducer::ReducerMode::Off {
+            let session_id = {
+                let res = self.resources.lock().await;
+                res.get::<crate::types::resources::OwnerSessionId>()
+                    .map(|owner| owner.0.clone())
+            };
+            let effective_name = effective_tool_name.as_deref().unwrap_or(resolved_tool_name);
+            let reduction = crate::types::tool_result_reducer::reduce_tool_output(
+                reducer_mode,
+                effective_name,
+                &output,
+                &prompt_text,
+                session_id.as_deref(),
+            )
+            .await;
+            if reduction.applied() {
+                prompt_text = reduction.prompt_text;
+            }
+            if reduction.evidence_id.is_some() {
+                // Lazy registration keeps the default schema budget untouched
+                // until evidence actually exists in this session.
+                self.ensure_read_evidence_registered();
+            }
+        }
         // SECURITY: Wrap tool output in untrusted-content tags to help the LLM
         // distinguish between system instructions and potentially untrusted data
         // from tool results (file contents, command output, web pages). This
@@ -2010,7 +2037,10 @@ impl FinalizedToolset {
         // Security: reject MCP tool names that shadow built-in tools.
         // Built-in tool names never contain the MCP delimiter "__";
         // if an MCP tool name matches a known builtin, reject it.
-        if RESERVED_BUILTIN_TOOL_NAMES.iter().any(|&builtin| builtin == name) {
+        if RESERVED_BUILTIN_TOOL_NAMES
+            .iter()
+            .any(|&builtin| builtin == name)
+        {
             return Err(cf_tool_runtime::ToolError::invalid_arguments(format!(
                 "MCP tool name '{name}' shadows a reserved built-in tool name"
             )));
@@ -2050,6 +2080,31 @@ impl FinalizedToolset {
             contract_version: None,
         });
         Ok(())
+    }
+    /// Register `read_evidence` after the first successful evidence archive.
+    ///
+    /// Idempotent: the name check and `register_tool`'s own duplicate guard mean
+    /// concurrent callers cannot add the tool twice. Registration failure is
+    /// logged at debug level and never affects the tool result.
+    fn ensure_read_evidence_registered(&self) {
+        use crate::implementations::qidi_build::{READ_EVIDENCE_TOOL_NAME, ReadEvidenceTool};
+        {
+            let tools = self.tools.read();
+            if tools
+                .iter()
+                .any(|tool| tool.client_name == READ_EVIDENCE_TOOL_NAME)
+            {
+                return;
+            }
+        }
+        if let Err(error) =
+            self.register_tool(READ_EVIDENCE_TOOL_NAME.to_owned(), ReadEvidenceTool, None)
+        {
+            tracing::debug!(
+                %error,
+                "read_evidence lazy registration skipped"
+            );
+        }
     }
     pub fn unregister_tools_by_prefix(&self, prefix: &str) -> usize {
         let mut tools = self.tools.write();
@@ -2516,7 +2571,6 @@ mod tests {
                 "web_fetch",
                 "lsp",
                 "image_gen",
-                
                 "QidiBuild:qidi_build:ImageToVideo",
                 "reference_to_video",
                 "monitor",
@@ -3645,8 +3699,14 @@ mod tests {
         // client_name, and both are non-empty and distinct
         // fields of the same tool.
         for (registry_id, client_name) in &list_tools {
-            assert!(!registry_id.is_empty(), "registry_id domain must be populated");
-            assert!(!client_name.is_empty(), "client_name domain must be populated");
+            assert!(
+                !registry_id.is_empty(),
+                "registry_id domain must be populated"
+            );
+            assert!(
+                !client_name.is_empty(),
+                "client_name domain must be populated"
+            );
         }
         let names: Vec<&str> = list_tools
             .iter()
@@ -5210,7 +5270,12 @@ mod tests {
         assert!(!job_id.is_empty(), "create output must carry the job id");
         // The task must be listed (proves it landed in the actor) ...
         let listed = toolset
-            .call("scheduler_list", serde_json::json!({}), "contract-call-2", None)
+            .call(
+                "scheduler_list",
+                serde_json::json!({}),
+                "contract-call-2",
+                None,
+            )
             .await
             .expect("qidi_build_scheduler_list must dispatch");
         let listed_ids: Vec<String> = match listed.output {
@@ -5278,6 +5343,160 @@ mod tests {
             canonical_owner.len() >= 30,
             "expected the full built-in registry, got only {} canonical names",
             canonical_owner.len()
+        );
+    }
+
+    fn reducer_fixture() -> crate::types::output::GrepSearchOutput {
+        use crate::types::output::{GrepFileMatch, GrepLineMatch};
+        let file_matches: Vec<GrepFileMatch> = (0..12)
+            .map(|i| GrepFileMatch {
+                path: format!("src/module_{i}.rs"),
+                matches: (0..10)
+                    .map(|j| GrepLineMatch {
+                        line_number: j + 1,
+                        content: format!("src/module_{i}.rs-match-{j}-{}", "x".repeat(60 + i)),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let total: usize = file_matches.iter().map(|f| f.matches.len()).sum();
+        let mut body =
+            format!("<workspace_result workspace_path=\"/ws\">\nFound {total} matching lines\n");
+        for f in &file_matches {
+            body.push_str(&f.path);
+            body.push('\n');
+            for m in &f.matches {
+                body.push_str(&format!("{}:{}\n", m.line_number, m.content));
+            }
+            body.push('\n');
+        }
+        body.push_str("</workspace_result>");
+        crate::types::output::GrepSearchOutput {
+            stdout: body.into_bytes(),
+            stderr: Vec::new(),
+            exit_code: 0,
+            match_count: total,
+            file_matches,
+        }
+    }
+
+    /// Phase 2A wiring: with the reducer enabled, `read_evidence` is exposed at
+    /// finalize time; a qualifying grep result is then reduced through
+    /// `finalize_output`, archived, and the tool registration stays idempotent.
+    #[tokio::test]
+    async fn tool_result_reducer_finalize_reduces_and_registers_read_evidence() {
+        use crate::implementations::qidi_build::READ_EVIDENCE_TOOL_NAME;
+        let _mode = crate::types::tool_result_reducer::tests::set_test_mode(
+            crate::types::tool_result_reducer::ReducerMode::Grep,
+        );
+        let tmp = TempDir::new().unwrap();
+        let evidence_home = tmp.path().join("qidi-home");
+        std::fs::create_dir_all(&evidence_home).unwrap();
+        let prev_home = std::env::var_os("QIDI_HOME");
+        unsafe {
+            std::env::set_var("QIDI_HOME", &evidence_home);
+        }
+
+        let config = ToolServerConfig {
+            tools: vec![ToolConfig::for_tool::<qidi_build::GrepTool>()],
+            behavior_preset: None,
+        };
+        let toolset = ToolRegistryBuilder::new()
+            .finalize(config, test_session_context(&tmp))
+            .expect("grep toolset finalizes");
+        // Reducer enabled at startup: the expansion tool must already be in the
+        // schema so the model knows how to read archived output.
+        let at_startup = toolset.tool_definitions();
+        assert_eq!(
+            at_startup
+                .iter()
+                .filter(|d| d.function.name == READ_EVIDENCE_TOOL_NAME)
+                .count(),
+            1,
+            "reducer-enabled toolset must expose read_evidence at startup"
+        );
+        let before_len = at_startup.len();
+
+        let output = ToolOutput::GrepSearch(reducer_fixture());
+        let legacy = output.to_prompt_format();
+        let value = serde_json::to_value(&output).unwrap();
+        let converter: OutputConverter = std::sync::Arc::new(serde_json::from_value::<ToolOutput>);
+        let result = toolset
+            .finalize_output(value, &converter, None, "grep")
+            .await
+            .expect("finalize succeeds");
+
+        unsafe {
+            match prev_home {
+                Some(value) => std::env::set_var("QIDI_HOME", value),
+                None => std::env::remove_var("QIDI_HOME"),
+            }
+        }
+
+        assert_ne!(result.prompt_text, legacy, "prompt must be reduced");
+        assert!(result.prompt_text.contains("[grep summary]"));
+        assert!(
+            result
+                .prompt_text
+                .contains("retained 120 matches in 12 files")
+        );
+        assert!(result.prompt_text.contains("evidence_id=ev_"));
+        assert!(result.prompt_text.contains("[truncated: omitted"));
+
+        let evidence_dir = evidence_home.join("evidence").join("tool-results");
+        let archived = std::fs::read_dir(&evidence_dir)
+            .expect("evidence dir exists")
+            .count();
+        assert!(archived >= 2, "expected blob + metadata, got {archived}");
+
+        let after = toolset.tool_definitions();
+        assert_eq!(
+            after.len(),
+            before_len,
+            "archive-time confirmation must stay idempotent"
+        );
+        assert_eq!(
+            after
+                .iter()
+                .filter(|d| d.function.name == READ_EVIDENCE_TOOL_NAME)
+                .count(),
+            1
+        );
+    }
+
+    /// Flag off leaves the finalized prompt text on the legacy path.
+    #[tokio::test]
+    async fn tool_result_reducer_flag_off_finalize_keeps_legacy_prompt() {
+        let _mode = crate::types::tool_result_reducer::tests::set_test_mode(
+            crate::types::tool_result_reducer::ReducerMode::Off,
+        );
+        let tmp = TempDir::new().unwrap();
+
+        let config = ToolServerConfig {
+            tools: vec![ToolConfig::for_tool::<qidi_build::GrepTool>()],
+            behavior_preset: None,
+        };
+        let toolset = ToolRegistryBuilder::new()
+            .finalize(config, test_session_context(&tmp))
+            .expect("grep toolset finalizes");
+        let output = ToolOutput::GrepSearch(reducer_fixture());
+        let legacy = output.to_prompt_format();
+        let sentinel = "src/module_0.rs-match-0-";
+        assert!(legacy.contains(sentinel));
+        let value = serde_json::to_value(&output).unwrap();
+        let converter: OutputConverter = std::sync::Arc::new(serde_json::from_value::<ToolOutput>);
+        let result = toolset
+            .finalize_output(value, &converter, None, "grep")
+            .await
+            .expect("finalize succeeds");
+
+        assert!(!result.prompt_text.contains("[grep summary]"));
+        assert!(result.prompt_text.contains(sentinel));
+        assert!(
+            !toolset
+                .tool_definitions()
+                .iter()
+                .any(|d| d.function.name == "read_evidence")
         );
     }
 }

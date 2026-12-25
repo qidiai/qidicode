@@ -135,6 +135,11 @@ pub struct ToolContext {
     /// the crate — a `pub` field here would only widen the public API on
     /// paper while tripping `private_interfaces`.
     pub(crate) progress_tracker: Arc<ProgressTracker>,
+    /// Goal-private blackboard handle (set by the session spawn path; the
+    /// per-turn tool projection hides blackboard tools when access is None).
+    pub blackboard: Option<
+        cf_tools::implementations::qidi_build::blackboard::BlackboardHandle,
+    >,
 }
 impl ToolContext {
     pub fn new(
@@ -178,6 +183,7 @@ impl ToolContext {
             parked_after_interrupt: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             blocking_wait_depth: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             progress_tracker: Arc::new(ProgressTracker::new()),
+            blackboard: None,
         }
     }
     pub fn with_preloaded_env(
@@ -218,6 +224,7 @@ impl ToolContext {
             parked_after_interrupt: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             blocking_wait_depth: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             progress_tracker: Arc::new(ProgressTracker::new()),
+            blackboard: None,
         }
     }
     pub fn with_file_state_handle(mut self, handle: FileStateHandle) -> Self {
@@ -279,6 +286,7 @@ mod tests {
             parked_after_interrupt: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 blocking_wait_depth: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                 progress_tracker: Arc::new(ProgressTracker::new()),
+                blackboard: None,
             }
         }
     }

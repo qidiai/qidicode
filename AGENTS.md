@@ -69,8 +69,8 @@
 
 - 切模型 `/model <名> [effort]`；推理强度 `/effort <low|medium|high|xhigh> [--save]`；启动覆盖 `qidi --reasoning-effort <level>`；查看 `/session-info`、`/context`。`max` 是 `xhigh` 的 CLI 别名，frontmatter `Effort::Max` 独立。
 - **7.1 agent 选择**：initialize 时定型，用 `qidi --agent <名或绝对路径>`、`$env:QIDI_AGENT` 或 `[agent] name`；`--agent-profile` 只属 `qidi agent`。不存在名字不会解析期报错。只认 `summary.json` 的 `agent_name/current_model_id`，能跑不代表生效。
-- **7.2 模型条目**：项目级 `[model.*]` 不进目录，per-model 设置写全局 `~/.qidi/config.toml`；项目级 `[permission]` 仍加载。`-ms-222` 不代表直连，看 `base_url`；可用性不硬编码，派活前探活。Ling 按 IP 2 QPS，多 key 无效，编码手勿选；429 直报，不换 key 重试。
-- **7.3 静默回落**：frontmatter 解析失败会回落兜底 agent；稳定别名见 `docs/ops/2026-11-28-stable-model-aliases.md`。
+- **7.2 模型条目**：项目级 `[model.*]` 不进目录，per-model 设置写全局 `~/.qidi/config.toml`；项目级 `[permission]` 仍加载。`-ms-222` 不代表直连，看 `base_url`；可用性不硬编码，派活前探活。Ling 按 IP 2 QPS，多 key 无效，编码手勿选；429 直报，不换 key 重试。思考档位是本地声明：`chat_completions` 条目需写 `supports_reasoning_effort = true` 才出现 `/effort` 菜单；`config.toml` 改动热加载，无需重启 qidicode。
+- **7.3 静默回落**：frontmatter 解析失败会回落兜底 agent；稳定别名方案见 `docs/ops/2026-11-28-stable-model-aliases.md`，**当前映射不写进文档**，以中转 `/v1/models` 的 `owned_by`（`stable→<provider>:<model>`）为准。
 
 ## 8. Skills
 
@@ -129,9 +129,6 @@
 8. 后台任务输出常延迟/丢失；以日志文件为准。
 9. GPU 服务不自启；OCR/出图前确认端口，用完跑 stop 脚本。
 10. 远控唯一入口是自建 RustDesk；台式机 ID 用 `rustdesk --get-id` 实况获取。
-11. Intel 核显驱动版本以当轮设备管理器/`dxdiag` 为准；蓝屏先查 `C:\Windows\Minidump\`。
-12. ant-ling 按 IP 2 QPS，多 key 无效；429 直报，不换 key 重试；编码手勿选。
-13. 台式机 GTX 660 + 1366x768 模拟线用工厂时序 `1360x768_60.00`；1366 会被拒。
 14. upstream 是 SMB 浅克隆基线，直读 `git --git-dir='\\...\grok-build-upstream\.git' log/diff`；非合并目标。
 15. 浏览器工具用完只精确清理 `qidi-browser-*` 进程与 `%TEMP%\qidi-browser-*`，勿按 `msedge.exe` 乱杀；MCP Playwright 与内置 `browser_*` 是隔离上下文，勿混用。
 16. 长编译起手在 Git Bash 设 `RUSTC_WRAPPER=''`（PowerShell 用 `$env:RUSTC_WRAPPER=''`），防 sccache 污染 target 缓存。

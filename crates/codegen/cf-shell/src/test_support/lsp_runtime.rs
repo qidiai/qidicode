@@ -94,6 +94,7 @@ pub(crate) fn ctx_with_toggle(toggle: HashMap<String, bool>) -> SubagentSpawnCon
         app_builder_deployer_config: Default::default(),
         write_file_enabled: true,
         goal_enabled: false,
+        blackboard: None,
         ask_user_question_enabled: true,
         parent_cmd_tx: None,
         parent_session_info: None,

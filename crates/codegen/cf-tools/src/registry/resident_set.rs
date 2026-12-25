@@ -153,6 +153,8 @@ impl ToolKind {
             ToolKind::UseTool => ToolSegment::Meta,
             ToolKind::Monitor => ToolSegment::Imported,
             ToolKind::GoalUpdate => ToolSegment::Imported,
+            ToolKind::BlackboardRead => ToolSegment::Imported,
+            ToolKind::BlackboardWrite => ToolSegment::Imported,
             ToolKind::Think => ToolSegment::Imported,
             ToolKind::BrowserRead => ToolSegment::Imported,
             ToolKind::BrowserAct => ToolSegment::Imported,
@@ -242,6 +244,8 @@ mod tests {
                 | ToolKind::DeployApp
                 | ToolKind::Monitor
                 | ToolKind::GoalUpdate
+                | ToolKind::BlackboardRead
+                | ToolKind::BlackboardWrite
                 | ToolKind::Think
                 | ToolKind::BrowserRead
                 | ToolKind::BrowserAct

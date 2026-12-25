@@ -223,6 +223,9 @@ impl SessionActor {
                     self.goal_control_tx.clone(),
                 ))
                 .await;
+            if let Some(bb) = self.tool_context.blackboard.clone() {
+                bridge.update_resource(bb).await;
+            }
             self.inject_deny_read_globs().await;
         }
         {

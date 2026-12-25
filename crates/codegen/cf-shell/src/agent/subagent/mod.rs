@@ -252,6 +252,11 @@ pub(crate) struct SubagentSpawnContext {
     pub write_file_enabled: bool,
     /// Whether goal mode (`/goal`) is enabled.
     pub goal_enabled: bool,
+    /// Parent session's goal blackboard handle (cloned; access is Some only
+    /// while a goal is active). Subagents receive a branch-scoped handle.
+    pub blackboard: Option<
+        cf_tools::implementations::qidi_build::blackboard::BlackboardHandle,
+    >,
     /// Whether the `ask_user_question` tool is exposed to this subagent,
     /// inherited from the parent session (see `build_subagent_spawn_context`).
     pub ask_user_question_enabled: bool,

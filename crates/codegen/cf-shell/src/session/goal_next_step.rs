@@ -143,10 +143,82 @@ fn strip_bullet_marker(trimmed: &str) -> Option<&str> {
 /// continues to the next unchecked item. Returns the bullet text
 /// trimmed.
 fn parse_checkbox_item(trimmed: &str) -> Option<String> {
+    match parse_checkbox_status(trimmed) {
+        Some((false, text)) => Some(text),
+        _ => None,
+    }
+}
+
+/// Parse `- [ ] text` / `- [x] text` / `- [X] text` (also `*` / `+`
+/// bullets, indented allowed) into `(done, text)`. Strict on the
+/// checkbox glyph; empty labels are rejected.
+fn parse_checkbox_status(trimmed: &str) -> Option<(bool, String)> {
     let after_marker = strip_bullet_marker(trimmed)?;
-    let after_checkbox = after_marker.strip_prefix("[ ]")?;
+    let (done, after_checkbox) = if let Some(rest) = after_marker.strip_prefix("[ ]") {
+        (false, rest)
+    } else if let Some(rest) = after_marker.strip_prefix("[x]") {
+        (true, rest)
+    } else if let Some(rest) = after_marker.strip_prefix("[X]") {
+        (true, rest)
+    } else {
+        return None;
+    };
     let text = after_checkbox.trim();
-    (!text.is_empty()).then(|| text.to_string())
+    (!text.is_empty()).then(|| (done, text.to_string()))
+}
+
+/// All checklist items from a plan body as `(done, text)` in order.
+///
+/// When the plan has a `## Task checklist` section only its checkboxes
+/// are returned (deeper subheaders stay inside; a same-level header
+/// ends it). Otherwise the whole file is scanned except `## Non-goals`
+/// and `## Deviations`. Used to mirror the plan checklist into the
+/// session's TodoWrite state so the goal panel Progress matches the
+/// plan the harness treats as the source of truth.
+pub(crate) fn parse_task_checklist_items(body: &str) -> Vec<(bool, String)> {
+    let has_checklist = body.lines().any(|l| is_section_header(l, "task checklist"));
+    let mut out = Vec::new();
+    if has_checklist {
+        let mut section_level: Option<usize> = None;
+        for line in body.lines() {
+            if is_section_header(line, "task checklist") {
+                section_level = Some(header_level(line));
+                continue;
+            }
+            let Some(level) = section_level else { continue };
+            if is_any_header(line) && header_level(line) <= level {
+                break;
+            }
+            if let Some(item) = parse_checkbox_status(line.trim_start()) {
+                out.push(item);
+            }
+        }
+        return out;
+    }
+    let mut excluded = false;
+    for line in body.lines() {
+        if is_any_header(line) {
+            excluded = EXCLUDED_SECTIONS
+                .iter()
+                .any(|name| is_section_header(line, name));
+            continue;
+        }
+        if excluded {
+            continue;
+        }
+        if let Some(item) = parse_checkbox_status(line.trim_start()) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+/// Read the plan file (capped) and return all checklist items.
+pub(crate) fn read_task_checklist_items(path: &Path) -> Vec<(bool, String)> {
+    let Some(body) = read_capped(path) else {
+        return Vec::new();
+    };
+    parse_task_checklist_items(&body)
 }
 
 #[cfg(test)]
@@ -365,5 +437,48 @@ mod tests {
             first_unchecked_plan_item(f.path()).as_deref(),
             Some("tiny step"),
         );
+    }
+}
+
+#[cfg(test)]
+mod task_checklist_items_tests {
+    use super::*;
+
+    #[test]
+    fn parses_all_items_with_done_state_in_order() {
+        let body = "## Task checklist\n- [x] audit\n- [ ] implement\n- [X] verify\n\n## Notes\n- [ ] stray\n";
+        let items = parse_task_checklist_items(body);
+        assert_eq!(
+            items,
+            vec![
+                (true, "audit".to_string()),
+                (false, "implement".to_string()),
+                (true, "verify".to_string()),
+            ],
+            "only Task checklist items, preserving order and done state"
+        );
+    }
+
+    #[test]
+    fn falls_back_to_whole_body_excluding_non_goals_and_deviations() {
+        let body = "## Non-goals\n- [ ] skip\n## Steps\n- [x] done step\n- [ ] todo step\n## Deviations\n- [ ] note\n";
+        let items = parse_task_checklist_items(body);
+        assert_eq!(
+            items,
+            vec![
+                (true, "done step".to_string()),
+                (false, "todo step".to_string()),
+            ],
+            "excluded sections must not enter the todo mirror"
+        );
+    }
+
+    #[test]
+    fn read_task_checklist_items_reads_file() {
+        let f = tempfile::NamedTempFile::new().expect("temp file");
+        std::fs::write(f.path(), "## Task checklist\n- [x] one\n- [ ] two\n").expect("write");
+        let items = read_task_checklist_items(f.path());
+        assert_eq!(items.len(), 2, "two items read");
+        assert!(items[0].0 && !items[1].0, "done flags parsed: {items:?}");
     }
 }

@@ -245,7 +245,34 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(target_os = "windows")]
+mod imp {
+    use super::ProcessMem;
+    use windows_sys::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    pub(super) fn sample() -> ProcessMem {
+        // SAFETY: `GetCurrentProcess()` returns a pseudo-handle for the calling
+        // process (no close required), and `counters` is a properly sized,
+        // zero-initialized out-buffer whose `cb` field we set before the call.
+        let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+        counters.cb = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+        if ok == 0 {
+            return ProcessMem::default();
+        }
+        ProcessMem {
+            // Windows has no cheap `phys_footprint` equivalent; working set is
+            // the closest analogue to RSS.
+            footprint_bytes: None,
+            rss_bytes: Some(counters.WorkingSetSize as u64),
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 mod imp {
     use super::ProcessMem;
 
@@ -687,6 +714,8 @@ mod tests {
         }
         #[cfg(target_os = "linux")]
         assert!(mem.rss_bytes.unwrap_or(0) > 0, "rss on linux");
+        #[cfg(target_os = "windows")]
+        assert!(mem.rss_bytes.unwrap_or(0) > 0, "rss on windows");
         let _ = mem;
     }
 

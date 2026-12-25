@@ -116,6 +116,8 @@ pub enum ToolKind {
     UseTool,
     Monitor,
     GoalUpdate,
+    BlackboardRead,
+    BlackboardWrite,
     Think,
     BrowserRead,
     BrowserAct,

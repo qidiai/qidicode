@@ -1,56 +1,47 @@
-# 稳定模型别名方案（qidi-*）
+# 稳定模型别名（qidi-*）
 
-> 日期：2026-11-28
-> 目标：本地 `qidicode` 只保留稳定的 `qidi-*` 模型名；以后上游模型新增、改名或换 provider，只修改云端中转的映射即可。
+> 日期：2026-11-28（2026-12-24 清理过时映射）
+> 目标：本地 `qidicode` 只保留稳定的 `qidi-*` 模型名；上游模型新增、改名或换 provider 时只改云端中转映射。
 > 涉及仓库：`G:\qidicode`（本地模型配置/文档）、`G:\qidi-relay`（中转全局别名解析）
 
 ## 1. 结论
 
-当前 provider 级 `model_aliases` 已支持按配置文件 mtime 热加载，但只能在同一个 provider 内把别名重写成上游模型名，无法跨 provider 热切换。
-
-为满足“以后只改云端对应关系”的目标，采用**中转全局稳定别名层**：
+provider 级 `model_aliases` 只能在同一个 provider 内重写模型名，无法跨 provider 热切换。因此采用**中转全局稳定别名层**：
 
 ```json
 {
   "stable_model_aliases": {
-    "qidi-code": {
-      "provider": "modelscope",
-      "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
-    }
+    "<alias>": { "provider": "<provider>", "model": "<model>" }
   }
 }
 ```
 
-本地 `qidicode` 固定请求 `qidi-code`；中转按配置解析到指定 provider 和模型，再执行现有 provider 级别名重写与转发。
+本地固定请求别名；中转按配置解析到指定 provider 和模型，再执行现有 provider 级别名重写与转发。
 
-## 2. 初始别名
+## 2. 当前映射
 
-| 本地稳定 ID | 用途 | 初始 provider | 初始上游模型 | 本地 context_window |
-|---|---|---|---|---:|
-| `qidi-code` | 编码主力 | `modelscope` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | 1048576 |
-| `qidi-fast` | 快速轻量 | `modelscope` | `Qwen/Qwen3.8-Flash-Next` | 1048576 |
-| `qidi-reason` | 复杂推理 | `modelscope` | `deepseek-ai/DeepSeek-V4-Pro-0813` | 1048576 |
-| `qidi-vision` | 视觉 | `modelscope` | `OpenGVLab/InternVL3_5-241B-A28B` | 32768 |
-| `qidi-long` | 长上下文 | `modelscope` | `MiniMax/MiniMax-M3` | 1048576 |
+**具体映射不写进文档**，由用户在中转前端 `Channels → 稳定模型别名` 维护，随时可能变化。需要确认时以线上为准：
 
-初始映射集中在 `modelscope`，后续可在云端配置中改成任意已启用 provider。
+```bash
+# owned_by 形如 stable→<provider>:<model>
+curl.exe -s https://luyou.qidiai.ltd:8443/v1/models \
+  -H "Authorization: Bearer <KEY>" \
+  | python -c "import sys,json;[print(m['id'],'->',m.get('owned_by')) for m in json.load(sys.stdin)['data'] if m.get('id','').startswith('qidi-')]"
+```
 
-### 2.1 本地配置状态（2026-11-29）
+也可发一条最小请求，看响应 `model` 字段（上游名透传）。
 
-已在 `~/.qidi/config.toml` 新增 `qidi-code`、`qidi-fast`、`qidi-reason`、`qidi-vision`、`qidi-long` 五个条目，统一 `group = "qidi"`，请求名与稳定别名相同。云端真实模型由用户在中转前端下拉选择，因此本地条目不绑定具体上游模型。
+### 2.1 本地配置状态
 
-### 2.2 云端部署状态（2026-11-29）
+- `~/.qidi/config.toml` 有 `qidi-code`、`qidi-fast`、`qidi-reason`、`qidi-vision`、`qidi-long` 五个条目，统一 `group = "qidi"`，请求名与别名相同，不绑定上游模型。
+- 推理档位是**本地声明**，不由中转同步：`chat_completions` 条目必须手写 `supports_reasoning_effort = true` 才会出现 `/effort` 档位菜单（当前 `qidi-reason`、`qidi-code`、`qidi-long` 已开）；中转 `/v1/models` 不返回该字段。
+- 修改 `config.toml` 由热加载 watcher 推送 `x.ai/models/update`，**无需重启 qidicode**。
 
-- 中转新增 ` Channels → 稳定模型别名` 面板；最终合并生产 v64 基线后升至 `app.js v=65`。
-- `GET/POST /api/stable-model-aliases` 已上线；下拉目录当前包含 16 个启用 provider、286 个可选目标。
-- 保存采用文本级定点更新，保留 `config.json` 其他字节与重复键；失败自动回滚。
-- 生产原有 Key 生成/调整、模型刷新/选择、provider 管理功能全部保留；公开前端已验证 `panel-keys`、`generateApiKey`、`refreshProviderModels`、`loadAllModels` 与稳定别名面板同时存在。
-- 测试：全量 510 passed、生产回归 86 passed、关键复验 60 passed；部署后服务 `active`、健康检查正常。
-- 当前 `stable_model_aliases` 为空，等待用户在前端为五个稳定别名选择真实模型。
+### 2.2 云端部署状态
 
-### 2.3 部署事故与修正（2026-11-29）
-
-首次部署误用本地旧仓库整文件覆盖生产新版本，导致 Key 管理/模型刷新面板回归。已先恢复生产 v64 前后端，再以生产版本为基线合并稳定别名功能，发布 v65。教训写入 `docs/audit-rubrics/RUBRICS.md` R-041：部署前必须比对生产现存文件，生产更新时以生产为基线合并，禁止旧本地文件整文件覆盖。
+- 中转前端已上线稳定模型别名面板；`GET/POST /api/stable-model-aliases` 可用，保存采用文本级定点更新，失败自动回滚。
+- 映射改动通过 config.json mtime 热加载生效，**无需重启服务**。
+- 部署事故与教训见 `docs/audit-rubrics/RUBRICS.md` R-041（禁止本地旧文件整文件覆盖生产）。
 
 ## 3. 语义与约束
 
@@ -90,8 +81,7 @@
 - 配置映射修改通过现有 mtime 热加载生效。
 - 回滚代码或配置后重启服务；配置回滚本身可热加载。
 
-## 7. 未覆盖项
+## 7. 能力边界
 
 - 不自动推断/同步模型能力元数据（上下文窗口、视觉、推理档位仍由本地配置声明）。
-- 本轮增加中转管理前端的稳定别名卡片：每个稳定别名提供真实模型下拉选择与保存；不再只支持手改 JSON。
 - 不覆盖 `/v1/embeddings`。

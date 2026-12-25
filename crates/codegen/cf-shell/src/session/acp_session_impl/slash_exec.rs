@@ -882,6 +882,7 @@ impl SessionActor {
             }
             BuiltinAction::GoalClear => {
                 self.goal_tracker.lock().clear();
+                self.sync_blackboard_access();
                 // `/goal clear` is a deliberate user reset — drop both
                 // streaks so stale counters from the previous goal
                 // can't leak into the next one.

@@ -121,6 +121,98 @@ pub(super) fn filter_parent_tool_snapshot(
         .collect()
 }
 
+fn sanitize_blackboard_branch(id: &str) -> String {
+    let s: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let s: String = s.chars().take(120).collect();
+    if s.is_empty() {
+        "sub".to_string()
+    } else {
+        s
+    }
+}
+
+/// Create the subagent's blackboard branch (when a goal is active), build a
+/// branch-scoped handle, and append the blackboard index to the child prompt.
+fn prepare_subagent_blackboard(
+    ctx: &SubagentSpawnContext,
+    request_id: &str,
+    prompt: &mut String,
+) -> Option<
+    cf_tools::implementations::qidi_build::blackboard::BlackboardHandle,
+> {
+    use cf_tools::implementations::qidi_build::blackboard::{
+        BlackboardHandle, BlackboardStore, subagent_access,
+    };
+    if !ctx.goal_enabled {
+        return None;
+    }
+    let parent = ctx.blackboard.as_ref()?.get()?;
+    if !parent.is_main() {
+        return None;
+    }
+    let branch = sanitize_blackboard_branch(request_id);
+    let store = BlackboardStore::new(&parent.root);
+    if let Err(e) = store.create_branch(&branch, &branch) {
+        tracing::warn!(
+            subagent_id = %request_id,
+            branch = %branch,
+            error = %e,
+            "failed to create subagent blackboard branch"
+        );
+        return None;
+    }
+    let access = subagent_access(&parent.root, parent.goal_id(), &branch);
+    let summary = store.index_summary(&access, 50).unwrap_or_default();
+    prompt.push_str(&format!(
+        "\n\n<goal-blackboard>\nYou share the goal blackboard with the main agent and other subagents.\nYour branch: {branch}\nUse blackboard_write/read/list/search for your own branch; entries you write are merged into the main branch when you finish.\nCurrent blackboard index:\n{summary}</goal-blackboard>"
+    ));
+    Some(BlackboardHandle::new(Some(access)))
+}
+
+/// Merge a subagent's blackboard branch into main. Returns a model-facing
+/// conflict note when conflicts were found (main keeps its values; both sides
+/// are preserved in the note).
+fn merge_subagent_blackboard(
+    ctx: &SubagentSpawnContext,
+    branch: &str,
+    subagent_id: &str,
+) -> Option<String> {
+    let parent = ctx.blackboard.as_ref()?.get()?;
+    if !parent.is_main() {
+        return None;
+    }
+    let store =
+        cf_tools::implementations::qidi_build::blackboard::BlackboardStore::new(&parent.root);
+    match store.merge_branch(branch, "main") {
+        Ok(outcome) if !outcome.conflicts.is_empty() => {
+            let conflicts = serde_json::to_string_pretty(&outcome.conflicts)
+                .unwrap_or_else(|_| format!("{:?}", outcome.conflicts));
+            Some(format!(
+                "Blackboard branch '{branch}' merged with conflicts (main kept its value; both sides preserved):\n{conflicts}"
+            ))
+        }
+        Ok(_) => None,
+        Err(e) => {
+            tracing::warn!(
+                subagent_id = %subagent_id,
+                branch = %branch,
+                error = %e,
+                "failed to merge subagent blackboard branch"
+            );
+            None
+        }
+    }
+}
+
 /// This is a free async function, NOT a method on MvpAgent. It receives
 /// a `SubagentSpawnContext` with everything it needs, and a mutable
 /// reference to the coordinator for tracking.
@@ -265,7 +357,15 @@ pub(crate) async fn handle_subagent_request(
             effective_runtime.isolation = SubagentIsolationMode::Worktree;
         }
     }
-    let prompt = request.prompt.clone();
+    let mut prompt = request.prompt.clone();
+    let blackboard_child = prepare_subagent_blackboard(&ctx, &request.id, &mut prompt);
+    let blackboard_branch: Option<String> = blackboard_child
+        .as_ref()
+        .and_then(|h| h.get())
+        .map(|a| a.branch_id().to_string());
+    if blackboard_child.is_some() {
+        request.prompt = prompt.clone();
+    }
     if let Some(ref err) = effective_runtime.persona_error {
         tracing::error!(
             subagent_id = % request.id, error = err,
@@ -494,6 +594,24 @@ pub(crate) async fn handle_subagent_request(
             .reasoning_effort, capability_mode = ? effective_runtime.capability_mode,
             "Resolved runtime overrides for subagent"
         );
+    }
+    if blackboard_child.is_some() {
+        // Goal-mode subagents get the read/write tools for their own branch;
+        // merge/diff/rollback stay main-only (also stripped by the builder).
+        use cf_tools::implementations::qidi_build::blackboard::{
+            BlackboardListTool, BlackboardReadTool, BlackboardSearchTool, BlackboardWriteTool,
+        };
+        let bb_tools: [cf_tools::registry::types::ToolConfig; 4] = [
+            (&BlackboardReadTool).into(),
+            (&BlackboardWriteTool).into(),
+            (&BlackboardListTool).into(),
+            (&BlackboardSearchTool).into(),
+        ];
+        for tc in bb_tools {
+            if !definition.tool_config.tools.iter().any(|t| t.id == tc.id) {
+                definition.tool_config.tools.push(tc);
+            }
+        }
     }
     if let Some(mode) = effective_runtime.capability_mode {
         mode.filter_tool_config(&mut definition.tool_config);
@@ -892,6 +1010,7 @@ pub(crate) async fn handle_subagent_request(
     tool_ctx.subagent_event_tx = Some(ctx.subagent_event_tx.clone());
     tool_ctx.monitor_event_buffer = Some(MonitorEventBuffer::default());
     tool_ctx.subagent_depth = ctx.parent_depth + 1;
+    tool_ctx.blackboard = blackboard_child.clone();
     tool_ctx.lsp = ctx.lsp.clone();
     tool_ctx.symbols = ctx.symbols.clone();
     let parent_traceparent = cf_file_utils::trace_context::current_traceparent();
@@ -1800,6 +1919,18 @@ pub(crate) async fn handle_subagent_request(
             error.push_str(notice);
         }
     }
+    // Merge this subagent's blackboard branch into the main branch; surface
+    // conflicts structurally in the result so the parent can resolve them.
+    if let Some(branch) = blackboard_branch.as_deref()
+        && let Some(note) = merge_subagent_blackboard(&ctx, branch, &request.id)
+    {
+        if result.success {
+            result.output = format!("{}\n\n{note}", result.output).into();
+        } else if let Some(err) = result.error.as_mut() {
+            err.push_str("\n\n");
+            err.push_str(&note);
+        }
+    }
     if let Some(trace_gcs_config) = gcs_upload_ctx
         .upload_method
         .as_ref()
@@ -2350,5 +2481,125 @@ mod idle_park_tests {
         )
         .await;
         assert!(matches!(outcome, IdleParkOutcome::Cancelled));
+    }
+}
+
+#[cfg(test)]
+mod blackboard_subagent_tests {
+    use super::{merge_subagent_blackboard, prepare_subagent_blackboard};
+    use crate::test_support::lsp_runtime::ctx_with_toggle;
+    use cf_tools::implementations::qidi_build::blackboard::{
+        BLACKBOARD_DIR_NAME, BlackboardHandle, BlackboardKind, BlackboardStatus, BlackboardStore,
+        BlackboardWriteInput, main_access, subagent_access,
+    };
+
+    fn input(key: &str, body: &str) -> BlackboardWriteInput {
+        BlackboardWriteInput {
+            key: key.to_string(),
+            kind: BlackboardKind::Finding,
+            status: BlackboardStatus::Open,
+            body: body.to_string(),
+            refs: Vec::new(),
+        }
+    }
+
+    fn ctx_with_root(root: &std::path::Path) -> crate::agent::subagent::SubagentSpawnContext {
+        let mut ctx = ctx_with_toggle(std::collections::HashMap::new());
+        ctx.goal_enabled = true;
+        ctx.blackboard = Some(BlackboardHandle::new(Some(main_access(root, "g1"))));
+        ctx
+    }
+
+    #[test]
+    fn spawn_injects_index_and_merges_branch_into_main() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join(BLACKBOARD_DIR_NAME);
+        let store = BlackboardStore::new(&root);
+        store.init().expect("init");
+        store
+            .write_entry("main", "main", &input("main/fact", "base fact"))
+            .expect("main write");
+        let ctx = ctx_with_root(&root);
+
+        let mut prompt = "do the task".to_string();
+        let child = prepare_subagent_blackboard(&ctx, "sub-1", &mut prompt)
+            .expect("child handle created");
+        assert!(prompt.contains("Your branch: sub-1"), "prompt names branch: {prompt}");
+        assert!(prompt.contains("main/fact"), "prompt includes blackboard index: {prompt}");
+        assert!(prompt.contains("<goal-blackboard>"), "prompt has blackboard block");
+
+        let access = child.get().expect("child access");
+        assert_eq!(access.branch_id(), "sub-1", "child branch id");
+        store
+            .write_entry(access.branch_id(), "sub-1", &input("sub/fact", "from child"))
+            .expect("child write");
+
+        let note = merge_subagent_blackboard(&ctx, "sub-1", "sub-1");
+        assert!(note.is_none(), "clean merge returns no conflict note");
+        let main = store.main_state().expect("main state");
+        assert_eq!(main["sub/fact"].body, "from child", "child entry merged into main");
+        assert_eq!(main["main/fact"].body, "base fact", "existing main entry kept");
+    }
+
+    #[test]
+    fn conflicting_branch_returns_structured_conflict_note() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join(BLACKBOARD_DIR_NAME);
+        let store = BlackboardStore::new(&root);
+        store.init().expect("init");
+        store
+            .write_entry("main", "main", &input("shared", "base"))
+            .expect("base");
+        let ctx = ctx_with_root(&root);
+        let mut prompt = String::new();
+        let child = prepare_subagent_blackboard(&ctx, "sub-2", &mut prompt).expect("child");
+        let access = child.get().expect("access");
+        store
+            .write_entry(access.branch_id(), "sub-2", &input("shared", "theirs"))
+            .expect("child write");
+        store
+            .write_entry("main", "main", &input("shared", "mine"))
+            .expect("main write");
+
+        let note = merge_subagent_blackboard(&ctx, "sub-2", "sub-2")
+            .expect("conflict note returned");
+        assert!(note.contains("shared"), "note names conflict key: {note}");
+        assert!(note.contains("mine"), "note preserves main value: {note}");
+        assert!(note.contains("theirs"), "note preserves branch value: {note}");
+        let main = store.main_state().expect("main state");
+        assert_eq!(main["shared"].body, "mine", "conflict does not overwrite main");
+    }
+
+    #[test]
+    fn goal_disabled_or_no_access_skips_blackboard() {
+        let mut ctx = ctx_with_toggle(std::collections::HashMap::new());
+        ctx.goal_enabled = false;
+        ctx.blackboard = Some(BlackboardHandle::default());
+        let mut prompt = "plain".to_string();
+        assert!(prepare_subagent_blackboard(&ctx, "sub-x", &mut prompt).is_none());
+        assert_eq!(prompt, "plain", "prompt unchanged when goal disabled");
+
+        let mut ctx = ctx_with_toggle(std::collections::HashMap::new());
+        ctx.goal_enabled = true;
+        ctx.blackboard = Some(BlackboardHandle::default());
+        let mut prompt = "plain".to_string();
+        assert!(prepare_subagent_blackboard(&ctx, "sub-y", &mut prompt).is_none());
+        assert_eq!(prompt, "plain", "prompt unchanged without active goal");
+    }
+
+    #[test]
+    fn subagent_access_cannot_read_other_branch() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join(BLACKBOARD_DIR_NAME);
+        let store = BlackboardStore::new(&root);
+        store.init().expect("init");
+        store.create_branch("sub-a", "sub-a").expect("branch a");
+        store.create_branch("sub-b", "sub-b").expect("branch b");
+        store
+            .write_entry("sub-a", "sub-a", &input("a", "only-a"))
+            .expect("a write");
+        let access = subagent_access(&root, "g1", "sub-b");
+        let state = store.state_for(&access).expect("state");
+        assert!(!state.contains_key("a"), "sub-b must not see sub-a's branch entries");
     }
 }

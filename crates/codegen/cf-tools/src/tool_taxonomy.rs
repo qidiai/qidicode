@@ -68,6 +68,8 @@ impl ToolKind {
             ToolKind::UseTool => "Use Tool",
             ToolKind::Monitor => "Monitor",
             ToolKind::GoalUpdate => "Update Goal",
+            ToolKind::BlackboardRead => "Read Goal Blackboard",
+            ToolKind::BlackboardWrite => "Write Goal Blackboard",
             ToolKind::Think => "Think",
             ToolKind::BrowserRead => "Browse the web",
             ToolKind::BrowserAct => "Browse the web",
@@ -93,6 +95,7 @@ impl ToolKind {
             | ToolKind::ExitPlan
             | ToolKind::AskUser
             | ToolKind::Think
+            | ToolKind::BlackboardRead
             | ToolKind::BrowserRead => true,
             ToolKind::Edit
             | ToolKind::Delete
@@ -115,6 +118,7 @@ impl ToolKind {
             | ToolKind::UseTool
             | ToolKind::Monitor
             | ToolKind::GoalUpdate
+            | ToolKind::BlackboardWrite
             | ToolKind::Other => false,
         }
     }

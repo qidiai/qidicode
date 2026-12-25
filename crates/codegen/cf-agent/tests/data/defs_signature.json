@@ -55,6 +55,141 @@
         }
       }
     },
+    "blackboard_diff": {
+      "type": "object",
+      "required": [
+        "branch"
+      ],
+      "properties": {
+        "branch": {
+          "type": "string"
+        }
+      }
+    },
+    "blackboard_list": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "finding",
+            "decision",
+            "todo",
+            "evidence",
+            "risk",
+            "gap",
+            null
+          ],
+          "default": null
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "open",
+            "verified",
+            "resolved",
+            "stale",
+            null
+          ],
+          "default": null
+        }
+      }
+    },
+    "blackboard_merge": {
+      "type": "object",
+      "required": [
+        "branch"
+      ],
+      "properties": {
+        "branch": {
+          "type": "string"
+        }
+      }
+    },
+    "blackboard_read": {
+      "type": "object",
+      "required": [
+        "key"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      }
+    },
+    "blackboard_rollback": {
+      "type": "object",
+      "required": [
+        "rev"
+      ],
+      "properties": {
+        "rev": {
+          "type": "integer"
+        }
+      }
+    },
+    "blackboard_search": {
+      "type": "object",
+      "required": [
+        "query"
+      ],
+      "properties": {
+        "query": {
+          "type": "string"
+        }
+      }
+    },
+    "blackboard_write": {
+      "type": "object",
+      "required": [
+        "body",
+        "key"
+      ],
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "finding",
+            "decision",
+            "todo",
+            "evidence",
+            "risk",
+            "gap"
+          ],
+          "default": "finding"
+        },
+        "refs": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "verified",
+            "resolved",
+            "stale"
+          ],
+          "default": "open"
+        }
+      }
+    },
     "browser_click": {
       "type": "object",
       "required": [
@@ -380,6 +515,35 @@
             "null"
           ],
           "default": null
+        }
+      }
+    },
+    "read_evidence": {
+      "type": "object",
+      "required": [
+        "evidence_id"
+      ],
+      "properties": {
+        "end": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "evidence_id": {
+          "type": "string"
+        },
+        "max_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "start": {
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       }
     },

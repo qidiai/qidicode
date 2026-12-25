@@ -10,6 +10,7 @@
 //! `AvailableSkills`, `BashParams`) and registers every built-in tool.
 pub mod ask_user_question;
 pub mod bash;
+pub mod blackboard;
 #[path = "deploy_app_stub.rs"]
 pub mod deploy_app;
 pub mod enter_plan_mode;
@@ -22,6 +23,7 @@ pub mod kill_task;
 pub mod list_dir;
 pub mod lsp;
 pub mod monitor;
+pub mod read_evidence;
 pub mod read_file;
 pub mod scheduler;
 pub mod search_replace;
@@ -37,6 +39,11 @@ pub mod web_fetch;
 pub mod web_search;
 pub use ask_user_question::AskUserQuestionTool;
 pub use bash::BashTool;
+pub use blackboard::{
+    BlackboardAccess, BlackboardDiffTool, BlackboardHandle, BlackboardListTool,
+    BlackboardMergeTool, BlackboardReadTool, BlackboardRollbackTool, BlackboardSearchTool,
+    BlackboardStore, BlackboardWriteTool,
+};
 pub use deploy_app::{AppBuilderDeployerConfig, DEPLOY_APP_TOOL_NAME};
 pub use enter_plan_mode::EnterPlanModeTool;
 pub use exit_plan_mode::ExitPlanModeTool;
@@ -55,6 +62,7 @@ pub use kill_task::{KillTaskTool, KillTerminalCommandTool};
 pub use list_dir::ListDirTool;
 pub use lsp::LspTool;
 pub use monitor::tool::MonitorTool;
+pub use read_evidence::{READ_EVIDENCE_TOOL_NAME, ReadEvidenceTool};
 pub use read_file::ReadFileTool;
 pub use scheduler::create::{
     SCHEDULER_CREATE_TOOL_NAME, SchedulerCreateTool, loop_schedule_instruction, loop_usage_message,

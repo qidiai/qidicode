@@ -2183,6 +2183,12 @@ mod goal_classifier_e2e_tests;
 #[path = "acp_session_tests/goal/goal_control_tools_tests.rs"]
 mod goal_control_tools_tests;
 #[cfg(test)]
+#[path = "acp_session_tests/goal/blackboard_lifecycle_tests.rs"]
+mod blackboard_lifecycle_tests;
+#[cfg(test)]
+#[path = "acp_session_tests/goal/goal_plan_todo_sync_tests.rs"]
+mod goal_plan_todo_sync_tests;
+#[cfg(test)]
 #[path = "acp_session_tests/goal/goal_planner_e2e_tests.rs"]
 mod goal_planner_e2e_tests;
 #[cfg(test)]

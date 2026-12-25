@@ -41,6 +41,7 @@
 - **没有 `api_kind`/`type` 字段**，全部按 OpenAI `chat_completions` 走；非 OpenAI 协议需在 `routes/proxy.py` 适配。
 - `model_aliases` 的**键**是客户端可见名，**值**是发给上游的真名；命中后 `data["model"] = _amap[...]` 重写（`routes/proxy.py:2880`）。
 - `media_enabled` 是 2026-10-28 ¥15 事故（3 条 Seedance + 3 张图）之后加的**默认拒绝**闸门；开它之前先报单价。
+- **全局稳定别名**：顶层 `stable_model_aliases` 可把固定公开名映射到任意 provider/模型，优先级高于 provider 名匹配，支持跨 provider 热切换。方案见 [`2026-11-28-stable-model-aliases.md`](2026-11-28-stable-model-aliases.md)；**当前映射不写进文档**，以中转 `/v1/models` 返回的 `owned_by`（`stable→<provider>:<model>`）为准。
 
 ---
 
@@ -448,7 +449,7 @@ python tools/model-sync/sync_relay_models.py prune --group intern --apply
 
 1. 写盘前必须 `tomllib` 自检 + 备份（工具内建；校验不过就不写）。
 2. "中转登记了"**不等于**能用：新条目必须实发一次 `POST /v1/chat/completions` 才算同步完成（历史上多次出现登记齐全但 401/404/空回复）。
-3. 新增条目要**重启 qidicode** 才进模型注册表（启动时缓存）。
+3. 新增/修改 `config.toml` 的 `[model.*]` 条目由热加载 watcher 推送 `x.ai/models/update`，**无需重启 qidicode**；仅在 watcher 未生效或改的是代码/二进制时才需要重启。
 4. 只做"中转 → 本地"单向同步；中转配置本身仍按 §四 的流程人工审慎变更。
 5. 推理类模型（如 `Agents-A1`）`max_tokens` 给小了会全部消耗在 `reasoning_content` 上、`content` 为空——验收时给到 64 以上。
 6. 上游 `/v1/models` 的清单**不等于**该 key 的授权清单（unisound 列 29 个、实际只有 1 个有权限；jiuwei 列 5 个、实际全 403）——append 前先实发一次 POST 验证。

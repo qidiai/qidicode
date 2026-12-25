@@ -498,6 +498,20 @@ pub(crate) fn record_subagent_trace(
     }
 }
 
+/// Append the goal blackboard index to a verifier prompt (both the primary
+/// render and the fail-open fallback render).
+pub(crate) fn append_blackboard_index(root: &Path, prompt: &mut RoleRenderedPrompt) {
+    let store = cf_tools::implementations::qidi_build::blackboard::BlackboardStore::new(root);
+    let access = cf_tools::implementations::qidi_build::blackboard::main_access(root, "goal");
+    if let Ok(summary) = store.index_summary(&access, 50) {
+        let block = format!(
+            "\n\n<goal-blackboard>\nShared goal blackboard (read it with blackboard_read/search; write your findings to your own branch):\n{summary}</goal-blackboard>"
+        );
+        prompt.primary.push_str(&block);
+        prompt.fallback.push_str(&block);
+    }
+}
+
 // Production spawner — wraps the subagent coordinator channel
 
 /// Production spawner. Sends a `SubagentEvent::Spawn` to the session's
@@ -525,6 +539,9 @@ pub(crate) struct ChannelSpawner {
     /// Event sink for the spawn-and-retry-once fail-open telemetry; `None`
     /// in tests / when no event log is wired.
     pub(crate) events: Option<EventWriter>,
+    /// Goal blackboard root (`<goal_scratch_root>/blackboard`). When present,
+    /// the blackboard index is injected into the verifier prompt.
+    pub(crate) blackboard_root: Option<std::path::PathBuf>,
 }
 
 #[async_trait::async_trait]
@@ -533,10 +550,13 @@ impl GoalClassifierSpawner for ChannelSpawner {
         &self,
         id: &str,
         skeptic_idx: u32,
-        prompt: RoleRenderedPrompt,
+        mut prompt: RoleRenderedPrompt,
         _details_path: &Path,
         resume_from: Option<&str>,
     ) -> Result<String, SpawnError> {
+        if let Some(root) = &self.blackboard_root {
+            append_blackboard_index(root, &mut prompt);
+        }
         // Clone the primary render for the trace pair only when tracing; the
         // wrapper moves each render into its attempt (no other clone).
         let trace_prompt = self.trace_sink.as_ref().map(|_| prompt.primary.clone());
@@ -613,7 +633,13 @@ impl ChannelSpawner {
                 harness_agent_type,
                 ..Default::default()
             },
-            run_in_background: false,
+            // Harness classifier awaits the terminal verdict itself. Do NOT
+            // mark it foreground: the 600s foreground await budget would
+            // auto-background the child and deliver a `backgrounded: true`
+            // default result (success=false, error=None) to the spawner,
+            // which then reports "no verdict produced: unknown error" even
+            // though the skeptic keeps running to a real verdict.
+            run_in_background: true,
             // Harness-internal: never surface to the model's idle reminder.
             surface_completion: false,
             fork_context: false,
@@ -2460,6 +2486,7 @@ mod tests {
             trace_sink: None,
             skeptic_overrides: Vec::new(),
             events: None,
+            blackboard_root: None,
         };
         let handle = tokio::spawn(async move {
             let _ = spawner
@@ -2479,6 +2506,10 @@ mod tests {
         assert!(
             !request.surface_completion,
             "verifier subagent must not surface to the idle reminder"
+        );
+        assert!(
+            request.run_in_background,
+            "harness classifier must await the terminal verdict, not auto-background at the 600s budget"
         );
         assert_eq!(
             request.resume_from.as_deref(),
@@ -2516,6 +2547,7 @@ mod tests {
                 RoleSpawnOverride::default(),
             ],
             events: None,
+            blackboard_root: None,
         };
         let handle = tokio::spawn(async move {
             // Skeptic 0 with a resume id: even on the cold path it carries
@@ -2580,6 +2612,7 @@ mod tests {
             trace_sink: None,
             skeptic_overrides: vec![RoleSpawnOverride::default()],
             events: None,
+            blackboard_root: None,
         };
         let handle = tokio::spawn(async move {
             let _ = spawner
@@ -5882,6 +5915,7 @@ mod tests {
                 RoleSpawnOverride::default(),
             ],
             events: None,
+            blackboard_root: None,
         });
 
         let (_log, emit) = collect_events();
@@ -6248,6 +6282,7 @@ mod tests {
             trace_sink: None,
             skeptic_overrides: Vec::new(),
             events: None,
+            blackboard_root: None,
         };
         let spawn_task = tokio::spawn(async move {
             spawner

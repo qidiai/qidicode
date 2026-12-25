@@ -128,6 +128,13 @@ pub enum ToolInput {
     WaitAgent(WaitAgentInput),
     VaultListAccounts(VaultListAccountsInput),
     VaultRun(VaultRunInput),
+    BlackboardWrite(crate::implementations::qidi_build::blackboard::tools::BlackboardWriteArgs),
+    BlackboardRead(crate::implementations::qidi_build::blackboard::tools::BlackboardReadArgs),
+    BlackboardList(crate::implementations::qidi_build::blackboard::tools::BlackboardListArgs),
+    BlackboardSearch(crate::implementations::qidi_build::blackboard::tools::BlackboardSearchArgs),
+    BlackboardMerge(crate::implementations::qidi_build::blackboard::tools::BlackboardMergeArgs),
+    BlackboardDiff(crate::implementations::qidi_build::blackboard::tools::BlackboardDiffArgs),
+    BlackboardRollback(crate::implementations::qidi_build::blackboard::tools::BlackboardRollbackArgs),
     /// Dynamic input for runtime-registered tools (MCP, etc.)
     Dynamic(serde_json::Value),
 }

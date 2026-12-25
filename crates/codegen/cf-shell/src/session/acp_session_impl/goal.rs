@@ -312,6 +312,8 @@ impl SessionActor {
                 tracker.complete();
                 notify.emit_goal_updated(&mut tracker, tokens_used, finished_marginal);
                 drop(tracker);
+                self.sync_blackboard_access();
+                self.sync_plan_checklist_from_tracker().await;
                 try_send_ack(ack_tx, UpdateGoalAck::CompletedWithoutClassifier);
                 continue;
             }
@@ -686,6 +688,8 @@ impl SessionActor {
                     notify.emit_goal_updated(&mut tracker, tokens_used, finished_marginal);
                     details_path
                 };
+                self.sync_blackboard_access();
+                self.sync_plan_checklist_from_tracker().await;
                 // Real, verified achievement (NOT the FailOpenAchieved arm
                 // below): run the ONE closing summarizer. Fail-OPEN — never
                 // blocks the completion that already happened above.
@@ -844,6 +848,9 @@ impl SessionActor {
                 tracker.reset_strategist_state();
                 tracker.complete();
                 notify.emit_goal_updated(&mut tracker, tokens_used, finished_marginal);
+                drop(tracker);
+                self.sync_blackboard_access();
+                self.sync_plan_checklist_from_tracker().await;
                 UpdateGoalAck::ClassifierFailOpenAchieved {
                     reason: reason.as_const_str(),
                 }
@@ -1267,6 +1274,10 @@ impl SessionActor {
                 trace_sink: Some((self.chat_state_handle.clone(), task_tool_name)),
                 skeptic_overrides,
                 events: Some(self.events.writer()),
+                blackboard_root: Some(
+                    crate::session::goal_tracker::goal_scratch_root(&verifier_id)
+                        .join(cf_tools::implementations::qidi_build::blackboard::BLACKBOARD_DIR_NAME),
+                ),
             });
 
         // Goal-wide implementer scratch dir, threaded into every skeptic prompt.
@@ -1591,6 +1602,7 @@ impl SessionActor {
             created_at,
             baseline_commit,
         );
+        self.sync_blackboard_access();
         // Fresh goal — drop any goal-turn-origin task ids carried over from a
         // previous goal so the new goal's drain starts clean.
         self.goal_turn_task_ids.lock().clear();
@@ -1695,6 +1707,7 @@ impl SessionActor {
             }
         };
         let was_resumed = matches!(transition, ResumeTransition::Resumed { .. });
+        self.sync_blackboard_access();
         let (user_msg, previous_status, previous_pause_message) = match transition {
             ResumeTransition::Resumed {
                 previous_status,
@@ -1930,6 +1943,7 @@ impl SessionActor {
         // `budget_limit` records the `BudgetExceeded` history entry itself
         // (via the tracker chokepoint), so we don't append it here.
         self.goal_tracker.lock().budget_limit();
+        self.sync_blackboard_access();
         // Deferred completions must not fire against a now-budget-limited goal.
         self.clear_pending_classifier_completions();
         let notify = self.goal_notify_sender();
@@ -2068,6 +2082,7 @@ impl SessionActor {
                 refuted,
             )
         };
+        self.sync_plan_checklist_to_todos(plan_path.as_deref()).await;
         let next_step = resolve_goal_next_step(plan_path.as_deref())
             .unwrap_or_else(|| format!("Check your `{todo_tool}` list for next steps."));
         let tokens = u64::try_from(tokens_used).unwrap_or(0);

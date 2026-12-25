@@ -16,6 +16,26 @@ pub(super) fn filter_cursor_tools_by_plan_mode(
 ) -> Vec<ToolDefinition> {
     defs
 }
+/// Hide goal-blackboard tools unless a goal is active (BlackboardHandle
+/// carries access). Applies to both primary and subagent sessions; subagents
+/// spawned under an active goal get their own handle with access.
+pub(super) fn filter_blackboard_tools(
+    defs: Vec<ToolDefinition>,
+    blackboard_active: bool,
+) -> Vec<ToolDefinition> {
+    if blackboard_active {
+        return defs;
+    }
+    use cf_tools::implementations::qidi_build::blackboard::BLACKBOARD_TOOL_NAMES;
+    defs.into_iter()
+        .filter(|d| {
+            let name = d.function.name.as_str();
+            !BLACKBOARD_TOOL_NAMES
+                .iter()
+                .any(|bb| name == *bb || name.ends_with(&format!(":{bb}")))
+        })
+        .collect()
+}
 impl SessionActor {
     pub(super) fn apply_prompt_modes_to_snapshot(&self, snapshot: &mut TurnDeltaSnapshot) {
         snapshot.start_prompt_mode = Some(self.turn_start_prompt_mode.lock().to_string());
@@ -348,5 +368,38 @@ impl SessionActor {
             .notifications
             .persistence_tx
             .send(PersistenceMsg::PlanModeState(snapshot));
+    }
+}
+
+#[cfg(test)]
+mod blackboard_tool_filter_tests {
+    use super::filter_blackboard_tools;
+
+    fn def(name: &str) -> cf_tools::types::definition::ToolDefinition {
+        cf_tools::types::definition::ToolDefinition::function(
+            name,
+            None::<String>,
+            serde_json::json!({"type": "object"}),
+        )
+    }
+
+    #[test]
+    fn blackboard_tools_hidden_when_no_active_goal() {
+        let defs = vec![
+            def("read_file"),
+            def("blackboard_write"),
+            def("blackboard_read"),
+            def("qidi_build:blackboard_merge"),
+            def("qidi_build:blackboard_diff"),
+            def("qidi_build:blackboard_rollback"),
+            def("blackboard_list"),
+            def("blackboard_search"),
+        ];
+        let hidden = filter_blackboard_tools(defs.clone(), false);
+        let names: Vec<&str> = hidden.iter().map(|d| d.function.name.as_str()).collect();
+        assert_eq!(names, vec!["read_file"], "only non-blackboard tools remain: {names:?}");
+
+        let visible = filter_blackboard_tools(defs, true);
+        assert_eq!(visible.len(), 8, "active goal keeps all blackboard tools");
     }
 }

@@ -319,6 +319,15 @@ fn default_qidi_build_toolset() -> ToolServerConfig {
             // resolves to UpdateGoal (FinalizedToolset first-write-wins).
             (&qidi_build::CreateGoalTool).into(),
             (&qidi_build::GetGoalTool).into(),
+            // Goal-private shared blackboard (visible only while a goal is
+            // active; per-turn defs projection filters on BlackboardHandle).
+            (&qidi_build::BlackboardWriteTool).into(),
+            (&qidi_build::BlackboardReadTool).into(),
+            (&qidi_build::BlackboardListTool).into(),
+            (&qidi_build::BlackboardSearchTool).into(),
+            (&qidi_build::BlackboardMergeTool).into(),
+            (&qidi_build::BlackboardDiffTool).into(),
+            (&qidi_build::BlackboardRollbackTool).into(),
             // Evolution Phase 1 (B2): the sanctioned channel for installing a
             // user skill. `Edit`-class writes into `~/.qidi/skills/**` are
             // gated to `Ask`, so this is the only supported deploy path.
@@ -357,6 +366,13 @@ fn qidi_build_concise_toolset() -> ToolServerConfig {
             // UpdateGoal for `tool_for_kind(ToolKind::GoalUpdate)`.
             (&qidi_build::CreateGoalTool).into(),
             (&qidi_build::GetGoalTool).into(),
+            (&qidi_build::BlackboardWriteTool).into(),
+            (&qidi_build::BlackboardReadTool).into(),
+            (&qidi_build::BlackboardListTool).into(),
+            (&qidi_build::BlackboardSearchTool).into(),
+            (&qidi_build::BlackboardMergeTool).into(),
+            (&qidi_build::BlackboardDiffTool).into(),
+            (&qidi_build::BlackboardRollbackTool).into(),
         ],
         behavior_preset: None,
     }
@@ -395,6 +411,13 @@ pub fn qidi_build_hashline_toolset(
         // UpdateGoal for `tool_for_kind(ToolKind::GoalUpdate)`.
         (&qidi_build::CreateGoalTool).into(),
         (&qidi_build::GetGoalTool).into(),
+        (&qidi_build::BlackboardWriteTool).into(),
+        (&qidi_build::BlackboardReadTool).into(),
+        (&qidi_build::BlackboardListTool).into(),
+        (&qidi_build::BlackboardSearchTool).into(),
+        (&qidi_build::BlackboardMergeTool).into(),
+        (&qidi_build::BlackboardDiffTool).into(),
+        (&qidi_build::BlackboardRollbackTool).into(),
     ]);
     ToolServerConfig {
         tools,

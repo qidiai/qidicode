@@ -147,6 +147,13 @@ pub fn canonical_input(input: &ToolInput) -> Option<serde_json::Value> {
         | ToolInput::WaitAgent(_)
         | ToolInput::VaultListAccounts(_)
         | ToolInput::VaultRun(_)
+        | ToolInput::BlackboardWrite(_)
+        | ToolInput::BlackboardRead(_)
+        | ToolInput::BlackboardList(_)
+        | ToolInput::BlackboardSearch(_)
+        | ToolInput::BlackboardMerge(_)
+        | ToolInput::BlackboardDiff(_)
+        | ToolInput::BlackboardRollback(_)
         | ToolInput::Dynamic(_) => return None,
     })
 }

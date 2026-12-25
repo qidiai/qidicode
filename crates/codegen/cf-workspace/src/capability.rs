@@ -103,6 +103,8 @@ pub(crate) const ALL_TOOL_KINDS: &[ToolKind] = &[
     ToolKind::UseTool,
     ToolKind::Monitor,
     ToolKind::GoalUpdate,
+    ToolKind::BlackboardRead,
+    ToolKind::BlackboardWrite,
     ToolKind::Think,
     ToolKind::BrowserRead,
     ToolKind::BrowserAct,
@@ -133,7 +135,7 @@ pub(crate) fn kind_allowed(mode: CapabilityMode, kind: ToolKind) -> bool {
         Plan | EnterPlan | ExitPlan | AskUser | Skill | SearchTool | GoalUpdate | Think => true,
 
         // Read class.
-        Read | MemoryGet | MemorySearch => {
+        Read | MemoryGet | MemorySearch | BlackboardRead => {
             matches!(mode, M::ReadOnly | M::ReadWrite | M::Execute)
         }
 
@@ -147,8 +149,8 @@ pub(crate) fn kind_allowed(mode: CapabilityMode, kind: ToolKind) -> bool {
         Lsp | ListDir | List => matches!(mode, M::ReadOnly | M::ReadWrite | M::Execute),
 
         // Edit class.
-        Edit | Write | Delete | Move | ImageGen | VideoGen | ImageToVideo | ReferenceToVideo
-        | DeployApp => matches!(mode, M::ReadWrite),
+        Edit | Write | Delete | Move | BlackboardWrite | ImageGen | VideoGen | ImageToVideo
+        | ReferenceToVideo | DeployApp => matches!(mode, M::ReadWrite),
 
         // Bash / shell. Browser click/type act on the live page (forms, orders,
         // posts) -- external mutation of similar gravity to shell execution.
