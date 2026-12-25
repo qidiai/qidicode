@@ -29,6 +29,7 @@ pub mod tool;
 pub mod tool_index;
 pub mod tool_io;
 pub mod tool_metadata;
+pub mod tool_result_reducer;
 
 // --- Re-exports from the deleted types.rs ---
 pub use api_key_provider::SharedApiKeyProvider;
